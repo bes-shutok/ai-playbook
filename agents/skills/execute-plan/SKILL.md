@@ -25,9 +25,47 @@ description: >
 
 Orchestrate plan execution from the main agent. Always run Phase 0 (branch setup) first; do not skip it. Delegate heavy work to sub-agents so context stays clean. Do not implement tasks inline unless a sub-agent fails and you must recover.
 
+## Runtime-neutral execution contract
+
+The shared skill supplies policy, task scope, worker evidence requirements, and
+safe recovery rules. It does not select a vendor protocol or reconstruct
+runtime state in prose. The parent invokes
+`scripts/execute_plan_runtime.py` for task selection, atomic claim, worker
+launch handoff, checkpoint, done-boundary handoff, reload, resume, and
+normalized outcomes. The registry-selected runtime adapter is the only host
+boundary.
+
+The structured machine manifest, `runtime_state.json`, is authoritative. After
+every checkpoint or done handoff, the parent reloads and validates that
+manifest before selecting the first incomplete step. `agent-logs.md` remains
+append-only telemetry and receipt data. It is never an alternate state machine
+and never authorizes a transition by itself.
+
+The driver validates a typed action envelope before launch and passes only its
+policy token to the adapter. The envelope contains the canonical repository
+root, task-allowed paths, operation kind, network flag, and evidence. Paths are
+canonicalized and confined to the repository; traversal, shell indirection,
+unlisted policy-file changes, network, and external actions fail closed before
+launch. An adapter that cannot enforce this boundary returns `blocked`.
+
+The worker execution contract authorizes repository-scoped edits, tests, local
+recovery, and the per-task commit handoff for this invocation. Workers must not
+ask conversational permission or call a user-question facility for those
+actions. Push, deploy, merge, external communication, access changes, and
+network operations remain gated. A worker result is closed and structured:
+`success` requires evidence, `blocked` names a genuine hard gate and safe next
+action, `aborted` records an explicit stop, `error` records a runtime or tool
+failure, and `contract-violation` records the violated rule, recovery action,
+and evidence. Natural-language hesitation is not an approval state.
+
+The parent must not send a terminal response while the machine manifest is
+active. A missing final-response hook may be degraded while in-process driver
+continuation remains available. Terminal state is established separately from
+final-response enforcement.
+
 **Continuous execution:** Once execute-plan is invoked, run the full plan end-to-end (Phase 1 tasks → Phase 2 → Phase 3 → Phase 4 → Phase 5) **without asking for permission between steps**. Brief progress reports are fine; stopping to ask "proceed to Task N?" or "start review?" is not. Pause only on hard gates (inclusion-check failure, failure, timeout, max review rounds, user interrupt, or explicit user abort).
 
-**Terminal-response gate:** A worker or `done` sub-agent completing is a checkpoint, never a completion signal for the parent. The manifest begins with `workflow_state: active` and is the terminal-state receipt: before sending a final response, the parent must read it and confirm it records `workflow_state: complete`, the Phase 5 success checklist, and the archived plan path. If any of these is false, it must continue with the next defined phase or report a hard gate in commentary, not end the task. A user status question, correction, or "why did you stop?" message is also non-terminal: answer it in commentary, re-read the manifest, and resume the next defined phase in the same turn unless the user explicitly pauses or aborts. In particular, a single clear review round, a `done` commit, or a launched next review is not a valid terminal state.
+**Terminal-response gate:** A worker or `done` sub-agent completing is a checkpoint, never a completion signal for the parent. The machine manifest (`runtime_state.json`) begins with `workflow_state: active`; terminal state belongs to the runtime driver, so the gate is the driver's terminal operation, not the Markdown audit receipt: before sending a final response, the parent must call the driver terminal operation with the archived plan path, last commit SHA, and Phase 5 checklist, re-read the returned receipt, and confirm it records `workflow_state: complete`. While the machine manifest is active, the driver returns no final receipt regardless of any natural-language worker output. If the terminal receipt is absent or blocked, the parent must continue with the next defined phase or report a hard gate in commentary, not end the task. A user status question, correction, or "why did you stop?" message is also non-terminal: answer it in commentary, re-run the driver gate, and resume the next defined phase in the same turn unless the user explicitly pauses or aborts. In particular, a single clear review round, a `done` commit, or a launched next review is not a valid terminal state.
 
 **Announcement is not execution.** Saying you are using this skill does not satisfy it. The parent agent must run the Phase 1 loop (implement sub-agent → verify → refresh marker → mark checkboxes → **done sub-agent** → report) for **each** task. Passing tests or marking all checkboxes in one parent session is **not** a substitute for per-task `done` commits.
 
@@ -356,12 +394,22 @@ The main agent (you) only:
 
 1. Runs Phase 0 (branch setup) at the start before any implementation work (prompt only when branch is not a definitive match or new branch creation is needed).
 2. Loads and parses the plan file.
-3. Identifies the **topmost incomplete task** (first `### Task N:` that still has any `- [ ]` item).
-4. Launches sub-agents in sequence (never parallel for implement/done/review-fix).
-5. Verifies sub-agent exit criteria before advancing (artifact exists, tests pass, log non-empty); **does not redo sub-agent work** (see `how-to-write-skills` Orchestrator / Sub-Agent Boundary).
+3. Asks the runtime driver to identify the **topmost incomplete task** (first `### Task N:` that still has any `- [ ]` item).
+4. Asks the runtime driver to atomically claim the task, then launches the worker through the selected adapter (never parallel for implement/done/review-fix).
+5. Verifies sub-agent exit criteria before recording the checkpoint (artifact exists, tests pass, log non-empty); **does not redo sub-agent work** (see `how-to-write-skills` Orchestrator / Sub-Agent Boundary).
 6. Refreshes the plans-class skill-gate marker (**Plan-file edits (skill-gate)** / Step 1.3), then updates plan checkboxes (`- [ ]` → `- [x]`) for that task only after verification passes.
-7. Launches the **`done` sub-agent after every task** (Step 1.4) and after **every review iteration** (Step 3.4).
+7. Records the worker checkpoint through the runtime driver, then launches the **`done` sub-agent after every task** (Step 1.4) and after **every review iteration** (Step 3.4).
 8. Reports brief progress between steps (task completed, commit SHA, next step starting); **immediately continues** to the next step without waiting for user confirmation.
+
+After each checkpoint, call the driver reload and validation operation before
+continuation. On resume, call the driver resume operation and start at the
+first incomplete step. If the driver returns `blocked`, `aborted`, `error`, or
+`contract-violation`, preserve the manifest, record the stated recovery action,
+and do not reinterpret the result as permission to continue. A claim is always
+written before launch. Startup reconciliation records `started` or
+`commit-pending` before worker action and may complete a checkpoint without a
+relaunch only when the task identity, telemetry, and exact repository commit
+prove that the work already happened.
 
 Do not skip verification. Do not mark checkboxes before tests pass. Do not start the next task until Step 1.4 succeeds. Do not re-implement, re-review, or re-analyze inline what a sub-agent was launched to do. **Do not end a turn asking whether to proceed** when the next step is defined and gates passed; launch the next sub-agent in the same session (or immediately in the next turn if context limits require it).
 
@@ -418,7 +466,7 @@ Pass: plan file path, task number/title, full task section text, `## Validation 
 - Validation command(s) from the plan pass with fresh output.
 - No unrelated files changed outside the task's `Files:` list (unless the plan explicitly requires cross-file wiring).
 
-If the sub-agent reports failure or tests do not pass: do not mark checkboxes; do not launch `done`. Diagnose (launch a focused fix sub-agent or fix inline), then re-run implement verification.
+If the sub-agent reports failure or tests do not pass: do not mark checkboxes; do not launch `done`. Diagnose and immediately launch a focused fix sub-agent or perform the bounded inline recovery, then re-run implement verification. Do not ask the user for a routine restart confirmation; pause only when the recovery budget, a hard gate, or explicit user direction requires it.
 
 ### Step 1.3: Mark plan progress
 
@@ -546,7 +594,7 @@ Every Step 3.1 launched after an accepted fix is labeled in the staging Metadata
 
 **Heartbeat (before waiting on workers):** create or append `<REVIEW_LOG_PATH>` immediately with Pass status `in_progress`: panel worker list, base/head digests, and launch time. A silent multi-hour wait with no log is a skill violation. See [agent-logs.md](agent-logs.md) Heartbeat.
 
-**Timeout (operational):** wall-clock from Step 3.1 start. If **20 minutes** elapse without both (a) a non-empty staging doc at the expected `{reviews_dir}/...-code-review-r<N>.md` path and (b) a non-empty `<REVIEW_LOG_PATH>`, **stop** and ask the user: wait longer, relaunch a focused panel, or continue with parent-inline recovery for missing workers. Do not leave a nested or parent-orchestrated review running indefinitely.
+**Timeout (operational):** wall-clock from Step 3.1 start. If **20 minutes** elapse without both (a) a non-empty staging doc at the expected `{reviews_dir}/...-code-review-r<N>.md` path and (b) a non-empty `<REVIEW_LOG_PATH>`, automatically stop the stalled worker, preserve its append-only log, and relaunch a focused panel or continue with bounded parent-inline recovery. Do not ask for routine restart confirmation. Escalate only when the recovery budget, review-round cap, or another hard gate is reached; never leave a nested or parent-orchestrated review running indefinitely.
 
 **Mutator failure-mode matrix (required in staging doc):** list every new or changed public mutating API on explicit must-fix paths. Missing rows make the round not clean even when no blocking finding remains. For doc/skill-only plans: `N/A: no mutating APIs in this plan`. Matrix rows and the staging doc's Witness ledger rows (per `review-staging`) carry the same evidence obligation: each row names the exact discriminating assertion or structural guard that would fail for the most likely implementation mistake; a row citing only a test name, list position, status code, or manually configured fixture fails that obligation when the invariant at risk is index preservation, wire serialization, downstream response, or mode preservation.
 
@@ -733,7 +781,7 @@ Delete the execute-plan session directory **only after the full workflow succeed
 
 **If any item is false**; do **not** remove tmp files (preserve for resume, debugging, or `learn` on retry).
 
-**Terminal receipt (before removal):** While `{tmp_dir}/execute-plan/<PLAN_SLUG>/manifest.md` still exists, write `workflow_state: complete` plus the archived-plan path and last commit SHA, then re-read that receipt and confirm it. Capture the verified receipt fields into the final user report. Do **not** delete the session directory before this write-and-re-read succeeds. A missing session directory or an `active` manifest is evidence that execution is still in progress, not a reason to return a final answer.
+**Terminal receipt (before removal):** The runtime driver's terminal operation is the gate, never the Markdown audit receipt. While `{tmp_dir}/execute-plan/<PLAN_SLUG>/manifest.md` still exists, call the continuation driver's terminal operation with the archived-plan path, the last commit SHA, and the Phase 5 success checklist; then re-read the receipt the driver returns and confirm it. Only after the driver-verified receipt exists, mirror the verified fields (`workflow_state: complete`, archived-plan path, last commit SHA) into `manifest.md` as the human audit receipt; that synchronization step is never the gate. Capture the verified receipt fields into the final user report. Do **not** delete the session directory before the driver terminal receipt is written, re-read, and mirrored. A missing session directory or an `active` machine manifest is evidence that execution is still in progress, not a reason to return a final answer.
 
 **Exit-path throwaway-script cleanup (every terminal exit, not just success):** The success-only gate above is correct for `.md` logs (which have resume/`learn` value), but it is the wrong gate for throwaway scripts and scratch data. On ANY terminal exit (user interrupt, max-rounds stop, handoff, crash) where Phase 5 success cleanup did not run, the orchestrator (or the operator before the next `docs-branch` sync) must audit `{tmp_dir}/execute-plan/<PLAN_SLUG>/` for throwaway `.py`/`.sh`/`.csv`/`.txt`/`__pycache__` files and scratch dirs such as `mutant-*` / `mutants/`, and either delete them or relocate them to repo-root `tmp/` per `agent_workflow_guidelines.md` §50.3.1. Reason: `docs-branch` is add-only and never auto-prunes, so throwaway scripts that ride along with the `.md` logs get synced permanently and accumulate across plans. Keep the `.md` logs and `manifest.md`; drop the scripts and mutant scratch trees.
 
@@ -769,7 +817,7 @@ Report successful plan completion to the user, including the verified terminal-r
 - Pass absolute plan path and task excerpt in every prompt.
 - Sub-agents must read the referenced skills (`tdd-guide`, `unit-test-runner`, `done`, `doing-code-review`, `receiving-review`) from `~/.agents/skills/` (or `agents/skills/` in the skills repository per `skills_repo_path` in `~/.ai-playbook/facts.md`).
 
-**Timeout:** If a sequential sub-agent (implement, done, address-review) or the Phase 3 panel wall-clock has not produced its required artifacts within 20 minutes, report status to the user and ask whether to wait, relaunch focused, or continue inline. For Step 3.1, "required artifacts" means non-empty staging doc **and** non-empty `<REVIEW_LOG_PATH>` (see Step 3.1 Timeout).
+**Timeout:** If a sequential sub-agent (implement, done, address-review) or the Phase 3 panel wall-clock has not produced its required artifacts within 20 minutes, automatically use the defined focused relaunch or bounded inline recovery path without asking for confirmation. For Step 3.1, "required artifacts" means non-empty staging doc **and** non-empty `<REVIEW_LOG_PATH>` (see Step 3.1 Timeout). Ask only after the recovery budget, review-round cap, or a genuine user-direction hard gate is reached.
 
 ## Hard Gates
 
@@ -789,7 +837,7 @@ Report successful plan completion to the user, including the verified terminal-r
 14. **One task's checkboxes per Step 1.3**; no bulk `- [ ]` → `- [x]` across the plan file.
 15. **Phase 3 required for success**; archive only after Phase 3 exit condition or documented user abort after Phase 2.
 16. **Review diff artifacts in session tmp only**; never write `*.patch` diff snapshots to repo root or outside `{tmp_dir}/execute-plan/<PLAN_SLUG>/`; use `diff-r<R>.patch` / `src-diff-r<R>.patch` naming per `doing-code-review` **Diff access**.
-17. **No per-step continuation prompts**; after Task N `done`, Phase 2 pass, or review-round `done`, auto-start the next defined step. Ask the user only on failure, timeout, max review rounds, user interrupt, or explicit abort. Sanctioned mid-loop asks besides these: the interactive fix-risk backlog presentation under Hard Gate 23 (`receiving-review` **Fix-risk triage when fixes regenerate findings**), and the fix-risk stop for user direction under the same section. An inclusion pause is not by itself a mandatory ask; ask only when the selected Inclusion Hard Gate outcome is interactive exception confirmation.
+17. **No per-step continuation prompts**; after Task N `done`, Phase 2 pass, or review-round `done`, auto-start the next defined step. On routine worker failure or timeout, automatically relaunch the focused worker or use bounded inline recovery before asking the user. Ask only after the recovery budget or max review rounds, on user interrupt or explicit abort, or for the sanctioned fix-risk and inclusion hard gates. An inclusion pause is not by itself a mandatory ask; ask only when the selected Inclusion Hard Gate outcome is interactive exception confirmation.
 18. **Fresh review framing on every Step 3.1**; never prompt clear-streak rounds as verification-only; prior findings are context, not a filter.
 19. **Premortem when concurrency in scope**; do not skip premortem on quiet clear-streak rounds if the plan Review Scope / Domains include concurrency, transactional mutators, or race ITs (user `skip premortem` overrides).
 20. **Skill-gate marker before plan-file edits**; before any plan Markdown edit (Step 1.3, Step 0.4b path rewrites, Recovery checkbox marking, or any other plan-content edit), apply **Plan-file edits (skill-gate)**. Do not bypass or weaken skill-gate. Phase 4 `git mv` alone does not need a marker refresh. In Recovery, mark that task's checkboxes before launching `done`.
