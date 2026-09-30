@@ -42,3 +42,15 @@ Extend the existing execute-plan closeout rather than adding a second cleanup fr
 ## Evidence and scope boundary
 
 Current refs show `codex/execute-plan-preflight-followup` has no linked worktree and belongs to the archived authoring worktree. The reviewed work was landed by `f0d851a2`, and the plan implementation later landed by `41a4dc2b`. `codex/execute-plan-scope-recovery` has a linked worktree and remains active. This capture requests a future closeout improvement; it does not authorize deleting either branch or changing current archived artifacts.
+
+## Additional witness: completed run leaves two live checkouts (2026-09-30)
+
+A separate checkout had an active worker branch.
+
+This exposes a handoff/closeout gap adjacent to the post-squash stale-ref case: an execution can be active in a worktree and later proceed in the primary checkout, without a visible run-level disposition saying whether the original worktree is still canonical, has unique untransferred edits, or can be retired. Chat summaries identify active sessions only imperfectly, so a cleanup decision needs evidence from run ownership plus the actual checkout state rather than branch age or task title. Do not remove either service-<ID> location while these distinct uncommitted changes remain. The detached scope-recovery worktree also needs an explicit owner/status lookup before cleanup; its origin/master tip alone does not prove it is abandoned.
+
+Extend the expected closeout behavior to reconcile all checkouts for the exact run after a handoff or landing: identify the canonical run checkout and branch; enumerate other attached, detached, and archived worktrees; compare their tracked and untracked state and commits against the canonical destination; transfer or explicitly disposition unique edits; verify no active run manifest, task, or process owns the checkout; then archive/remove only the proven redundant worktree and its exact branch ref. Report retained worktrees, detached recovery artifacts, and platform-preserved snapshots with their owner and reason. A blocked ownership or transfer check retains the checkout and names the evidence still needed.
+
+## Follow-up disposition: service-<ID> worktrees (2026-09-30)
+
+The detached `execute-plan-scope-recovery` worktree was clean and at `2a92820e`, an ancestor of `service-<ID>-background-worker-rebased` (`6a58695d`). No active thread in the available Codex task list used that checkout. It was removed with `git worktree remove`; the service-<ID> branch retains the commit history. The `codex/service-<id>-criteria-compact` worktree belongs to the active **Execute service-<ID> plan** session (thread `01a0ee06-6e8c-73a2-b606-2821a70415c0`). Its `docs/history/plans/service-<ID>-background-worker.md` has uncommitted edits and that plan file is absent from the primary checkout, so the worktree and branch are retained until the unique plan changes are transferred or explicitly dispositioned. This confirms cleanup must be per-checkout and evidence-based: a merged clean detached checkout can be removed, while a still-owned checkout with unique edits cannot.
