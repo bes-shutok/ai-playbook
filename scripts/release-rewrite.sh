@@ -272,6 +272,43 @@ else
   fi
 fi
 
+# 4c. Excluded-path audit (warning-only machinery; plan
+#     docs/history/plans/2026-11-20-release-intermediate-tree-excluded-path-audit.md
+#     Task 3): the publish delta's chunk-end trees are listed through the
+#     repo-side audit helper, which prints one EXCLUDED-PATH AUDIT stderr
+#     line per group-end tree carrying a declared excluded-path class and
+#     never aborts the run (this step's stdout stays the push-script path;
+#     the helper writes only stderr). A missing helper prints one skip line;
+#     a helper tool failure (nonzero exit) prints one warning line; both
+#     continue. Ordinary and recovery paths each enumerate their own
+#     publish-delta range, mirroring 4b; the recovery chunk walk stays
+#     inside the helper (git rev-list --reverse --first-parent over this
+#     range), so the helper reads the same commit order section 9 tiles
+#     with the groups counts.
+audit_rel="scripts/release_excluded_path_audit.sh"
+audit_src="$top/$audit_rel"
+# run_excluded_path_audit: the pre-backup invocation. Findings and skips are
+# the helper's own stderr lines; only a nonzero helper exit (tool misuse)
+# becomes the one warning line here. Never aborts the run.
+run_excluded_path_audit() {
+  if [ "$recovery_mode" -eq 1 ]; then
+    audit_range="${sel_base}..refs/heads/main"
+  else
+    audit_range="$upstream..refs/heads/main"
+  fi
+  audit_rc=0
+  "$audit_src" "$audit_range" "$groups_file" || audit_rc=$?
+  if [ "$audit_rc" -ne 0 ]; then
+    printf 'release-rewrite: warning: excluded-path audit helper %s exited %s; the excluded-path report is unavailable for this run\n' "$audit_rel" "$audit_rc" >&2
+  fi
+  return 0
+}
+if [ ! -f "$audit_src" ]; then
+  printf 'release-rewrite: excluded-path audit helper not found, skipping: %s\n' "$audit_src" >&2
+else
+  run_excluded_path_audit
+fi
+
 # 5. Create the backup ref at the pre-rewrite tip BEFORE any mutation:
 #    create-only via the zero-OID expected-old update-ref form, retrying the
 #    next -N on a same-day collision.

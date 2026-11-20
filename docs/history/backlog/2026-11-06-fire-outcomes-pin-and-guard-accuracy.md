@@ -8,7 +8,7 @@ Cluster: closeout-recovery, docs/history/backlog/2026-11-07-machinery-inventory-
 
 Cluster: docs/history/backlog/2026-11-14-post-fire-verification-arm-zero-executions.md (same script family: that row owns the survey arm's trigger wiring and its zero-execution evidence, this row the adapter's accuracy residuals)
 Cluster: docs/history/backlog/2026-11-17-fire-outcome-dispatch-failure-skip-blind-spot.md (same script family: that row owns the terminal-evidence vocabulary gap over failed_to_dispatch and skipped rows, this row the pin and live-guard accuracy residuals)
-Cluster: docs/history/backlog/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md (same script family: that row owns the source table's own outcome accuracy, this row the adapter's pin and live-guard accuracy residuals)
+Cluster: docs/history/plans/completed/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md (same script family: that plan owns the source table's own outcome accuracy, this row the adapter's pin and live-guard accuracy residuals)
 
 Findings captured:
 

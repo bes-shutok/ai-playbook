@@ -4,7 +4,7 @@ Backlog origin: docs/history/backlog/2026-11-20-review-plan-nonconvergence-pause
 Driving force: automation (primary), simplicity (secondary)
 Plan review record: the staging series .ai-playbook/reviews/2026-11-20-plan-review-review-plan-nonconvergence-self-heal-at-round-close-p2bf28b12-r*.md (the highest rN for this source-plan path is authoritative, including any deferred-residual list; a series in which no round carries a source-plan identity resolves to its highest rN lexically)
 Execution budget: 1h total, largest task 0.5h
-Executed: no
+Executed: yes (82bcf9569f4a43543e09bc908b60edce0c69998e)
 Authoring claim: 2026-11-20-review-plan-nonconvergence-pause-skips-self-heal.md (session sess_ee74cc9d-6d23-48d4-a6f5-4d6cc7f94e86)
 
 ## Terms
@@ -164,14 +164,14 @@ Context surface: the plan's Terms and this task.
 Files:
 - `agents/skills/review-plan/SKILL.md`
 
-- [ ] Insert the quoted paragraph verbatim as a new paragraph in the `## Reconciliation gate` section, immediately after the sentence ending `permitted mutation scope to reconciliation.` and before the paragraph beginning `The reconciliation result is recorded`: [class: IMPLEMENTATION_REQUIRED]
+- [x] Insert the quoted paragraph verbatim as a new paragraph in the `## Reconciliation gate` section, immediately after the sentence ending `permitted mutation scope to reconciliation.` and before the paragraph beginning `The reconciliation result is recorded`: [class: IMPLEMENTATION_REQUIRED]
   The trigger evaluation is a round-close step, not a later hand read: at every round close, while the round's staging sidecar is written, the orchestrator evaluates the churn and recurrence triggers against the two most recent comparable rounds and records the evaluated outcome in the round's `extensions.convergence` (the controlling trigger among the evaluated churn and recurrence arms, or `none` when no evaluated arm fired, with the two compared open-blocking counts; review evidence self-contradiction remains the gate's separate in-round reconcile condition and stays outside this recorded member set). Each round's open-blocking count is read from that round's own sidecar, from its written convergence blocker counts when present and otherwise from its staged findings rows carrying `blocking: true` without a resolved triage value, so a round whose convergence counters were never written still yields the count the trigger compares; the same two sidecars source the other arms (the findings rows' pattern fields, whose owner prefix names the lens per the sidecar pattern-id contract, for the fold-defect and wording ratio arm, the staged findings row count for the total-staged arm, and cross-round pattern recurrence for the recurrence trigger). The evaluation runs before the loop records the round's continue-or-pause decision; when a trigger fires at the close, the Scope and complexity policy's non-convergence sequence (reconcile, then the bounded self-heal assessment) starts at that close instead of a later hand-recognized pause.
-- [ ] Insert the quoted sentences verbatim into the `Scope and complexity policy` paragraph of the same file, immediately after the sentence ending `pause for operator direction before another change or review.` and before the sentence beginning `If a fresh review of the changed alternative`: [class: IMPLEMENTATION_REQUIRED]
+- [x] Insert the quoted sentences verbatim into the `Scope and complexity policy` paragraph of the same file, immediately after the sentence ending `pause for operator direction before another change or review.` and before the sentence beginning `If a fresh review of the changed alternative`: [class: IMPLEMENTATION_REQUIRED]
   An unattended or standing-authorized run does not pause for a user reply while the assessment names an option the execution plan explicitly authorizes: the run carries out that option and continues the loop under the unchanged review budgets, cap-closure mechanics, and exit criteria. The pause arms of this policy stay the only pause paths: no suitable option, an unauthorized attempt, a consumed or unknown attempt state, the same blockers after a fresh review, and a review-budget breach.
   The existing sentence `If a fresh review of the changed alternative leaves the same blockers, pause before another review.` survives verbatim after the insertion.
-- [ ] Run → expect RED before the insertions and GREEN after: each Task 1 span grep in Validation Commands is absent from the file at authoring time (RED recorded in the preamble) and present exactly once once both insertions land. [class: REPOSITORY_TEST]
-- [ ] Run the touched-set gates: the em-dash added-lines scan, the public-hygiene scan, and the byte-budget gate `--check` (ceiling class clean). [class: REPOSITORY_TEST]
-- [ ] Commit: `review-plan: evaluate convergence triggers at round close and continue unattended past an authorized option` [class: IMPLEMENTATION_REQUIRED]
+- [x] Run → expect RED before the insertions and GREEN after: each Task 1 span grep in Validation Commands is absent from the file at authoring time (RED recorded in the preamble) and present exactly once once both insertions land. [class: REPOSITORY_TEST]
+- [x] Run the touched-set gates: the em-dash added-lines scan, the public-hygiene scan, and the byte-budget gate `--check` (ceiling class clean). [class: REPOSITORY_TEST]
+- [x] Commit: `review-plan: evaluate convergence triggers at round close and continue unattended past an authorized option` [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 2: Plans-loop mirror pointer for the round-close timing
 
@@ -180,11 +180,11 @@ Context surface: the plan's Terms and this task.
 Files:
 - `agents/skills/plans/plan-quality-gate.md`
 
-- [ ] Insert the quoted sentence verbatim into rule 13 of the file, immediately after the sentence ending `Record the previous and current blocker counts and the controlling trigger in `extensions.convergence` for each round.` and before the sentence beginning `A configured cap alone does not trigger reconciliation.`: [class: IMPLEMENTATION_REQUIRED]
+- [x] Insert the quoted sentence verbatim into rule 13 of the file, immediately after the sentence ending `Record the previous and current blocker counts and the controlling trigger in `extensions.convergence` for each round.` and before the sentence beginning `A configured cap alone does not trigger reconciliation.`: [class: IMPLEMENTATION_REQUIRED]
   The controlling trigger is evaluated at every round close, before the loop's continue-or-pause decision for the round, per the round-close evaluation step in review-plan's Reconciliation gate, which owns the recorded member set; this rule mirrors that timing and adds no second procedure.
   The existing sentence `A configured cap alone does not trigger reconciliation.` survives verbatim after the insertion.
-- [ ] Run → expect RED before and GREEN after the insertion: the Task 2 span greps in Validation Commands (the timing pointer, the mirror pointer, the member-set owner clause, and the no-second-procedure clause) turn present-exactly-once. [class: REPOSITORY_TEST]
-- [ ] Commit: `plans: mirror the round-close trigger-evaluation timing in the loop rules` [class: IMPLEMENTATION_REQUIRED]
+- [x] Run → expect RED before and GREEN after the insertion: the Task 2 span greps in Validation Commands (the timing pointer, the mirror pointer, the member-set owner clause, and the no-second-procedure clause) turn present-exactly-once. [class: REPOSITORY_TEST]
+- [x] Commit: `plans: mirror the round-close trigger-evaluation timing in the loop rules` [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 3: Joint battery over the changed tree
 
@@ -192,8 +192,8 @@ Context surface: the plan's Terms and this task.
 
 Files: none (verification only; no file changes).
 
-- [ ] Run the complete Validation Commands block from the repository root over the changed tree and expect every command green, with the pins recorded-red note carried where the loop's own battery runs the pins suite. [class: REPOSITORY_TEST]
-- [ ] Verify cross-file consistency: the plans mirror sentence names review-plan's Reconciliation gate, and each of the three insertions occurs exactly once in its file with its anchor and tail sentences intact. [class: REPOSITORY_TEST]
+- [x] Run the complete Validation Commands block from the repository root over the changed tree and expect every command green, with the pins recorded-red note carried where the loop's own battery runs the pins suite. [class: REPOSITORY_TEST]
+- [x] Verify cross-file consistency: the plans mirror sentence names review-plan's Reconciliation gate, and each of the three insertions occurs exactly once in its file with its anchor and tail sentences intact. [class: REPOSITORY_TEST]
 
 ## Documentation Impact Assessment
 

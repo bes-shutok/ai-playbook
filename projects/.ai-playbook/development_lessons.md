@@ -8727,6 +8727,8 @@ See also #461 for the lock-lifetime half of the same one-shot-shell machinery.
 
 **Why:** witnessed 2026-10-08: a worktree closeout's copy loop enumerated 4 of 14 review-record files; the copy succeeded; the worktree teardown then destroyed the other 10 originals (five review rounds, markdown plus sidecar each). Recovery rebuilt every record byte-faithfully from git objects because a docs sync had committed them earlier in the run; an unsynced gitignored original would have been unrecoverable. The transfer-out ordering rule already existed - the missing term was the count-before-destroy verification.
 
+Second witness: a later closeout verified the migration manifest and removal gate, but removed the worktree while a separate ignored-file mismatch remained unresolved; the unmatched source bytes were lost.
+
 **See also:** UL 507 (re-run the worktree transfer-out before removal after a landing deferral), UL 526 (gate destructive cleanup on a witness captured before the risky step), #207 (migration folds derive their probe set from the deleted source).
 
 ## 540. Close an Interrupted Adoption Chain at Its Adopter

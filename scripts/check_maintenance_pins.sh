@@ -1698,6 +1698,34 @@ expect_absent_flat "consult must not restate the home's slug-key vacuous-clause 
 expect_absent_flat "consult must not restate the home's item-line comparison-form literal (decisions D2 consult; restatement guard, holds green on the pre-amendment bytes and after Task 2)" "both sides resolved to the facts-resolved repo-relative row path" "$DE"
 expect_absent_flat "consult must not restate the home's item-line comparison-form literal (survey-arms Authoring-claim consult; restatement guard, holds green on the pre-amendment bytes and after Task 2)" "both sides resolved to the facts-resolved repo-relative row path" "$SA"
 
+# --- D-20 record and landing-sweep refusal arm pins (plan
+# docs/history/plans/2026-11-20-authoring-freeze-sweep-refusal-decay-arm.md,
+# Task 3): one cell per verbatim span, one cell per decay condition's
+# distinctive wording, and the fresh-claim conjunct cell doubling as the
+# fail-closed routing pin. The plan's wording names the warning-only
+# placement family; a warning-only cell cannot move the exit, and these
+# spans must (a deleted D-20 record or arm must fail the suite), so the
+# cells join the blocking pin family instead - the stricter direction,
+# deviation from the plan's family wording recorded here.
+OD="$repo/docs/maintenance/operator-directives.md"
+PP="$repo/agents/skills/plans/phase-0-placement.md"
+pin "D-20 record heading" grep -qF '## D-20: decayed checkout record state' "$OD"
+pin "D-20 fail-closed clause" grep -qF 'each checked fail-closed from disk before any repair' "$OD"
+pin "D-20 staged-deletion exclusion" grep -qF 'staged-deletion sub-class stays outside this record condition set' "$OD"
+pin "D-20 condition 2 Frozen-line conjunct" grep -qF "every \`Frozen:\` line whose entry references the refused record state's slugs or basenames resolves to no live session" "$OD"
+pin "D-20 no-machinery clause present exactly twice (D-19's frozen copy plus D-20's; a bare grep stays green if D-20's copy is deleted, so the count is the discriminator)" test "$(grep -oF 'adds no automation primitive, schema field, validator, or gate' "$OD" | wc -l | tr -d ' ')" -eq 2
+pin "D-20 condition 1 non-log-path set" grep -qF 'no rolling prompt log path appears in the refused set' "$OD"
+pin "D-20 condition 2 fresh-claim conjunct (the fail-closed routing pin: condition (2) wording carries the claims-directory fresh-updated conjunct)" grep -qF "each claims-directory file with a fresh \`updated:\` is compared against the refused record state and any match, and any unparseable claim file, keeps the operator gate" "$OD"
+pin "D-20 condition 3 two-hour age floor over the refused record state's on-disk mtime" grep -qF "measured over the refused record state's on-disk mtime" "$OD"
+pin "D-20 condition 3 multi-path youngest-mtime clause" grep -qF "the age floor reads over the youngest refused path's mtime so a fresh copy never passes" "$OD"
+pin "D-20 condition 4 documented canonical bytes requirement" grep -qF 'the canonical bytes are documented in a filed row or lesson and the repair applies that documented form, never an improvised shape' "$OD"
+pin "D-20 condition 5 blob-preserving application" grep -qF 'the pre-image blob shas are recorded before mutation, no byte is destroyed' "$OD"
+pin "D-20 failing-condition routing to the release-then-cleanup stand-down" grep -qF "routes the session through the Phase 0 freeze's landing-sweep refusal arm's release-then-cleanup stand-down" "$OD"
+pin "phase-0 landing-sweep refusal arm extension span" grep -qF 'The delta extends to a landing-sweep refusal' "$PP"
+pin "phase-0 release-then-cleanup ordering span" grep -qF 'releases or finalizes the done lock only after the owned delta is cleaned' "$PP"
+pin "phase-0 bounded deferral span" grep -qF 'bounded deferral naming the refusing gates and the failing decay conditions' "$PP"
+pin "template-authoring transaction shell mirror span" grep -qF 'the arm runs inside the transaction shell before it exits' "$TA"
+
 # --- rearm-on-touch surfaces (Task 4) ---
 pin "step 0 rearm-on-touch check" grep -qF 'rearm-on-touch check: consult the scheduler state file first' "$S"
 expect_absent "superseded listing-first rearm-on-touch trigger must be absent from SKILL.md" 'when the automation listing shows no ENABLED parent' "$S"

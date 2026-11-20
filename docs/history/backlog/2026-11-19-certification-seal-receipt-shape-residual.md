@@ -7,6 +7,7 @@
 - **Class:** fix-class
 - **Origin class:** records-provenance (certification-residual routing)
 - **Cluster:** docs/history/backlog/2026-11-19-stale-capture-record-commit-peer-clobber.md (same scene; that row owns the stranded-commit class and its repair arm, this row owns the receipt-shape deviation its repair surfaced)
+- **Cluster:** docs/history/backlog/2026-11-21-certification-seal-receipt-append-no-commit-leg.md (same ledger; that row owns the receipt append's missing commit leg, this row owns the deviant compact-row shape)
 - **Dedup probe:** searched open backlog for "certification-seal", "receipt shape", "serialized receipt"; nearest hits are the owner row (strand repair, not receipt shape) and `docs/history/certification-seal-landing-diagnostic-write-failures.md` (primary-write failures, not shape deviations); no open row covers the shape class.
 
 ## Problem statement

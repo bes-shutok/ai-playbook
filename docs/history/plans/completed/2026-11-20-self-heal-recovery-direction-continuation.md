@@ -7,7 +7,7 @@ Backlog origins (scope of record):
 Driving force: efficiency
 Plan review record: the staging series `.ai-playbook/reviews/YYYY-MM-DD-plan-review-self-heal-recovery-direction-continuation-r*.md` (highest round for this source plan is authoritative)
 Execution budget: 0.5h total, largest task 0.5h
-Executed: no
+Executed: yes (1b2c3b1b90f3d29a7a6097c3f3263aaa1719ecee)
 Authoring claim: 2026-11-20-self-heal-explicit-recovery-direction-recurrence (session 01a1f45a-3820-70b3-8c2c-91b7b6b3d313)
 
 ## Terms
@@ -100,9 +100,13 @@ Files:
 Primary class anchors:
 - `Recovery opening rule` in `agents/skills/self-heal/SKILL.md`
 
-- [ ] Recovery opening rule clarifies future continuation timing: given an explicit recovery request and a scheduled future run but no unmet prerequisite for the next action, expects the authorized next action to proceed in the current session. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Existing stop condition remains binding: given a verified live owner or owner-defined closeout prerequisite blocks the requested action, expects self-heal to name that prerequisite and preserve the protected resource. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Replace the existing opening paragraph with concise wording that states: continue authorized work when its next action is available; a scheduled continuation alone is no blocker; invoke self-heal when an evidenced obstacle stops work; preserve the caller's scope, permissions, hard gates, worker-liveness rules, retry budget, and completion boundary. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run self-heal against the two scenarios above and confirm the instructions lead to the expected outcomes without weakening any existing gate. [class: REPOSITORY_TEST]
-- [ ] Run the listed validation commands and record their results. [class: REPOSITORY_TEST]
-- [ ] Commit: `docs: clarify self-heal continuation timing` [class: IMPLEMENTATION_REQUIRED]
+- [x] Recovery opening rule clarifies future continuation timing: given an explicit recovery request and a scheduled future run but no unmet prerequisite for the next action, expects the authorized next action to proceed in the current session. [class: IMPLEMENTATION_REQUIRED]
+- [x] Existing stop condition remains binding: given a verified live owner or owner-defined closeout prerequisite blocks the requested action, expects self-heal to name that prerequisite and preserve the protected resource. [class: IMPLEMENTATION_REQUIRED]
+- [x] Replace the existing opening paragraph with concise wording that states: continue authorized work when its next action is available; a scheduled continuation alone is no blocker; invoke self-heal when an evidenced obstacle stops work; preserve the caller's scope, permissions, hard gates, worker-liveness rules, retry budget, and completion boundary. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run self-heal against the two scenarios above and confirm the instructions lead to the expected outcomes without weakening any existing gate. [class: REPOSITORY_TEST]
+- [x] Run the listed validation commands and record their results. [class: REPOSITORY_TEST]
+- [x] Commit: `docs: clarify self-heal continuation timing` [class: IMPLEMENTATION_REQUIRED]
+## Disposition of migrated backlog items
+
+- `docs/history/backlog/2026-11-20-self-heal-explicit-recovery-direction-recurrence.md` was completed by this plan and deleted in the archive commit.
+- `docs/history/backlog/2026-11-20-self-heal-scheduled-continuation-as-stop.md` was completed by this plan and deleted in the archive commit.

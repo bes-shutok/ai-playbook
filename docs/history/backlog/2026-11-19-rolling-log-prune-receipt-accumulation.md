@@ -1,7 +1,7 @@
 # Backlog: rolling-log prune receipts accumulate in the log files and push every read past tool output caps
 
 - **Filed:** 2026-11-19, 24h session-pattern harvest learn run (learn Step 1.9 project-issue capture)
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-21-rolling-log-prune-receipt-accumulation.md)
 - **Workflow:** backlog
 - **Priority:** medium
 - **Class:** fix-class

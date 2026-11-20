@@ -1,7 +1,7 @@
 # Backlog: the authoring freeze's landing sweep refuses on checkout record state with no unattended decay arm
 
 - **Filed:** 2026-11-19, standalone learn over the 04:00 author carrier session (sess_bb40bf45, one-shot automation-1a3f6579)
-- **Status:** open
+- **Status:** covered (docs/history/plans/completed/2026-11-20-authoring-freeze-sweep-refusal-decay-arm.md; Executed: yes, landing 2026-11-21)
 - **Workflow:** backlog
 - **Priority:** high
 - **Origin class:** witnessed availability defect (walk-invariant stop; 2026-11-10 arc via the log-path class, 2026-11-19 01:00 and 04:00 carriers via this class)

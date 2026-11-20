@@ -1,7 +1,7 @@
 # Backlog: record gates enforce divergent slug grammars for the same artifact identity, so producers guess wrong and pay a re-mint cycle per mismatch
 
 - **Filed:** 2026-11-20, 24h session-pattern harvest learn run (learn Step 1.8; record-receipt grammar family)
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-21-record-gate-slug-grammar-divergence.md)
 - **Workflow:** backlog
 - **Priority:** medium
 - **Class:** fix-class

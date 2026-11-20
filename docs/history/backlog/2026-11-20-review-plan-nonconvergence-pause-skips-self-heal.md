@@ -1,4 +1,4 @@
-Status: covered-pending-execution (docs/history/plans/2026-11-20-review-plan-nonconvergence-self-heal-at-round-close.md)
+Status: covered (docs/history/plans/2026-11-20-review-plan-nonconvergence-self-heal-at-round-close.md)
 Workflow: backlog
 Priority: medium
 Class: fix-class (the review loop paused on a churn trigger without the mandated self-heal assessment; the simplification only happened after a user reply)

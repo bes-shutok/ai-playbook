@@ -8,8 +8,9 @@ Every fixture is hermetic: the task-index SQLite database, the scheduler
 state file, and the memory index are temporary paths injected explicitly
 into every helper and CLI call; fixed UTC epochs are pinned; no helper is
 ever invoked without an explicit path, and a suite-level guard asserts the
-live scheduler state and the live memory-index surfaces are byte-unchanged
-across the whole suite.
+live scheduler state and the live memory-index surfaces keep their
+import-time stat fingerprints (size, mtime, inode, with -wal/-shm
+siblings) across the whole suite.
 
 Covered: terminal success and failure recording, duplicate observation,
 nonterminal and missing-event unknowns (no state or memory write), absent
@@ -56,11 +57,34 @@ witness, and error containment.
 
 The Task 2 census matrix cells pin the CLI dispatch verdict, the note,
 correction, and ambiguous trace reads, the unreadable and absent surface
-degradation, the mixed traced/untraced set, and the read-only negative
-control with HOME and ZCODE_DATA_BASE_DIR redirected.
+degradation, the mixed traced/untraced member set, and the read-only
+negative control with HOME and ZCODE_DATA_BASE_DIR redirected.
+
+The session-store cross-check cells (plan
+docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+Task 1) pin the read path's terminal-evidence consult: the contradiction
+and corroboration arms, the store-unavailable demotion reusing the
+missing-table and missing-columns shapes, the demoted payload shape, the
+missing-session and reuse-ambiguous demotions, dispatch-terminal
+isolation, the claimed-status parity, the redirected-home hermeticity
+guard, the read-only closed-connection contract, the out-of-map and NULL
+store-token demotions, the URI metachar path hardening, and the fixture
+schema's session_id index parity with the live store. An autouse fixture
+redirects HOME to a fixture home carrying no session store for every
+cell and asserts every sqlite connection targets the fixture root.
+
+The Task 2 cells (same plan) pin the census member set's per-member
+cross-check (the census's own unknown arms keep precedence): a
+contradicted member is listed class unknown with the named reason and
+excluded from eligible_count, a corroborated member keeps today's
+eligible class, the record path refuses every demoted consult shape
+with the scheduler state notes[] array byte-identical, and a
+cross-check-demoted row routes the re-derivation through the
+unknown-no-append path.
 """
 
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -77,6 +101,8 @@ import maintenance_fire_outcomes as mfo
 # --- pinned UTC epochs (all fixtures use these; nothing reads the clock) ---
 FIRE_MS = 1793934000000          # 2026-11-06T03:00:00Z, the incident fire time
 LATE_FIRE_MS = 1793937600000     # 2026-11-06T04:00:00Z
+REUSE_FIRE_MS = LATE_FIRE_MS + 60 * 60 * 1000      # reuse-witness fire slot
+REUSE2_FIRE_MS = REUSE_FIRE_MS + 60_000            # the reused session's peer
 RUN_END_MS = FIRE_MS + 60_000    # terminal updated_at one minute after fire
 OVERLAP_FIRE_MS = FIRE_MS + 30_000
 OVERLAP_END_MS = FIRE_MS + 90_000
@@ -200,6 +226,85 @@ def failed_meta():
     })
 
 
+# --- session-store fixtures (the runtime session database surface; plan
+# docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+# Terms) ---
+SESSION_CREATED_MS = FIRE_MS - 60_000
+SESSION_UPDATED_MS = RUN_END_MS
+RAW_STORE_MESSAGE = "fixture session message body"
+
+SESSION_SCHEMA_SQL = [
+    """CREATE TABLE session (
+        id TEXT PRIMARY KEY,
+        last_outcome TEXT,
+        time_created INTEGER NOT NULL,
+        time_updated INTEGER NOT NULL
+      )""",
+    # the message table mirrors the live store's probed shape (tracked
+    # witness: the probed-facts clause of the amendment sentence in
+    # docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md,
+    # read-only probe 2026-11-21)
+    """CREATE TABLE message (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL,
+        time_created INTEGER NOT NULL,
+        time_updated INTEGER NOT NULL,
+        data TEXT NOT NULL,
+        sequence INTEGER
+      )""",
+    # the live store's session_id-led covering index (same witness): the
+    # consult's COUNT(*) FROM message WHERE session_id=? is an index
+    # SEARCH on the live surface, never a scan of the multi-GB table; the
+    # fixture carries the equivalent index and the parity cell asserts it,
+    # so fixture schema drift cannot hide the unindexed-scan hazard class
+    """CREATE INDEX message_session_sequence_idx
+        ON message(session_id, sequence, time_created, id)""",
+]
+
+
+def build_session_db(tmp_path, sessions=(), messages=(),
+                     name="session-store.sqlite"):
+    """A session-store fixture: the session table (id, last_outcome,
+    time_created, time_updated) and the live-shaped message table (content
+    records keyed by session_id, carrying the live store's
+    session_id-led covering index). sessions entries are (id, last_outcome)
+    pairs; messages entries are (id, session_id) pairs carrying an inert
+    body."""
+    db_path = tmp_path / name
+    conn = sqlite3.connect(str(db_path))
+    for statement in SESSION_SCHEMA_SQL:
+        conn.execute(statement)
+    for session_id, last_outcome in sessions:
+        conn.execute(
+            "INSERT INTO session VALUES (?,?,?,?)",
+            (session_id, last_outcome, SESSION_CREATED_MS, SESSION_UPDATED_MS))
+    for message_id, message_session in messages:
+        conn.execute(
+            "INSERT INTO message (id, session_id, time_created,"
+            " time_updated, data) VALUES (?,?,?,?,?)",
+            (message_id, message_session, SESSION_CREATED_MS,
+             SESSION_UPDATED_MS, RAW_STORE_MESSAGE))
+    conn.commit()
+    conn.close()
+    return db_path
+
+
+def corroborating_store(tmp_path, ledger_outcome="failed",
+                        session_id=SESSION_ID, message_count=1,
+                        name="session-store.sqlite"):
+    """A session store whose row corroborates the given ledger outcome
+    through the corroboration map (failed matches error, succeeded
+    matches completed), so pre-existing terminal cells keep today's
+    shape under the cross-check."""
+    return build_session_db(
+        tmp_path,
+        sessions=[(session_id, mfo.SESSION_OUTCOME_CORROBORATION[ledger_outcome])],
+        messages=[("msg-%d" % index, session_id)
+                  for index in range(message_count)],
+        name=name,
+    )
+
+
 def write_state(tmp_path, notes=None):
     state_path = tmp_path / "scheduler-state.json"
     state = {
@@ -276,9 +381,11 @@ def skipped_db(tmp_path):
 
 
 def test_success_records_note_and_keyed_correction(tmp_path, succeeded_db):
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(succeeded_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(succeeded_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert result["status"] == "terminal"
     assert result["outcome"] == "succeeded"
     assert result["session_id"] == SESSION_ID
@@ -321,8 +428,10 @@ def test_success_records_note_and_keyed_correction(tmp_path, succeeded_db):
 
 
 def test_failure_records_structured_error_class(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert result["status"] == "terminal"
     assert result["outcome"] == "failed"
     assert result["error_class"] == "provider_business/invalid_request"
@@ -347,7 +456,9 @@ def test_failure_records_structured_error_class(tmp_path, failed_db):
 
 
 def test_no_type_field_in_note_grammar(tmp_path, failed_db):
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     text = mfo.outcome_note_text(result)
     fields = mfo.parse_outcome_note(text)
     assert "type" not in fields
@@ -364,8 +475,10 @@ def test_no_type_field_in_note_grammar(tmp_path, failed_db):
 
 
 def test_duplicate_observation_is_idempotent(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     first = mfo.record_outcome_note(state_path, result, NOW_ISO)
     second = mfo.record_outcome_note(state_path, result, "2026-11-06T04:05:00+00:00")
     assert second["status"] == "unchanged"
@@ -848,7 +961,9 @@ def test_absent_error_detail_yields_unknown_class(tmp_path):
         runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
         # no tasks row at all: attribution absent
     )
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path)
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert result["status"] == "terminal"
     assert result["outcome"] == "failed"
     assert result["error_class"] == mfo.UNKNOWN
@@ -868,7 +983,9 @@ def test_absent_attribution_member_yields_unknown_class(tmp_path):
         runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
         tasks_meta=[(WORKSPACE, SESSION_ID, partial)],
     )
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path)
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert result["error_class"] == mfo.UNKNOWN
     assert result["retryable"] is None
 
@@ -876,7 +993,8 @@ def test_absent_attribution_member_yields_unknown_class(tmp_path):
 def test_sensitive_raw_fields_are_never_persisted(tmp_path, failed_db):
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(corroborating_store(tmp_path)))
     mfo.record_outcome_note(state_path, result, NOW_ISO)
     mfo.append_correction(index_path, result)
     mfo.update_correction_status(state_path, AUTO_ID, FIRE_MS, "done")
@@ -1035,8 +1153,10 @@ def test_retention_ignores_correction_status(tmp_path):
 
 
 def test_append_first_supersession_keeps_armed_line(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     first = mfo.append_correction(index_path, result)
     assert first["status"] == "appended"
     text = index_path.read_text(encoding="utf-8")
@@ -1054,10 +1174,12 @@ def test_append_first_supersession_keeps_armed_line(tmp_path, failed_db):
 
 
 def test_failed_append_recovery_via_rederivation(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
     index_path = write_index(
         tmp_path, [armed_line(AUTO_ID), armed_line(AUTO_ID)])  # non-unique
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     mfo.record_outcome_note(state_path, result, NOW_ISO)
 
     blocked = mfo.append_correction(index_path, result)
@@ -1072,7 +1194,8 @@ def test_failed_append_recovery_via_rederivation(tmp_path, failed_db):
     # survey's re-derivation retries the append and closes the correction
     index_path.write_text(armed_line(AUTO_ID) + "\n", encoding="utf-8")
     report = mfo.rederive_missing_corrections(failed_db, index_path, WORKSPACE,
-                                              state_path=state_path)
+                                              state_path=state_path,
+                                              session_db=str(session_db))
     assert report and report[0]["status"] == "appended"
     assert report[0]["note_status"] == "updated"
     assert mfo.read_correction(index_path, AUTO_ID, FIRE_MS)["status"] == "complete"
@@ -1082,12 +1205,15 @@ def test_failed_append_recovery_via_rederivation(tmp_path, failed_db):
 
 def test_missing_correction_rederived_after_note_ages_out(tmp_path, failed_db):
     # runtime row retained; the state note was pruned by retention earlier
+    session_db = corroborating_store(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    report = mfo.rederive_missing_corrections(failed_db, index_path, WORKSPACE)
+    report = mfo.rederive_missing_corrections(failed_db, index_path, WORKSPACE,
+                                              session_db=str(session_db))
     assert report and report[0]["status"] == "appended"
     assert mfo.read_correction(index_path, AUTO_ID, FIRE_MS)["status"] == "complete"
     # a second survey re-derivation coalesces instead of duplicating
-    report2 = mfo.rederive_missing_corrections(failed_db, index_path, WORKSPACE)
+    report2 = mfo.rederive_missing_corrections(failed_db, index_path, WORKSPACE,
+                                               session_db=str(session_db))
     assert report2 and report2[0]["status"] == "complete"
     corrections = [l for l in index_path.read_text(encoding="utf-8").splitlines()
                    if l.startswith(mfo.CORRECTION_PREFIX)]
@@ -1217,8 +1343,10 @@ def test_read_side_suppression_clause_pinned_in_skill_text():
 
 
 def test_concurrent_identical_state_observation_coalesces(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     peer_note = {"at": "2026-11-06T03:04:00+00:00",
                  "note": mfo.outcome_note_text(result)}
 
@@ -1246,8 +1374,10 @@ def test_concurrent_identical_state_observation_coalesces(tmp_path, failed_db):
 
 
 def test_concurrent_identical_index_observation_coalesces(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     peer_line = mfo.correction_line_text(result)
 
     real_read = mfo._read_bytes
@@ -1272,8 +1402,10 @@ def test_concurrent_identical_index_observation_coalesces(tmp_path, failed_db):
 
 
 def test_second_drift_records_loss_without_writing(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
 
     real_load = mfo._load_state
     state = {"calls": 0}
@@ -1302,8 +1434,10 @@ def test_second_drift_records_loss_without_writing(tmp_path, failed_db):
 
 
 def test_conflicting_state_outcome_is_unknown_without_write(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert mfo.record_outcome_note(state_path, result, NOW_ISO)["status"] == "recorded"
 
     conflicting = dict(result, outcome="succeeded")
@@ -1318,10 +1452,12 @@ def test_conflicting_state_outcome_is_unknown_without_write(tmp_path, failed_db)
 def test_re_record_identical_data_after_done_flip_reuses_note(tmp_path, failed_db):
     # idempotency is decided on the outcome-data fields only: the
     # writer-managed correction status never collides with it, so
-    # re-recording identical data after this module flipped the note to
-    # done is idempotent reuse, not unknown
+    # re-recording identical outcome data after this module flipped the
+    # note to done is idempotent reuse, not unknown
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert mfo.record_outcome_note(state_path, result, NOW_ISO)["status"] == "recorded"
     mfo.update_correction_status(state_path, AUTO_ID, FIRE_MS, "done")
 
@@ -1337,8 +1473,10 @@ def test_re_record_identical_data_after_done_flip_reuses_note(tmp_path, failed_d
 def test_re_record_different_outcome_after_done_flip_still_conflicts(tmp_path, failed_db):
     # a genuinely different outcome datum is a conflict even when the
     # correction status also differs
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     mfo.record_outcome_note(state_path, result, NOW_ISO)
     mfo.update_correction_status(state_path, AUTO_ID, FIRE_MS, "done")
 
@@ -1353,8 +1491,10 @@ def test_re_record_different_outcome_after_done_flip_still_conflicts(tmp_path, f
 
 
 def test_conflicting_index_entries_are_ambiguous(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert mfo.append_correction(index_path, result)["status"] == "appended"
     conflicting = dict(result, outcome="succeeded")
     outcome = mfo.append_correction(index_path, conflicting)
@@ -1379,16 +1519,19 @@ def test_conflicting_index_entries_are_ambiguous(tmp_path, failed_db):
 
 
 def test_ambiguous_conflict_is_reported_not_corrected(tmp_path, failed_db):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     mfo.record_outcome_note(state_path, result, NOW_ISO)
     mfo.append_correction(index_path, result)
     conflicting = dict(result, outcome="succeeded")
     with open(index_path, "a", encoding="utf-8") as handle:
         handle.write(mfo.correction_line_text(conflicting) + "\n")
     report = mfo.rederive_missing_corrections(failed_db, index_path, WORKSPACE,
-                                              state_path=state_path)
+                                              state_path=state_path,
+                                              session_db=str(session_db))
     assert report[0]["status"] == "ambiguous"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert "correction=pending" in state["notes"][0]["note"]  # never flipped done
@@ -1404,8 +1547,10 @@ def test_rederive_done_flip_requires_matching_body(tmp_path):
         runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
         name="plain-fire.sqlite",
     )
+    session_db = corroborating_store(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    plain = mfo.read_fire_outcome(db_plain, AUTO_ID, FIRE_MS, WORKSPACE)
+    plain = mfo.read_fire_outcome(db_plain, AUTO_ID, FIRE_MS, WORKSPACE,
+                                  session_db=str(session_db))
     assert plain["error_class"] == mfo.UNKNOWN
     assert mfo.append_correction(index_path, plain)["status"] == "appended"
     before_index = index_path.read_bytes()
@@ -1417,12 +1562,14 @@ def test_rederive_done_flip_requires_matching_body(tmp_path):
         name="attribution-fire.sqlite",
     )
     state_path = write_state(tmp_path)
-    result = mfo.read_fire_outcome(db_attribution, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(db_attribution, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert result["error_class"] != plain["error_class"]
     mfo.record_outcome_note(state_path, result, NOW_ISO)
 
     report = mfo.rederive_missing_corrections(
-        db_attribution, index_path, WORKSPACE, state_path=state_path)
+        db_attribution, index_path, WORKSPACE, state_path=state_path,
+        session_db=str(session_db))
     assert report and report[0]["status"] == "ambiguous"
     assert report[0]["index_status"] == "ambiguous"
     assert "note_status" not in report[0]  # no done flip attempted
@@ -1438,19 +1585,705 @@ def test_rederive_done_flip_requires_matching_body(tmp_path):
 def test_rederive_done_flip_with_matching_body(tmp_path, failed_db):
     # the index already holds the identical derived correction body; the
     # re-derivation confirms complete-with-matching-body and flips done
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(failed_db, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     mfo.record_outcome_note(state_path, result, NOW_ISO)
     assert mfo.append_correction(index_path, result)["status"] == "appended"
 
     report = mfo.rederive_missing_corrections(
-        failed_db, index_path, WORKSPACE, state_path=state_path)
+        failed_db, index_path, WORKSPACE, state_path=state_path,
+        session_db=str(session_db))
     assert report and report[0]["status"] == "complete"
     assert report[0]["note_status"] == "updated"
     assert report[0]["note_reason"] == "correction-done"
     state = json.loads(state_path.read_text(encoding="utf-8"))
     assert "correction=done" in state["notes"][0]["note"]
+
+
+# ---------------------------------------------------------------------------
+# Session-store cross-check (plan
+# docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+# Task 1): the read path consults the runtime session store at the
+# terminal-evidence boundary before any terminal fact is consumed. Every
+# cell passes an explicit session-store fixture path; no consult reaches
+# the home fallback (the autouse hermeticity guard enforces it suite-wide).
+# ---------------------------------------------------------------------------
+
+
+def test_session_store_contradiction_demotes_terminal_failed(tmp_path):
+    # the witnessed incident shape: the ledger records failed (empty error
+    # column, zero attempts) while the linked session completed with
+    # message records present
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                      attempts=0, error="")],
+        name="contradiction-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", SESSION_ID),
+                  ("msg-3", SESSION_ID)],
+        name="contradiction-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-contradiction"
+    assert result["observed_outcome"] == "failed"
+    assert result["store_last_outcome"] == "completed"
+    assert result["message_count"] == 3
+    assert result["session_id"] == SESSION_ID
+    # structured members only: the store's content records never surface
+    assert RAW_STORE_MESSAGE not in json.dumps(result, sort_keys=True)
+
+
+def test_session_store_corroboration_keeps_terminal_shape(tmp_path):
+    # the same ledger shape with the session row reading error stays a
+    # confident terminal failed in today's result shape, unchanged
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        name="corroboration-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="corroboration-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "terminal"
+    assert result["reason"] == "ok"
+    assert result["outcome"] == "failed"
+    assert result["session_id"] == SESSION_ID
+    assert result["error_class"] == mfo.UNKNOWN
+    # the map's other arm: ledger succeeded matches store completed
+    succeeded_ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID_OTHER, LATE_FIRE_MS, "succeeded", SESSION_ID,
+                      LATE_FIRE_MS + 60_000)],
+        name="corroboration-succeeded-ledger.sqlite",
+    )
+    completed_store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-2", SESSION_ID)],
+        name="corroboration-completed-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(succeeded_ledger, AUTO_ID_OTHER,
+                                   LATE_FIRE_MS, WORKSPACE,
+                                   session_db=str(completed_store))
+    assert result["status"] == "terminal"
+    assert result["outcome"] == "succeeded"
+    assert result["reason"] == "ok"
+
+
+def test_session_store_unavailable_demotes_with_reused_shapes(tmp_path):
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        name="unavailable-ledger.sqlite",
+    )
+
+    missing_store = tmp_path / "absent-session-store.sqlite"
+
+    no_tables_store = tmp_path / "no-session-table.sqlite"
+    conn = sqlite3.connect(str(no_tables_store))
+    conn.execute("CREATE TABLE unrelated (x INTEGER)")
+    conn.commit()
+    conn.close()
+
+    no_last_outcome_store = tmp_path / "no-last-outcome-column.sqlite"
+    conn = sqlite3.connect(str(no_last_outcome_store))
+    conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY,"
+                 " time_created INTEGER NOT NULL,"
+                 " time_updated INTEGER NOT NULL)")
+    conn.execute("CREATE TABLE message (id TEXT PRIMARY KEY,"
+                 " session_id TEXT NOT NULL, content TEXT)")
+    conn.commit()
+    conn.close()
+
+    no_message_table_store = tmp_path / "no-message-table.sqlite"
+    conn = sqlite3.connect(str(no_message_table_store))
+    conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY,"
+                 " last_outcome TEXT, time_created INTEGER NOT NULL,"
+                 " time_updated INTEGER NOT NULL)")
+    conn.commit()
+    conn.close()
+
+    no_message_session_store = tmp_path / "no-message-session-column.sqlite"
+    conn = sqlite3.connect(str(no_message_session_store))
+    conn.execute("CREATE TABLE session (id TEXT PRIMARY KEY,"
+                 " last_outcome TEXT, time_created INTEGER NOT NULL,"
+                 " time_updated INTEGER NOT NULL)")
+    conn.execute("CREATE TABLE message (id TEXT PRIMARY KEY, body TEXT)")
+    conn.commit()
+    conn.close()
+
+    expected = [
+        (missing_store, None, None),
+        (no_tables_store, "session", None),
+        (no_last_outcome_store, "session", ["last_outcome"]),
+        (no_message_table_store, "message", None),
+        (no_message_session_store, "message", ["session_id"]),
+    ]
+    for store_path, table, missing in expected:
+        result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                       session_db=str(store_path))
+        assert result["status"] == "unknown", store_path
+        assert result["reason"] == "session-store-unavailable", \
+            (store_path, result)
+        assert result["observed_outcome"] == "failed", (store_path, result)
+        assert "outcome" not in result, (store_path, result)
+        if table is not None:
+            assert result["table"] == table, (store_path, result)
+        if missing is not None:
+            assert result["missing"] == missing, (store_path, result)
+
+
+def test_session_store_demoted_payload_carries_observed_outcome_member(tmp_path):
+    # the demoted result carries the observed ledger outcome as a
+    # non-outcome member (the reader's observed_outcome precedent), never
+    # a top-level outcome field
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                      attempts=0, error="")],
+        name="demoted-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-1", SESSION_ID)],
+        name="demoted-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "unknown"
+    assert "outcome" not in result
+    assert result["observed_outcome"] == "failed"
+
+
+def test_session_store_missing_session_demotes_naming_absent_side(tmp_path):
+    # ledger side: the executed row carries a null session id even though
+    # the store is present and readable
+    null_ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", None, RUN_END_MS)],
+        name="missing-session-null-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="missing-session-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(null_ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-missing-session"
+    assert result["absent_side"] == "ledger"
+    assert result["session_id"] is None
+    assert "outcome" not in result
+    # store side: the named session has no row in a present store
+    absent_ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        name="missing-session-absent-ledger.sqlite",
+    )
+    other_store = build_session_db(
+        tmp_path,
+        sessions=[("sess-other", "error")],
+        messages=[("msg-2", "sess-other")],
+        name="missing-session-other-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(absent_ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(other_store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-missing-session"
+    assert result["absent_side"] == "store"
+    assert result["session_id"] == SESSION_ID
+    assert "outcome" not in result
+
+
+def test_session_store_reuse_ambiguous_names_both_runs(tmp_path):
+    # the sess_6cb2b511 shape: two retained run rows share one session id
+    # even though the store's last_outcome agrees with the failed row
+    ledger = build_db(
+        tmp_path,
+        runs=[
+            run_row("automation-46d13827", FIRE_MS, "failed", SESSION_ID,
+                    RUN_END_MS, run_id="automation-46d13827"),
+            run_row("automation-5e314d42", LATE_FIRE_MS, "succeeded",
+                    SESSION_ID, LATE_FIRE_MS + 60_000,
+                    run_id="automation-5e314d42"),
+        ],
+        name="reuse-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="reuse-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, "automation-46d13827", FIRE_MS,
+                                   WORKSPACE, session_db=str(store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-reuse-ambiguous"
+    assert result["matched_run_ids"] == ["automation-46d13827",
+                                         "automation-5e314d42"]
+    assert result["ledger_outcomes"] == {
+        "automation-46d13827": "failed",
+        "automation-5e314d42": "succeeded",
+    }
+    assert result["session_id"] == SESSION_ID
+    assert "outcome" not in result
+    # the joined peer demotes the same way from its own key
+    peer = mfo.read_fire_outcome(ledger, "automation-5e314d42", LATE_FIRE_MS,
+                                 WORKSPACE, session_db=str(store))
+    assert peer["status"] == "unknown"
+    assert peer["reason"] == "session-store-reuse-ambiguous"
+
+
+def test_session_store_dispatch_terminal_skips_the_consult(tmp_path):
+    # a dispatch-terminal verdict is terminal evidence on its own: no
+    # session consult runs even when a contradicting store row exists,
+    # and an unresolvable store path leaves the verdict unchanged
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, None, SESSION_ID, RUN_END_MS,
+                      dispatch_status="failed_to_dispatch", attempts=4,
+                      error=RAW_DISPATCH_ERROR)],
+        name="dispatch-isolation-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-1", SESSION_ID)],
+        name="dispatch-isolation-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "terminal"
+    assert result["outcome"] == "failed"
+    assert result["error_class"] == "dispatch-failed/attempts=4"
+    assert RAW_DISPATCH_ERROR not in json.dumps(result, sort_keys=True)
+    # the same verdict over a missing store path: the consult never ran
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(tmp_path / "absent-store.sqlite"))
+    assert result["status"] == "terminal"
+    assert result["error_class"] == "dispatch-failed/attempts=4"
+
+
+def test_session_store_consult_runs_for_claimed_status_row(tmp_path):
+    # the dispatch_status value never gates the consult: a terminal row
+    # whose dispatch_status reads the schema default claimed corroborates
+    # and demotes exactly like a dispatched row
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                      dispatch_status="claimed", attempts=0)],
+        name="claimed-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="claimed-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "terminal"
+    assert result["outcome"] == "failed"
+    contradicting = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-2", SESSION_ID)],
+        name="claimed-contradicting-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(contradicting))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-contradiction"
+    assert result["store_last_outcome"] == "completed"
+
+
+def test_session_store_out_of_map_and_null_tokens_never_corroborate(tmp_path):
+    # r1 finding F7 witness: the live store's last_outcome vocabulary
+    # probes completed, error, interrupted, and null (plan Gist edge
+    # cases); an out-of-map token and a NULL token are contradiction
+    # evidence carrying the observed store value, never silent
+    # corroboration
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                      attempts=0, error="")],
+        name="out-of-map-ledger.sqlite",
+    )
+    interrupted_store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "interrupted")],
+        messages=[("msg-1", SESSION_ID)],
+        name="interrupted-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(interrupted_store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-contradiction"
+    assert result["store_last_outcome"] == "interrupted"
+    assert result["observed_outcome"] == "failed"
+    assert "outcome" not in result
+    null_store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, None)],
+        messages=[("msg-2", SESSION_ID)],
+        name="null-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(null_store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-contradiction"
+    assert result["store_last_outcome"] is None
+    assert result["observed_outcome"] == "failed"
+    assert "outcome" not in result
+
+
+def test_session_store_fallback_resolution_stays_inside_redirected_home(
+        tmp_path, monkeypatch):
+    # hermeticity: with HOME redirected to a fixture home carrying no
+    # session store, the fallback resolution lands inside it and a consult
+    # through the fallback demotes instead of reaching the live store
+    home = tmp_path / "redirected-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    resolved = mfo.resolve_session_db_path()
+    assert resolved == home / ".zcode" / "cli" / "db" / "db.sqlite"
+    assert str(REAL_HOME_AT_IMPORT) not in str(resolved)
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        name="fallback-ledger.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE)
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-unavailable"
+    assert str(home) in result["path"]
+    assert str(REAL_HOME_AT_IMPORT) not in result["path"]
+
+
+def test_session_store_consult_is_read_only_and_closes_connections(tmp_path):
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        name="readonly-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", SESSION_ID)],
+        name="readonly-store.sqlite",
+    )
+    snapshot = _census_dir_snapshot(tmp_path)
+    real_connect = sqlite3.connect
+    recorded = []
+    opened = []
+
+    def recording_connect(target, *args, **kwargs):
+        recorded.append((target, kwargs))
+        conn = real_connect(target, *args, **kwargs)
+        opened.append(conn)
+        return conn
+
+    with mock.patch.object(mfo.sqlite3, "connect",
+                           side_effect=recording_connect):
+        result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                       session_db=str(store))
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-contradiction"
+    targets = [uri for uri, _ in recorded]
+    assert any(str(ledger) in target for target in targets)
+    assert any(str(store) in target for target in targets)
+    for uri, kwargs in recorded:
+        assert uri.startswith("file:")
+        assert "mode=ro" in uri
+        assert kwargs.get("uri") is True
+    assert opened
+    for conn in opened:
+        # every connection closed on every path
+        with pytest.raises(sqlite3.ProgrammingError):
+            conn.execute("SELECT 1")
+    # no write to either store and no journal or wal sidecar appeared
+    assert _census_dir_snapshot(tmp_path) == snapshot
+
+
+def test_session_store_fixture_schema_carries_session_id_index(tmp_path):
+    # r1 finding F4 pin: the live store's message table carries a
+    # session_id-led covering index (tracked witness: the probed-facts
+    # clause of the amendment sentence in
+    # docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md,
+    # read-only probe 2026-11-21), so the consult's per-row COUNT is an
+    # index SEARCH there, never a scan of the multi-GB table; the fixture
+    # carries the equivalent index so a fixture schema drift cannot hide
+    # that hazard class
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="fixture-index-parity-store.sqlite",
+    )
+    conn = sqlite3.connect(str(store))
+    try:
+        session_id_led = {}
+        for row in conn.execute("PRAGMA index_list(message)").fetchall():
+            name = row[1]
+            columns = [info[2] for info in
+                       conn.execute("PRAGMA index_info(%s)" % name).fetchall()]
+            if columns and columns[0] == "session_id":
+                session_id_led[name] = columns
+        assert session_id_led.get("message_session_sequence_idx") == \
+            ["session_id", "sequence", "time_created", "id"], session_id_led
+        # metadata-only compile: the placeholder matches no fixture row
+        plan = conn.execute(
+            "EXPLAIN QUERY PLAN"
+            " SELECT COUNT(*) FROM message WHERE session_id = ?",
+            ("fixture-parity-probe-no-row",)).fetchall()
+        detail = " ".join(str(cell) for row in plan for cell in row)
+        assert "SEARCH" in detail and "COVERING INDEX" in detail, detail
+    finally:
+        conn.close()
+
+
+def test_session_store_consult_survives_uri_metachar_path(tmp_path):
+    # r1 finding F5 witness: a store path containing a raw '?' must keep
+    # mode=ro intact; an unencoded '?' would split the URI so the consult
+    # opened a handle against a wrong path (pre-hardening, the split URI
+    # names a nonexistent store). A corroborating store at such a path
+    # still reads terminal through the map, proving the encoded URI
+    # reached the real file.
+    weird_dir = tmp_path / "metachar?dir"
+    weird_dir.mkdir()
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        name="metachar-ledger.sqlite",
+    )
+    store = build_session_db(
+        weird_dir,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="metachar?store.sqlite",
+    )
+    result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(store))
+    assert result["status"] == "terminal"
+    assert result["reason"] == "ok"
+    assert result["outcome"] == "failed"
+    assert result["session_id"] == SESSION_ID
+
+
+def test_session_store_consult_membership_guard_demotes_unmapped_outcome(
+        tmp_path):
+    # r2 finding F16 pin at the helper surface: the map-membership guard
+    # inside consult_session_store requires the ledger outcome to be a
+    # SESSION_OUTCOME_CORROBORATION member before any corroboration
+    # equality runs; an unmapped ledger outcome ("running") beside a NULL
+    # store last_outcome must demote with session-store-contradiction,
+    # never fall into a None == None equality and read as corroboration
+    # (the consult returns None, not a payload, on corroboration)
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "running", SESSION_ID, RUN_END_MS)],
+        name="membership-guard-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, None)],
+        messages=[("msg-1", SESSION_ID)],
+        name="membership-guard-store.sqlite",
+    )
+    result = mfo.consult_session_store(ledger, store, SESSION_ID, "running")
+    assert result is not None  # a demotion payload, never corroboration
+    assert result["status"] == "unknown"
+    assert result["reason"] == "session-store-contradiction"
+    assert result["observed_outcome"] == "running"
+    assert result["store_last_outcome"] is None
+    assert result["message_count"] == 1
+    assert result["session_id"] == SESSION_ID
+
+
+# ---------------------------------------------------------------------------
+# Session-store census and record-outcome integration (same plan, Task 2):
+# the census member set rides the same per-member cross-check as the read
+# path (the census's own unknown arms keep precedence, so an aged-out,
+# ambiguous, or nonterminal member reports no consult result), and the
+# record path refuses every demoted consult shape with the scheduler
+# state's notes[] array byte-identical. Every census consult cell passes an
+# explicit session-store fixture path.
+# ---------------------------------------------------------------------------
+
+
+def test_census_consult_demotes_contradicted_member_to_unknown(tmp_path):
+    # the census contradiction witness: a member whose ledger terminal
+    # contradicts its session row is listed class unknown with the named
+    # reason and excluded from eligible_count, while a dispatch-terminal
+    # peer (whose payload never ran, so no consult) stays eligible
+    ledger = build_db(
+        tmp_path,
+        runs=[
+            run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                    attempts=0, error=""),
+            run_row(AUTO_ID_OTHER, LATE_FIRE_MS, None, None,
+                    LATE_FIRE_MS + 60_000,
+                    dispatch_status="failed_to_dispatch", attempts=4,
+                    error=RAW_DISPATCH_ERROR),
+        ],
+        automations=[(AUTO_ID, "the maintenance turn"),
+                     (AUTO_ID_OTHER, "the dispatch-terminal turn")],
+        name="census-contradiction-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", SESSION_ID)],
+        name="census-contradiction-store.sqlite",
+    )
+    verdict = mfo.census_members(ledger, WORKSPACE, since_ms=FIRE_MS - 1000,
+                                 session_db=str(store))
+    assert verdict["status"] == "ok"
+    members = {(m["automation_id"], m["scheduled_at"]): m
+               for m in verdict["members"]}
+    contradicted = members[(AUTO_ID, FIRE_MS)]
+    assert contradicted["class"] == "unknown"
+    assert contradicted["unknown_reason"] == "session-store-contradiction"
+    assert contradicted["eligible"] is False
+    assert contradicted["outcome"] == "failed"  # the ledger value stays reported
+    dispatch_member = members[(AUTO_ID_OTHER, LATE_FIRE_MS)]
+    assert dispatch_member["class"] == "eligible"
+    assert dispatch_member["unknown_reason"] is None
+    assert verdict["eligible_count"] == 1  # excludes the contradicted member
+
+
+def test_census_consult_corroboration_keeps_member_eligible(tmp_path):
+    # the census corroboration witness: a ledger failed corroborated by the
+    # store's error token keeps today's eligible class unchanged
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
+        automations=[(AUTO_ID, "the maintenance turn")],
+        name="census-corroboration-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)],
+        name="census-corroboration-store.sqlite",
+    )
+    verdict = mfo.census_members(ledger, WORKSPACE, since_ms=FIRE_MS - 1000,
+                                 session_db=str(store))
+    assert verdict["status"] == "ok"
+    member = verdict["members"][0]
+    assert member["class"] == "eligible"
+    assert member["eligible"] is True
+    assert member["unknown_reason"] is None
+    assert member["outcome"] == "failed"
+    assert verdict["eligible_count"] == 1
+
+
+def test_record_outcome_refuses_every_demoted_consult_shape(tmp_path):
+    # the record-outcome no-write witness: every demoted shape the Task 1
+    # witnesses permit (contradiction, unavailable, missing-session,
+    # reuse-ambiguous) carries no top-level outcome field, so the existing
+    # non-terminal guard refuses the write and the scheduler state's
+    # notes[] array stays byte-identical
+    ledger = build_db(
+        tmp_path,
+        runs=[
+            run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                    attempts=0, error=""),
+            run_row(AUTO_ID_OTHER, LATE_FIRE_MS, "failed", None,
+                    LATE_FIRE_MS + 60_000),
+            run_row("automation-reuse-a", REUSE_FIRE_MS, "failed",
+                    "sess-reuse", REUSE_FIRE_MS + 60_000,
+                    run_id="automation-reuse-a"),
+            run_row("automation-reuse-b", REUSE2_FIRE_MS, "succeeded",
+                    "sess-reuse", REUSE2_FIRE_MS + 60_000,
+                    run_id="automation-reuse-b"),
+        ],
+        name="demoted-record-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed"), ("sess-reuse", "error")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", "sess-reuse")],
+        name="demoted-record-store.sqlite",
+    )
+    absent_store = tmp_path / "absent-demoted-record-store.sqlite"
+    state_path = write_state(tmp_path, notes=[{"at": "t0", "note": "keep me"}])
+    before_state = state_path.read_bytes()
+    expected = [
+        (AUTO_ID, FIRE_MS, str(store), "session-store-contradiction"),
+        (AUTO_ID, FIRE_MS, str(absent_store), "session-store-unavailable"),
+        (AUTO_ID_OTHER, LATE_FIRE_MS, str(store),
+         "session-store-missing-session"),
+        ("automation-reuse-a", REUSE_FIRE_MS, str(store),
+         "session-store-reuse-ambiguous"),
+    ]
+    for automation_id, scheduled_at, session_db, reason in expected:
+        result = mfo.read_fire_outcome(ledger, automation_id, scheduled_at,
+                                       WORKSPACE, session_db=session_db)
+        assert result["status"] == "unknown", (automation_id, result)
+        assert result["reason"] == reason, (automation_id, result)
+        # the demoted payload carries no top-level outcome field, so the
+        # existing non-terminal guard refuses the write
+        assert "outcome" not in result, (automation_id, result)
+        recorded = mfo.record_outcome_note(state_path, result, NOW_ISO)
+        assert recorded["status"] == "unknown", (automation_id, recorded)
+        assert recorded["reason"] == "non-terminal-outcome-no-write", \
+            (automation_id, recorded)
+    assert state_path.read_bytes() == before_state  # notes[] byte-identical
+    assert json.loads(state_path.read_text(encoding="utf-8"))["notes"] == \
+        [{"at": "t0", "note": "keep me"}]
+
+
+def test_rederive_routes_contradicted_row_through_unknown_no_append(tmp_path):
+    # r1 finding F9 witness: the survey-arm re-derivation sentence (a
+    # cross-check-demoted terminal row routes through the unknown-no-write
+    # path, its recorded note not re-confirmed) pinned over a contradicting
+    # store: the demoted row reports the named reason and appends no
+    # correction
+    ledger = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS,
+                      attempts=0, error="")],
+        name="rederive-contradiction-ledger.sqlite",
+    )
+    store = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed")],
+        messages=[("msg-1", SESSION_ID)],
+        name="rederive-contradiction-store.sqlite",
+    )
+    index_path = write_index(tmp_path, [armed_line(AUTO_ID)],
+                             name="rederive-contradiction-MEMORY.md")
+    before = index_path.read_bytes()
+    report = mfo.rederive_missing_corrections(
+        ledger, index_path, WORKSPACE, session_db=str(store))
+    assert len(report) == 1
+    entry = report[0]
+    assert entry["automation_id"] == AUTO_ID
+    assert entry["scheduled_at"] == FIRE_MS
+    assert entry["status"] == "unknown"
+    assert entry["reason"] == "session-store-contradiction"
+    assert index_path.read_bytes() == before  # no correction appended
+    assert not any(line.startswith(mfo.CORRECTION_PREFIX)
+                   for line in
+                   index_path.read_text(encoding="utf-8").splitlines())
 
 
 # ---------------------------------------------------------------------------
@@ -1477,19 +2310,26 @@ def test_resolver_defaults_never_probe_live_paths(tmp_path, monkeypatch):
     resolved = mfo.resolve_db_path()
     assert str(tmp_path) in str(resolved)
     assert "~" not in str(resolved)
+    # the session-store fallback resolves inside the redirected home too
+    session_resolved = mfo.resolve_session_db_path()
+    assert str(tmp_path) in str(session_resolved)
+    assert "~" not in str(session_resolved)
 
 
 def test_cli_record_and_append(tmp_path, failed_db, capsys):
+    session_db = corroborating_store(tmp_path)
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
     rc = mfo.main([
         "record-outcome", "--db", str(failed_db), "--workspace-key", WORKSPACE,
+        "--session-db", str(session_db),
         "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
         "--state", str(state_path), "--at", NOW_ISO,
     ])
     assert rc == 0
     rc = mfo.main([
         "append-correction", "--db", str(failed_db), "--workspace-key", WORKSPACE,
+        "--session-db", str(session_db),
         "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
         "--index", str(index_path),
     ])
@@ -1514,8 +2354,10 @@ def test_cli_unknown_reports_failure_without_write(tmp_path, capsys):
 
 
 def test_cli_read_outcome_and_overlaps(tmp_path, failed_db, capsys):
+    session_db = corroborating_store(tmp_path)
     rc = mfo.main([
         "read-outcome", "--db", str(failed_db), "--workspace-key", WORKSPACE,
+        "--session-db", str(session_db),
         "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
     ])
     assert rc == 0
@@ -1549,7 +2391,15 @@ def test_census_enumerates_terminal_one_shot_members(tmp_path):
         automations=[(AUTO_ID, "prompt one"), (AUTO_ID_OTHER, "prompt two")],
         name="census-enumerate.sqlite",
     )
-    verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000)
+    # both members' sessions corroborate through the corroboration map
+    session_db = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed"), ("sess-peer", "error")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", "sess-peer")],
+        name="census-enumerate-store.sqlite",
+    )
+    verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
+                                 session_db=str(session_db))
     assert verdict["status"] == "ok"
     assert verdict["eligible_count"] == 2
     members = {(m["automation_id"], m["scheduled_at"]): m
@@ -1657,7 +2507,9 @@ def test_census_aged_out_record_lists_unknown_and_processes_like_terminal(tmp_pa
     assert verdict["unwired"] == mfo.UNKNOWN
     # the arm's existing writes process it like a terminal member: the
     # writes read only the retained run rows
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path)
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     assert result["status"] == "terminal"
     assert mfo.record_outcome_note(state_path, result, NOW_ISO)["status"] == "recorded"
     assert mfo.append_correction(index_path, result)["status"] == "appended"
@@ -1704,9 +2556,15 @@ def test_census_window_bounding_excludes_out_of_window_runs(tmp_path):
                      ("automation-future", "not yet fired")],
         name="census-window.sqlite",
     )
+    # the in-window member's session corroborates through the map, so it
+    # stays eligible; the out-of-window slots never enumerate or consult
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded",
+                                     session_id="sess-peer",
+                                     name="census-window-store.sqlite")
     verdict = mfo.census_members(
         db_path, WORKSPACE,
-        since_ms=CENSUS_NOW_MS - mfo.DEFAULT_WINDOW_MS, now_ms=CENSUS_NOW_MS)
+        since_ms=CENSUS_NOW_MS - mfo.DEFAULT_WINDOW_MS, now_ms=CENSUS_NOW_MS,
+        session_db=str(session_db))
     assert verdict["status"] == "ok"
     # only the run inside the window is a member: older-than-lookback and
     # not-yet-fired slots are both outside the window
@@ -1728,14 +2586,23 @@ def test_census_window_defaults_to_24h_and_since_ms_overrides(tmp_path):
         automations=[(AUTO_ID, "older"), (AUTO_ID_OTHER, "newer")],
         name="census-default-window.sqlite",
     )
+    # both members' sessions corroborate through the corroboration map
+    session_db = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed"), ("sess-peer", "completed")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", "sess-peer")],
+        name="census-default-window-store.sqlite",
+    )
     default_verdict = mfo.census_members(db_path, WORKSPACE,
-                                         now_ms=CENSUS_NOW_MS)
+                                         now_ms=CENSUS_NOW_MS,
+                                         session_db=str(session_db))
     assert default_verdict["since_ms"] == CENSUS_NOW_MS - mfo.DEFAULT_WINDOW_MS
     assert [m["automation_id"] for m in default_verdict["members"]] == \
         [AUTO_ID_OTHER]
     override_verdict = mfo.census_members(db_path, WORKSPACE,
                                           since_ms=CENSUS_NOW_MS - 26 * hour,
-                                          now_ms=CENSUS_NOW_MS)
+                                          now_ms=CENSUS_NOW_MS,
+                                          session_db=str(session_db))
     assert {m["automation_id"] for m in override_verdict["members"]} == \
         {AUTO_ID, AUTO_ID_OTHER}
 
@@ -1747,6 +2614,7 @@ def test_census_cli_window_default_and_since_ms_override(tmp_path, capsys):
         automations=[(AUTO_ID, "the maintenance turn")],
         name="census-cli-window.sqlite",
     )
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
     rc = mfo.main(["census", "--db", str(db_path),
                    "--workspace-key", WORKSPACE])
     assert rc == 0
@@ -1754,7 +2622,8 @@ def test_census_cli_window_default_and_since_ms_override(tmp_path, capsys):
     # the fixture fire is far older than the default 24h lookback
     assert verdict["members"] == []
     rc = mfo.main(["census", "--db", str(db_path), "--workspace-key", WORKSPACE,
-                   "--since-ms", str(FIRE_MS - 1000)])
+                   "--since-ms", str(FIRE_MS - 1000),
+                   "--session-db", str(session_db)])
     assert rc == 0
     verdict = json.loads(capsys.readouterr().out)
     assert len(verdict["members"]) == 1
@@ -1772,10 +2641,12 @@ def _census_eligible_db(tmp_path, name):
 
 def test_census_unwired_true_when_no_traces_exist(tmp_path):
     db_path = _census_eligible_db(tmp_path, "census-unwired-true.sqlite")
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
     state_path = write_state(tmp_path)  # readable, zero outcome notes
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])  # zero corrections
     verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
-                                 state_path=state_path, index_path=index_path)
+                                 state_path=state_path, index_path=index_path,
+                                 session_db=str(session_db))
     assert verdict["eligible_count"] == 1
     assert verdict["unwired"] is True
     assert verdict["unwired_reason"] == "no-traces"
@@ -1786,12 +2657,15 @@ def test_census_unwired_true_when_no_traces_exist(tmp_path):
 
 def test_census_unwired_false_when_note_trace_exists(tmp_path):
     db_path = _census_eligible_db(tmp_path, "census-unwired-note.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     state_path = write_state(
         tmp_path, notes=[{"at": NOW_ISO, "note": mfo.outcome_note_text(result)}])
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
     verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
-                                 state_path=state_path, index_path=index_path)
+                                 state_path=state_path, index_path=index_path,
+                                 session_db=str(session_db))
     assert verdict["unwired"] is False
     assert verdict["unwired_reason"] == "traces-present"
     assert verdict["members"][0]["note_state"] == "present"
@@ -1799,12 +2673,15 @@ def test_census_unwired_false_when_note_trace_exists(tmp_path):
 
 def test_census_unwired_false_when_correction_trace_exists(tmp_path):
     db_path = _census_eligible_db(tmp_path, "census-unwired-correction.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID),
                                         mfo.correction_line_text(result)])
     verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
-                                 state_path=state_path, index_path=index_path)
+                                 state_path=state_path, index_path=index_path,
+                                 session_db=str(session_db))
     assert verdict["unwired"] is False
     assert verdict["unwired_reason"] == "traces-present"
     assert verdict["members"][0]["correction_state"] == "present"
@@ -1813,32 +2690,38 @@ def test_census_unwired_false_when_correction_trace_exists(tmp_path):
 
 def test_census_unwired_unknown_when_trace_surface_unsupplied(tmp_path):
     db_path = _census_eligible_db(tmp_path, "census-unwired-unsupplied.sqlite")
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
     # neither surface supplied
-    verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000)
+    verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
+                                 session_db=str(session_db))
     assert verdict["unwired"] == mfo.UNKNOWN
     assert verdict["unwired_reason"] == "trace-surface-unsupplied"
     # state supplied and readable, index unsupplied
     verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
-                                 state_path=state_path)
+                                 state_path=state_path,
+                                 session_db=str(session_db))
     assert verdict["unwired"] == mfo.UNKNOWN
     assert verdict["members"][0]["note_state"] == "absent"
     assert verdict["members"][0]["correction_state"] == mfo.UNKNOWN
     # index supplied and readable, state unsupplied
     verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
-                                 index_path=index_path)
+                                 index_path=index_path,
+                                 session_db=str(session_db))
     assert verdict["unwired"] == mfo.UNKNOWN
     assert verdict["members"][0]["note_state"] == mfo.UNKNOWN
     assert verdict["members"][0]["correction_state"] == "absent"
     # a readable surface's traces never produce unwired false while the
     # other surface is unsupplied
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     index_with_trace = write_index(
         tmp_path, [armed_line(AUTO_ID), mfo.correction_line_text(result)],
         name="MEMORY-with-trace.md")
     verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
-                                 index_path=index_with_trace)
+                                 index_path=index_with_trace,
+                                 session_db=str(session_db))
     assert verdict["unwired"] == mfo.UNKNOWN
     assert verdict["unwired"] is not False
 
@@ -1856,6 +2739,7 @@ def _census_dir_snapshot(root):
 
 def test_census_connect_is_read_only_and_writes_nothing(tmp_path):
     db_path = _census_eligible_db(tmp_path, "census-readonly.sqlite")
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
     snapshot = _census_dir_snapshot(tmp_path)
@@ -1871,7 +2755,8 @@ def test_census_connect_is_read_only_and_writes_nothing(tmp_path):
         verdict = mfo.census_members(db_path, WORKSPACE,
                                      since_ms=FIRE_MS - 1000,
                                      state_path=state_path,
-                                     index_path=index_path)
+                                     index_path=index_path,
+                                     session_db=str(session_db))
     assert verdict["status"] == "ok"
     assert recorded
     for uri, kwargs in recorded:
@@ -1966,7 +2851,7 @@ def test_census_error_containment_reports_unknown_and_exits_zero(tmp_path, capsy
 
 
 def _census_cli_verdict(db_path, state_path, index_path, capsys,
-                        since_ms=None):
+                        since_ms=None, session_db=None):
     """Dispatch the census subcommand over injected fixture paths and
     return (rc, verdict)."""
     argv = [
@@ -1974,6 +2859,8 @@ def _census_cli_verdict(db_path, state_path, index_path, capsys,
         "--since-ms", str(FIRE_MS - 1000 if since_ms is None else since_ms),
         "--state", str(state_path), "--index", str(index_path),
     ]
+    if session_db is not None:
+        argv += ["--session-db", str(session_db)]
     rc = mfo.main(argv)
     return rc, json.loads(capsys.readouterr().out)
 
@@ -2001,10 +2888,11 @@ def test_census_cli_dispatch_reports_members_and_unwired(tmp_path, capsys):
     # the census subcommand over fixture stores exits 0 and prints a JSON
     # verdict carrying members and unwired
     eligible_db = _census_eligible_db(tmp_path, "census-cli-dispatch.sqlite")
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
     rc, verdict = _census_cli_verdict(eligible_db, state_path, index_path,
-                                      capsys)
+                                      capsys, session_db=session_db)
     assert rc == 0
     assert verdict["members"] and \
         verdict["members"][0]["automation_id"] == AUTO_ID
@@ -2022,11 +2910,14 @@ def test_census_cli_dispatch_reports_members_and_unwired(tmp_path, capsys):
 
 def test_census_cli_note_trace_present_sets_unwired_false(tmp_path, capsys):
     db_path = _census_eligible_db(tmp_path, "census-cli-note-trace.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     state_path = write_state(
         tmp_path, notes=[{"at": NOW_ISO, "note": mfo.outcome_note_text(result)}])
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
-    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys)
+    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys,
+                                      session_db=session_db)
     assert rc == 0
     assert verdict["unwired"] is False
     assert verdict["unwired_reason"] == "traces-present"
@@ -2038,11 +2929,14 @@ def test_census_cli_note_trace_present_sets_unwired_false(tmp_path, capsys):
 def test_census_cli_correction_trace_present_sets_unwired_false(tmp_path, capsys):
     db_path = _census_eligible_db(tmp_path,
                                   "census-cli-correction-trace.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     state_path = write_state(tmp_path)
     index_path = write_index(tmp_path, [armed_line(AUTO_ID),
                                         mfo.correction_line_text(result)])
-    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys)
+    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys,
+                                      session_db=session_db)
     assert rc == 0
     assert verdict["unwired"] is False
     assert verdict["unwired_reason"] == "traces-present"
@@ -2053,7 +2947,9 @@ def test_census_cli_correction_trace_present_sets_unwired_false(tmp_path, capsys
 
 def test_census_cli_ambiguous_correction_reports_ambiguous_and_writes_nothing(tmp_path, capsys):
     db_path = _census_eligible_db(tmp_path, "census-cli-ambiguous.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     # the fixture outcome is succeeded; the conflicting body differs at the
     # same exact key
     conflicting = dict(result, outcome="failed")
@@ -2064,7 +2960,8 @@ def test_census_cli_ambiguous_correction_reports_ambiguous_and_writes_nothing(tm
     ])
     before_index = index_path.read_bytes()
     state_path = write_state(tmp_path)
-    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys)
+    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys,
+                                      session_db=session_db)
     assert rc == 0
     member = verdict["members"][0]
     assert member["correction_state"] == "ambiguous"
@@ -2078,7 +2975,9 @@ def test_census_cli_ambiguous_correction_reports_ambiguous_and_writes_nothing(tm
 def test_census_unreadable_trace_surfaces_degrade_unwired_to_unknown(tmp_path, capsys):
     db_path = _census_eligible_db(tmp_path,
                                   "census-unreadable-surfaces.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     # a corrupt state file is unreadable (json.loads fails); the denied
     # index raises OSError on read_bytes (deterministic regardless of euid)
     corrupt_state = tmp_path / "corrupt-scheduler-state.json"
@@ -2096,7 +2995,8 @@ def test_census_unreadable_trace_surfaces_degrade_unwired_to_unknown(tmp_path, c
     with mock.patch.object(Path, "read_bytes", denying_read_bytes):
         # both surfaces unreadable: per-member states unknown, unwired unknown
         rc, verdict = _census_cli_verdict(db_path, corrupt_state,
-                                          denied_index, capsys)
+                                          denied_index, capsys,
+                                          session_db=session_db)
         assert rc == 0
         member = verdict["members"][0]
         assert member["note_state"] == mfo.UNKNOWN
@@ -2112,7 +3012,8 @@ def test_census_unreadable_trace_surfaces_degrade_unwired_to_unknown(tmp_path, c
             [armed_line(AUTO_ID), mfo.correction_line_text(result)],
             name="MEMORY-state-unreadable.md")
         rc, verdict = _census_cli_verdict(db_path, corrupt_state,
-                                          traced_index, capsys)
+                                          traced_index, capsys,
+                                          session_db=session_db)
         assert rc == 0
         assert verdict["unwired"] == mfo.UNKNOWN
         member = verdict["members"][0]
@@ -2123,7 +3024,8 @@ def test_census_unreadable_trace_surfaces_degrade_unwired_to_unknown(tmp_path, c
             tmp_path, notes=[{"at": NOW_ISO,
                               "note": mfo.outcome_note_text(result)}])
         rc, verdict = _census_cli_verdict(db_path, traced_state,
-                                          denied_index, capsys)
+                                          denied_index, capsys,
+                                          session_db=session_db)
         assert rc == 0
         assert verdict["unwired"] == mfo.UNKNOWN
         member = verdict["members"][0]
@@ -2135,14 +3037,16 @@ def test_census_unreadable_trace_surfaces_degrade_unwired_to_unknown(tmp_path, c
 
 def test_census_absent_trace_surfaces_degrade_unwired_to_unknown(tmp_path, capsys):
     db_path = _census_eligible_db(tmp_path, "census-absent-surfaces.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     absent_state = tmp_path / "never-created-scheduler-state.json"
     absent_index = tmp_path / "never-created-MEMORY.md"
     # both surfaces supplied but absent: per-member states unknown and the
     # unwired signal unknown, never a false unwired from the index reader's
     # empty-file behavior
     rc, verdict = _census_cli_verdict(db_path, absent_state, absent_index,
-                                      capsys)
+                                      capsys, session_db=session_db)
     assert rc == 0
     member = verdict["members"][0]
     assert member["note_state"] == mfo.UNKNOWN
@@ -2159,7 +3063,7 @@ def test_census_absent_trace_surfaces_degrade_unwired_to_unknown(tmp_path, capsy
         tmp_path, [armed_line(AUTO_ID), mfo.correction_line_text(result)],
         name="MEMORY-state-absent.md")
     rc, verdict = _census_cli_verdict(db_path, absent_state, traced_index,
-                                      capsys)
+                                      capsys, session_db=session_db)
     assert rc == 0
     assert verdict["unwired"] == mfo.UNKNOWN
     member = verdict["members"][0]
@@ -2169,7 +3073,7 @@ def test_census_absent_trace_surfaces_degrade_unwired_to_unknown(tmp_path, capsy
         tmp_path, notes=[{"at": NOW_ISO,
                           "note": mfo.outcome_note_text(result)}])
     rc, verdict = _census_cli_verdict(db_path, traced_state, absent_index,
-                                      capsys)
+                                      capsys, session_db=session_db)
     assert rc == 0
     assert verdict["unwired"] == mfo.UNKNOWN
     member = verdict["members"][0]
@@ -2190,12 +3094,22 @@ def test_census_mixed_traced_and_untraced_members_report_per_member_states(tmp_p
         automations=[(AUTO_ID, "prompt one"), (AUTO_ID_OTHER, "prompt two")],
         name="census-mixed-set.sqlite",
     )
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    # both members' sessions corroborate (succeeded matches completed,
+    # failed matches error)
+    session_db = build_session_db(
+        tmp_path,
+        sessions=[(SESSION_ID, "completed"), ("sess-peer", "error")],
+        messages=[("msg-1", SESSION_ID), ("msg-2", "sess-peer")],
+        name="census-mixed-set-store.sqlite",
+    )
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     state_path = write_state(
         tmp_path, notes=[{"at": NOW_ISO, "note": mfo.outcome_note_text(result)}])
     index_path = write_index(tmp_path, [armed_line(AUTO_ID),
                                         armed_line(AUTO_ID_OTHER)])
-    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys)
+    rc, verdict = _census_cli_verdict(db_path, state_path, index_path, capsys,
+                                      session_db=session_db)
     assert rc == 0
     # the unwired signal is set-level: one traced member is enough for false
     assert verdict["unwired"] is False
@@ -2213,7 +3127,9 @@ def test_census_mixed_traced_and_untraced_members_report_per_member_states(tmp_p
 
 def test_census_negative_control_redirects_resolution_and_writes_nothing(tmp_path, monkeypatch, capsys):
     db_path = _census_eligible_db(tmp_path, "census-negative-control.sqlite")
-    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    result = mfo.read_fire_outcome(db_path, AUTO_ID, FIRE_MS, WORKSPACE,
+                                   session_db=str(session_db))
     state_path = write_state(
         tmp_path, notes=[{"at": NOW_ISO, "note": mfo.outcome_note_text(result)}])
     index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
@@ -2224,21 +3140,32 @@ def test_census_negative_control_redirects_resolution_and_writes_nothing(tmp_pat
     monkeypatch.setenv("ZCODE_DATA_BASE_DIR", str(tmp_path))
     snapshot = _census_dir_snapshot(tmp_path)
     recorded = []
+    session_recorded = []
     real_resolve = mfo.resolve_db_path
+    real_session_resolve = mfo.resolve_session_db_path
 
     def recording_resolve(explicit=None, env=None, home=None):
         resolved = real_resolve(explicit=explicit, env=env, home=home)
         recorded.append((explicit, str(resolved)))
         return resolved
 
+    def recording_session_resolve(explicit=None, home=None):
+        session_recorded.append(explicit)
+        return real_session_resolve(explicit=explicit, home=home)
+
     with mock.patch.object(mfo, "resolve_db_path",
-                           side_effect=recording_resolve):
+                           side_effect=recording_resolve), \
+            mock.patch.object(mfo, "resolve_session_db_path",
+                              side_effect=recording_session_resolve):
         rc, verdict = _census_cli_verdict(db_path, state_path, index_path,
-                                          capsys)
+                                          capsys, session_db=session_db)
     assert rc == 0
     # no fallback resolution consulted: every resolution was explicit
     assert recorded and all(explicit is not None for explicit, _ in recorded)
     assert recorded[0][1] == str(db_path)
+    # the census consult's session-store resolution was explicit too
+    assert session_recorded and \
+        all(explicit is not None for explicit in session_recorded)
     assert verdict["status"] == "ok"
     assert verdict["eligible_count"] == 1
     assert verdict["unwired"] is False  # the injected surfaces were read
@@ -2248,9 +3175,40 @@ def test_census_negative_control_redirects_resolution_and_writes_nothing(tmp_pat
 
 
 # ---------------------------------------------------------------------------
-# Suite-level guard: the live scheduler state and memory index surfaces
-# are never touched (snapshot at import; verified at suite end).
+# Suite-level guard: the live scheduler state, memory index, and session
+# store surfaces are never touched (snapshot at import; verified at suite
+# end), and every cell runs under a redirected HOME carrying no session
+# store with every sqlite connection pinned to the fixture root.
 # ---------------------------------------------------------------------------
+
+REAL_HOME_AT_IMPORT = Path.home()
+
+
+@pytest.fixture(autouse=True)
+def hermetic_home_guard(tmp_path, monkeypatch):
+    """The cross-check suite's hermeticity guard (plan
+    docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+    Task 1, hermeticity witness): every cell runs with HOME redirected to
+    a fixture home carrying no session store and ``ZCODE_DATA_BASE_DIR``
+    pointed inside the fixture root, and every sqlite connection the cell
+    opens must target a path under that root, so no consult or fallback
+    resolution can reach the live home surfaces."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("ZCODE_DATA_BASE_DIR", str(tmp_path / "envbase"))
+    real_connect = sqlite3.connect
+    recorded = []
+
+    def recording_connect(target, *args, **kwargs):
+        recorded.append(target)
+        return real_connect(target, *args, **kwargs)
+
+    with mock.patch.object(sqlite3, "connect", side_effect=recording_connect):
+        yield
+    for target in recorded:
+        assert str(tmp_path) in str(target), \
+            "a sqlite connection escaped the fixture root: %r" % (target,)
 
 
 def _primary_checkout():
@@ -2270,7 +3228,17 @@ def _live_surface_paths():
     checkout = _primary_checkout()
     if checkout is not None:
         paths["live-scheduler-state"] = checkout / ".ai-playbook" / "scheduler-state.json"
-    home = Path.home()
+    # the import-time real home, not the redirected per-cell HOME, so the
+    # snapshot and the verification always resolve the same live surfaces.
+    # The runtime session store is deliberately absent: the live host writes
+    # it during any suite window (it records this suite's own runs), so
+    # byte-absence is unassertable there, and sqlite write containment rides
+    # the autouse hermetic-home fixture instead. It was a read_bytes() member
+    # until 2026-11-21: the store alone is multi-GB, and the two full content
+    # reads per pytest invocation (snapshot plus verification) put multi-GB
+    # copies in this process's heap, the operator-kill incident recorded in
+    # docs/history/backlog/2026-11-21-agent-runaway-python-memory-guard.md.
+    home = REAL_HOME_AT_IMPORT
     for name, candidate in (
         ("live-memory-claude", home / ".claude" / "MEMORY.md"),
         ("live-memory-codex", home / ".codex" / "MEMORY.md"),
@@ -2282,10 +3250,22 @@ def _live_surface_paths():
 
 
 def _digest(path):
+    # stat fingerprint, never a content read: size + mtime_ns + inode (plus
+    # -wal/-shm siblings, the sqlite write path) detect every write this
+    # guard's purpose needs at O(1) memory; read_bytes() here was the
+    # 2026-11-21 memory incident's root cause.
     try:
-        return path.read_bytes()
+        st = path.stat()
     except OSError:
         return None  # absent surface
+    parts = [(st.st_size, st.st_mtime_ns, st.st_ino)]
+    for suffix in ("-wal", "-shm"):
+        try:
+            sst = Path(str(path) + suffix).stat()
+            parts.append((sst.st_size, sst.st_mtime_ns, sst.st_ino))
+        except OSError:
+            parts.append(None)
+    return tuple(parts)
 
 
 LIVE_SNAPSHOT_AT_IMPORT = {name: _digest(path)
@@ -2295,5 +3275,6 @@ LIVE_SNAPSHOT_AT_IMPORT = {name: _digest(path)
 def test_live_surfaces_untouched_across_suite():
     current = {name: _digest(path) for name, path in _live_surface_paths().items()}
     assert current == LIVE_SNAPSHOT_AT_IMPORT, (
-        "a live maintenance surface changed bytes during the suite; every "
-        "helper in this suite must be invoked with explicit temporary paths")
+        "a live maintenance surface's stat fingerprint changed during the "
+        "suite; every helper in this suite must be invoked with explicit "
+        "temporary paths")

@@ -10,7 +10,7 @@ description: >
 
 # Self-heal
 
-Continue required work directly when its next action is authorized and available. Invoke self-heal before stopping when an evidenced obstacle prevents that action, even without an explicit tool refusal. Preserve the caller's scope, permissions, hard gates, worker-liveness rules, retry budget, and completion boundary.
+Continue authorized work when its next action is available; a scheduled continuation alone is no blocker. Invoke self-heal when an evidenced obstacle stops work, even without a tool refusal. Preserve the caller's scope, permissions, hard gates, worker-liveness rules, retry budget, and completion boundary.
 
 ## Recovery
 

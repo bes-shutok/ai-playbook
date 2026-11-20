@@ -1,7 +1,7 @@
 # Backlog: exact-ID app-server status does not distinguish terminal from paused
 
 - **Filed:** 2026-11-19, execute-plan follow-up
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-20-codex-app-server-terminal-status-semantics.md)
 - **Workflow:** backlog
 - **Priority:** high
 - **Class:** fix-class (upstream runtime capability gap)

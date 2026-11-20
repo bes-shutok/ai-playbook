@@ -8,6 +8,7 @@
 - **Origin class:** witnessed orphan-dirt incident (family recurrence; writer session bracketed by its own skill-gate marker and commit trail)
 - **Skill/step:** `agents/skills/learn/step-1-extract.md` Step 1.8 commit rule (the bounded-span commit leg for learn-authored corpus hunks in a shared checkout)
 - **Cluster:** docs/history/backlog/2026-11-19-caps-ratchet-regen-uncommitted-orphan-dirt.md (same uncommitted-primary-write defect family; that row owns the caps-table surface and holds the pending detection-arm decision); docs/history/backlog/2026-11-02-primary-tree-backlog-writes-no-commit-leg.md (that row owns untracked record FILES whose writing session died before any commit leg; this row owns tracked-corpus EDIT hunks whose writer kept committing other paths and skipped the corpus leg); docs/history/backlog/2026-10-23-dirt-gate-head-pinned-after-classification-window.md (the worktree-side dirt gate sibling; the primary tree between runs stays outside its inspection)
+- **Cluster:** docs/history/backlog/2026-11-21-certification-seal-receipt-append-no-commit-leg.md (same walk-on mechanism, the receipt-ledger instance: the writer appended the receipt, kept landing the walk's next item, and the duty text never states the commit leg at all)
 
 ## Problem
 

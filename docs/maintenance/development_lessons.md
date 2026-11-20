@@ -132,7 +132,10 @@ way. This run's baseline capture succeeded only with the single quoted space-sep
 **Second witness (2026-10-21, execution closeout):** the same `--dirs` operand is also a hand-maintained twin of the script's facts-resolved family: the recipe pins three dirs while `FACTS_DIR_KEYS` resolves four (`review_certs_dir` joined on 2026-10-18), so the run's code-family seal was never baselined and had to be mirrored by hand before teardown; when the script can resolve the list from facts, pass no operand (the 2026-10-22 landing removed the operand from the recipe; the origin row is deleted per the covered-row rule). Shell corollary from the same closeout: zsh does not word-split an unquoted variable, so `--files $LIST` with a newline-joined list arrives as one path (`path must not contain a newline`); pipe through `xargs` or use `${=LIST}`. Third witness (2026-11-07, done setup):
 a multi-flag claim set built into a shell variable and passed as `$CLAIMS` arrived
 as one argument (`unknown argument: --owned-review ...`); the fix is bash array
-expansion (`"${CLAIMS[@]}"` under `bash -c`), not a zsh variable.
+expansion (`"${CLAIMS[@]}"` under `bash -c`), not a zsh variable. Fourth witness
+(2026-11-20, release replay): the same no-split rule hit a `set -- $pair` operand
+twice in one session (a per-span tally and an audit loop), each arriving as one
+argument; wrap multi-word operands in `bash -c`.
 
 ## 10. Prove the Landing Base and the Completion Marks, Not the Diff Shape
 
@@ -1448,6 +1451,8 @@ the target entry's heading and the next heading, but an intervening
 entry sat between them and was deleted with the span; the landing
 sweep's prune audit caught the unwitnessed removal and refused the
 landing.
+
+**Why (second witness):** witnessed 2026-11-20 (playbook repo, an authoring run's landing prune): the interior expectation was derived from an earlier read of the log and a peer inserted a new entry between that read and the edit, so the span swallowed the peer's entry and the audit refused the unwitnessed removal. The interior must be re-derived from the live bytes at edit time, never carried from an earlier read; the swallowed entry was restored byte-identically from the base commit, and the branch still needed the #57 recomposition (reset plus re-commit) to clear the per-commit flag.
 
 **See also:** #51 (anchor uniqueness plus the size signature), #57 (the
 audit that caught it and its history-level remedy).
@@ -3271,7 +3276,7 @@ Re-witnessed 2026-10-30 (playbook repo, agent-type-affinity plan Task 1 review):
 
 **Rule:** run the Worktree-first transfer-in (the facts file and the reviews home) before `done_run.sh setup`, even though the boundary setup is the first edit-time action: the setup's run-manifest writer resolves the facts keys and refuses without them, and a refused attempt leaves the done lock held by the now-dead shell. A transferred-in reviews home also needs the setup's staging classification before the manifest write: enumerate unclaimed candidates with the sweep-gates lib's `--emit-foreign-candidates` invocation and re-run setup with `--foreign-review-from`. Release an abandoned hold only with the original token from the failed setup's own stdout, after corroborating the lock's meta.env repo_root against the checkout - never by stealing it from a fresh acquire path.
 
-**Why:** witnessed 2026-10-21 (playbook repo, authoring-worktree-landing-shape execution): two setup attempts refused in one run (facts config error, then claim-or-foreign over 3264 transferred staging docs), each stranding its lock until the original-token release. Witnessed again 2026-10-23 (review-reconciliation-continuation-stop execution): the refused first attempt stranded the worktree lock under its printed token; the re-run with `--foreign-review-from` succeeded under a rotated token, so the operative token for the run's later boundary legs is the newest successful setup log's, never a refused attempt's. Witnessed a third way 2026-10-24 (playbook repo, a paused execution run's resume recipe): the recipe named the done-lock directory of the previous pick, copied from the session's earlier context, while the run's own setup log named a different directory; the resume session that trusted the recipe would have read the lock as abandoned and re-run setup over a live lock. The recipe may name the lock, but the resume re-derives the directory and token from the run's setup log before touching it. 2026-11-01 re-witness: a transfer list of bare basenames refused the claim-or-foreign gate (the classifier matches repo-relative paths); the list regenerated with repo-relative entries, and the same day's landed arrival-default arm retires the class for fresh provisioning (documents present before the run-start marker classify foreign without the flag). 2026-11-14 re-witness (authoring closeout, thousands of transferred candidates): the emit-only write-manifest invocation accepted the owned claims and enumerated the not-owned remainder one per line, and the re-run with `--foreign-review-from` passed first try; the refused first attempt's partial-setup path released its own lock cleanly this time, so no stranded-hold recovery was needed (the operative token is still only the newest successful setup log's).
+**Why:** witnessed 2026-10-21 (playbook repo, authoring-worktree-landing-shape execution): two setup attempts refused in one run (facts config error, then claim-or-foreign over 3264 transferred staging docs), each stranding its lock until the original-token release. Witnessed again 2026-10-23 (review-reconciliation-continuation-stop execution): the refused first attempt stranded the worktree lock under its printed token; the re-run with `--foreign-review-from` succeeded under a rotated token, so the operative token for the run's later boundary legs is the newest successful setup log's, never a refused attempt's. Witnessed a third way 2026-10-24 (playbook repo, a paused execution run's resume recipe): the recipe named the done-lock directory of the previous pick, copied from the session's earlier context, while the run's own setup log named a different directory; the resume session that trusted the recipe would have read the lock as abandoned and re-run setup over a live lock. The recipe may name the lock, but the resume re-derives the directory and token from the run's setup log before touching it. 2026-11-01 re-witness: a transfer list of bare basenames refused the claim-or-foreign gate (the classifier matches repo-relative paths); the list regenerated with repo-relative entries, and the same day's landed arrival-default arm retires the class for fresh provisioning (documents present before the run-start marker classify foreign without the flag). 2026-11-14 re-witness (authoring closeout, thousands of transferred candidates): the emit-only write-manifest invocation accepted the owned claims and enumerated the not-owned remainder one per line, and the re-run with `--foreign-review-from` passed first try; the refused first attempt's partial-setup path released its own lock cleanly this time, so no stranded-hold recovery was needed (the operative token is still only the newest successful setup log's). 2026-11-21 re-witness (authoring closeout, 10,461 transferred candidates): the arrival-default foreign classification did not absorb the authoring-lane transferred reviews home - the manifest writer refused listing thousands as neither owned nor foreign; the pre-lock emit-then-filter recipe (the run's own three records excluded from the candidates file, since a path both owned and foreign refuses) passed first try, again with a clean partial-setup release.
 
 **See also:** #81 (the boundary setup precedes every owned edit; the transfer-in is not an edit and precedes the setup), #104 (archive origin rows covered, never rm).
 
@@ -3519,7 +3524,7 @@ Re-witnessed and refined 2026-10-27 (playbook repo, exec-mode max-2 run): one la
 
 **Rule:** pass `--artifact-slug <print-artifact-slug output>` explicitly: the producer's default (the kebab-cased date-prefixed plan filename stem) names records the readiness gate's series resolution cannot see, so the gate keeps reading the authoring series' last round and reports a false stale-digest refusal ("plan bytes changed after review r5") even though a fresh certified round exists on disk. And stage blocking findings only at a certification round: the producer derives the sidecar verdict mechanically (any staged finding yields verdict `no`, an empty staged set yields `yes`), so deferred watchlist rows belong in the finding round's triage columns, never in the certification round's findings list (D-8 clause 2: non-blocking findings never force a re-round). Also match the small schema surfaces the hard validator enforces: `--round` takes the integer continuing the authoring series' numbering, and the metadata `Last fix commit:` line must equal the sidecar sha byte-for-byte.
 
-**Why:** witnessed 2026-10-23 (playbook repo, maintenance-plan-authoring-authorization execution): four readiness-gate refusals in a row (stale r5 digest, verdict no, metadata disagreement, then resolution) collapsed once the pair was re-produced under the artifact slug with an empty certification findings list. Second witness 2026-11-02 (playbook repo, an exec run's archive-egress gate): the round number must stay OUT of `--artifact-slug` - passing `<slug>-exec-r1` made the producer emit `...-exec-r1-r1.md`, which the egress gate's `*-plan-review-<slug>-exec-r<N>.md` grammar cannot match; the record was deleted and re-produced with the bare `<slug>-exec` so the producer appends `-r1` itself. Third witness 2026-11-02 (playbook repo, an authoring run's name-shape probe): the plan-review series' optional identity token sits BETWEEN the artifact slug and the round number (`<date>-plan-review-<slug>-p<8hex>-r<N>.md`); renaming a pair to `<...>-r<N>-p<8hex>.md` fails the same probe even though every token is present, and the probe's refusal message prints the discovery glob - derive the rename from that glob, not from the token's order of mention in the template prose. Fourth witness 2026-11-04 (playbook repo, an authoring run's r1 round close): the pair was minted with infix-less round names because the plan's own declared series prose showed the no-infix glob, while the sidecar's plan_identity field made the infix mandatory; the probe refused at round close and the repair renamed both artifacts under `identity_token(plan_path)`. Mint-time rule: build the identity-qualified filename from the probe grammar and the identity helper at write time, never from the plan's series prose - the prose is declarative, the probe grammar is the contract. Producer-side constraints (witness 2026-11-14, an execution closeout's egress record): the findings JSON rejects an `overflow` key outright, and the staging validator's per-worker Low budget (max 2) applies at production, so over-budget worker findings must be merged into combined findings before the producer runs, not after.
+**Why:** witnessed 2026-10-23 (playbook repo, maintenance-plan-authoring-authorization execution): four readiness-gate refusals in a row (stale r5 digest, verdict no, metadata disagreement, then resolution) collapsed once the pair was re-produced under the artifact slug with an empty certification findings list. Second witness 2026-11-02 (playbook repo, an exec run's archive-egress gate): the round number must stay OUT of `--artifact-slug` - passing `<slug>-exec-r1` made the producer emit `...-exec-r1-r1.md`, which the egress gate's `*-plan-review-<slug>-exec-r<N>.md` grammar cannot match; the record was deleted and re-produced with the bare `<slug>-exec` so the producer appends `-r1` itself. Third witness 2026-11-02 (playbook repo, an authoring run's name-shape probe): the plan-review series' optional identity token sits BETWEEN the artifact slug and the round number (`<date>-plan-review-<slug>-p<8hex>-r<N>.md`); renaming a pair to `<...>-r<N>-p<8hex>.md` fails the same probe even though every token is present, and the probe's refusal message prints the discovery glob - derive the rename from that glob, not from the token's order of mention in the template prose. Fourth witness 2026-11-04 (playbook repo, an authoring run's r1 round close): the pair was minted with infix-less round names because the plan's own declared series prose showed the no-infix glob, while the sidecar's plan_identity field made the infix mandatory; the probe refused at round close and the repair renamed both artifacts under `identity_token(plan_path)`. Mint-time rule: build the identity-qualified filename from the probe grammar and the identity helper at write time, never from the plan's series prose - the prose is declarative, the probe grammar is the contract. Fifth witness 2026-11-21 (playbook repo, an authoring run's r1 round gates): the untokened shape rode THREE surfaces at once - the plan's declared series glob, the phase-0 round-start record's artifact paths, and the panel dispatch prompt - so the panel minted untokened paths, the name probe refused at the gates, and the repair renamed the pair under `identity_token(plan_path)` and folded the plan's Metadata glob to the tokened series in the same batch; phase-0 records and dispatch prompts that name artifact paths must use the tokened shape or defer naming to the gate grammar. Producer-side constraints (witness 2026-11-14, an execution closeout's egress record): the findings JSON rejects an `overflow` key outright, and the staging validator's per-worker Low budget (max 2) applies at production, so over-budget worker findings must be merged into combined findings before the producer runs, not after.
 
 **See also:** #182 (the digest preimage the certification binds), #185 (the seal's close-anchor identity), and the series-token-infix lineage (per-worktree series tokens) for the sibling naming surface.
 
@@ -4184,6 +4189,8 @@ Fourth witness 2026-11-16 (playbook repo, interactive exec run, two picks): the 
 **Rule:** do not rebase the run branch onto the rewritten base: the merge-base predates the rewrite, so rebase replays the whole shared history (hundreds of commands) and must be aborted. Recover with `git cherry-pick <old-base>..<branch>` onto the rewritten base: the range resolves to the run's own commits regardless of the rewrite, applies cleanly when content was preserved, and yields a fast-forwardable chain. Verify preservation per file and keep the base's newer bytes for files the plan never touches (a tracked ledger is the witnessed instance). Re-derive the branch tip from the worktree's branch reflog before the CAS landing: `git rev-parse HEAD` lies after HEAD has been re-pointed at the base during recovery attempts, and a sha typed from session memory fails with `nonexistent object` (the cheap failure; a plausible-but-wrong sha that passes is the expensive one the two-value update-ref exists to catch).
 
 **Why:** witnessed 2026-10-26 (playbook repo, exec run): a peer rewrote main mid-run, discarding the run's first-plan landing commit and turning `git rebase main` into a 619-command replay (aborted). The cherry-pick of the run range applied all five commits cleanly; the only delta was a ledger file the plan never touches, where the base's newer bytes were kept. A first CAS landing attempt failed on a memory-quoted sha, a second on `rev-parse HEAD` after HEAD had moved; the reflog-derived tip landed the two-value update-ref first try.
+
+**Why (second witness):** witnessed 2026-11-20 (playbook repo, an authoring run): the same rewrite shape recovered with a bounded rebase instead of the cherry-pick: `git rebase --onto main <old-base>` replays only the run's own commits (two here) and leaves the peer's replayed squash commits behind, where the plain `git rebase main` form had replayed the whole shared lineage and conflicted (aborted); the certified plan digest survived every replay unchanged. #128's owned-base boundary is what makes the rebase safe where the boundary-free form this rule forbids is not.
 
 **See also:** #6 (base-branch immutability and the amend guard that names the rewrite), #227 (a landing's recorded sha comes from the landing receipt, never from the moving base tip).
 
@@ -5087,6 +5094,8 @@ In bash, a `case` glob like `"$root"/release-draft.*` matches paths with slashes
 **Rule:** first run the serializer over the current bytes and diff. A mismatch is pre-existing drift, not a property of your edit. Never re-serialize inside a semantic edit: the drift rewrites unrelated siblings' bytes and smears the diff. Never let textual insertion become the standing practice either: every future editor inherits the constraint. Land a normalize-only change first - serializer output over current content, nothing else - then edit on the round-tripping base. Shape validators do not see key order, so a green check proves nothing about the round-trip.
 
 **Why:** witnessed 2026-10-30 (playbook repo, agent-type-affinity plan Task 2): registering a blocker in the machinery registry surfaced that the file no longer round-trips under its writer's sorted-keys dump - three removals rows carry unsorted keys. The entry went in as a textual tail insertion; the drift went to a backlog row (docs/history/backlog/2026-10-30-machinery-registry-canonical-serializer-non-round-trip.md).
+
+**Why (second witness):** witnessed 2026-11-20 (playbook repo): the registry regressed to non-round-trip again after the 2026-10-31 normalization; a maintenance landing inserted rows textually with unsorted keys from `duty:producer-exec-record-grammar-warning` onward, and no gate reads key order, so `machinery_inventory.py --check` stayed green over the drift. The authoring run's fallback (targeted in-place edit preserving the on-disk form, deviation recorded as a plan assumption) is this rule's prescribed behavior; the regrowth is filed as a backlog row.
 
 **See also:** #320 (the same-run re-derivation discipline for machinery-gate state; there the red set, here the byte shape).
 
@@ -7004,3 +7013,84 @@ See also: lesson 481 (flip before archive move), same completion-pass family.
 **Why:** witnessed 2026-11-20 (completion pass over `2026-11-16-nondescript-orphan-lineage-backup-refs`): the block's base-ref check passed at execution (the row's 2026-11-17 outcome line) and failed the resuming session's fresh run with `current base ref main differs from recorded after`: main had advanced by ordinary landings while the executed state stayed untouched (before==after==d2c8b6015, match=yes, ancestor verified). The known-red classification resolved it, but the reddening check misfires at every future re-read of the archived record; invariant-shaped checks stay green.
 
 See also: lesson 481 (flip before archive move), same completion-pass family.
+
+## 488. Audit Intra-Delta Churn for Excluded-Path Classes, Not Just the Tip Tree
+
+**Principle:** Family H (verify the real thing: when the published artifact includes
+intermediate trees, a gate over end states verifies an abstraction of it).
+
+**Rule:** before publishing squashed history (a release, a replay), audit the delta range
+for each excluded-path class (ignored audit homes, charter-empty record dirs) at
+intermediate states: `git log --diff-filter=A -- <class-root>` over the delta plus an
+ls-tree check at every group-end tree. A file force-added inside the delta and untracked
+by a later commit never appears in the tip tree or the base..tip diff, so tip-tree-only
+gates and net-diff checkers both pass while the intermediate squash commits publish the
+bytes.
+
+**Why:** witnessed 2026-11-20 (playbook repo, release of about 700 commits): force-added
+ignored audit-home records rode the pile; the tip tree was clean, the privacy gate
+passed, and the published intermediate trees still carried the records; the operator
+rejected the release and the fix was a filtered replay with a force push.
+
+**Shape trigger:** any squash or rewrite flow whose verification scans only end states.
+
+See also: lesson 489 (the filter-repo replay mechanics that removed the class), same release-replay family.
+
+## 489. Range-Scoped filter-repo Keeps Base-Tracked Paths; a Sweep Commit Removes Them
+
+**Principle:** Family H (verify the real thing: after a path-filtered rewrite, diff the
+rewritten tip against the intended result instead of trusting the filter's scope).
+
+**Rule:** `git filter-repo --invert-paths --path X --refs base..tip` drops only changes
+made inside the range; paths already tracked in the base's tree survive in every
+rewritten tree. Removing a path class from a delta-only rewrite needs a sweep commit on
+top of the rewritten pile, or including the base in the rewrite and rehashing the older
+history. Verify with diff-list equivalence: each squashed group's diff must equal its
+range's diff minus exactly the filtered paths.
+
+**Why:** witnessed 2026-11-20 (playbook repo, delta-only release replay): 53 base-tracked
+record rows survived the range filter in every rewritten tree; the sweep commit deleted
+them, and the diff-list audit caught the shape before publishing.
+
+**Shape trigger:** partial history rewrites that must leave pre-range history untouched.
+
+See also: lesson 488 (the intermediate-tree audit the replay answered), same release-replay family.
+
+## 490. Brace zsh Expansions Followed by a Colon; Unbraced, the Suffix Parses as a Modifier
+
+**Rule:** in zsh, an unbraced `$var:text` whose suffix starts with `:` applies zsh history
+modifiers to the expansion (`$var:r` strips an extension, `$var:h` a path head), mangling
+the argument silently. Brace every expansion followed by a colon
+(`"${oid}:refs/heads/main"`), especially in fetch and push refspecs.
+
+**Why:** witnessed 2026-11-20 (playbook repo, release replay): `git fetch "$mirror"
+"$oid:refs/release-replay/final"` expanded as `$oid:r` plus the literal remainder, the
+fetch targeted a mangled ref name, and the chain lost the worktree setup step behind it.
+
+**Distinguishing from #184 and #330:** those cover missing word-splitting and
+`=`-leading tokens; this is the third distinct unbraced-expansion trap: the modifier
+parse.
+
+## 491. Re-Land Direct Base-Branch Writes After a Peer History Rewrite
+
+**Principle:** Family D (state-first: whether a run's write survives is a property of the current base lineage, re-derived after any rewrite; branch-committed work recovers through the branch replay, direct base writes do not).
+
+**Trigger:** mid-run, a peer history rewrite of the base branch, and the run had committed directly to the base (a rolling-log entry freeze, a receipt, a state edit) rather than on its own branch.
+
+**Rule:** after any peer rewrite, re-verify every direct base-branch write the run made by reading the new tip. Branch work recovers through the replay mechanics (#239, #128); a direct write that landed on the discarded lineage vanishes silently, the rewritten log carrying no trace of it. Re-land each missing write as a fresh transaction at the new tip: for a prompt-log freeze, a fresh done-lock acquire plus `done_run.sh commit` with `--expected-ref`, `--expected-oid`, and `--log-expected` all re-derived from the new tip, then verify the frozen entry's bytes at the new tip before resuming the lane.
+
+**Why:** witnessed 2026-11-20 (playbook repo, an authoring run): the PLAN-PROMPTS entry freeze committed to main was lost when a peer release replay rewrote main mid-run, and the new tip's entry carried no `Frozen:` line. The re-anchored freeze (fresh lock, done_run commit re-derived from the new tip) landed on the new lineage and the authoring continued unblocked; the branch-side work rebased around it (#239 second witness).
+
+**See also:** #239 (branch recovery from the same rewrite), #128 (the owned-base boundary that keeps the replay bounded).
+
+## 492. Bind a Zero-Hop Round's Seal round_start Anchors to the Bytes the Round Reviewed
+
+**Principle:** Family B (identity: a seal entry's anchors bind the digest chain the certification actually verified).
+
+**Trigger:** writing the round-close certification seal entry after a fresh post-fold round that reviewed already-folded plan bytes and edited nothing.
+
+**Rule:** `round_start_commit`/`round_start_digest` resolve the exact plan blob the terminal round itself reviewed (its sidecar `source_digest`); for a round that edited nothing, start and close anchors are the same commit. Never bind round-start to the pre-fold state earlier rounds reviewed: with zero corrections rows the grader accepts only `source_digest == round_start_digest` and refuses anything else as a bare rewrite, so a seal drafted from the earlier state must be re-anchored to the post-fold bytes before closeout.
+
+**Why:** witnessed 2026-11-21 (playbook repo, an authoring run's round close, plan known-red-baseline-stales-under-landing-traffic): the first seal draft bound round-start to the pre-fold commit and digest; the staging preflight refused "bare rewrite: the declared digest matches neither the round-start digest nor a verifying chain" (the zero-hop arm of the corrections anchor leg); re-anchoring both anchors to the round's own reviewed tip - the blob sha256 verified with `git show <sha>:<plan> | shasum` before writing - passed clean and cleared the degraded-corrections warning.
+
+**See also:** #32 (the machine-resolvable seal shape), #186 (the same records' slug resolution, naming infix, and certification staging rules), #166 (the closeout setup this seal precedes).

@@ -1,7 +1,7 @@
 # Backlog: the known-red baseline stales within hours under landing traffic and its consumption is unverifiable at the reporting boundary
 
 - **Filed:** 2026-11-20, 24h session-pattern harvest learn run (learn Step 1.8; known-red baseline family)
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-21-known-red-baseline-stales-under-landing-traffic.md)
 - **Workflow:** backlog
 - **Priority:** medium
 - **Class:** fix-class

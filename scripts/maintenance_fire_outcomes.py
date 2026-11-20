@@ -23,6 +23,27 @@ missing or unreadable, so the re-derivation and overlaps reports carry a
 visible unknown entry instead of an indistinguishable empty list; a
 present store with no retained rows still reads empty.
 
+The read path cross-checks every executed terminal row against the
+runtime session store at the terminal-evidence boundary (plan
+docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+Task 1): the linked session's ``last_outcome`` must corroborate the
+ledger outcome (``succeeded`` matches ``completed``, ``failed`` matches
+``error``) or the read demotes to a named unknown
+(``session-store-contradiction``, ``session-store-unavailable``,
+``session-store-missing-session``, ``session-store-reuse-ambiguous``);
+a dispatch-terminal row skips the consult because its payload never
+ran. The consult opens the session store read-only beside the ledger,
+resolves the store from an explicit argument over the
+``~/.zcode/cli/db/db.sqlite`` home fallback, closes every connection on
+every path, and carries only structured members (ids, counts, outcome
+tokens) in its reasons, never raw payloads or error text (the
+``db-error`` arm alone carries ``detail``, the sqlite error text). The
+census member set rides the same cross-check per member (Task 2): a
+member the
+read path would consult demotes to the consult's named unknown reason
+instead of counting eligible, while the census's own unknown arms keep
+precedence.
+
 Error classes come only from the structured ``lastError.attribution``
 fields (``exceptionKind``, ``reason``, ``retryable``) of the linked task
 row, plus the structured ``dispatch_status``/``attempts`` columns for
@@ -42,6 +63,7 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 
 NOTE_PREFIX = "one-shot-fire-outcome|"
 CORRECTION_PREFIX = "fire-outcome-correction|"
@@ -94,6 +116,20 @@ REQUIRED_CENSUS_AUTOMATION_COLUMNS = frozenset(
     {"automation_id", "workspace_key", "recurring"}
 )
 
+# The session-store surfaces the terminal-evidence cross-check reads (plan
+# docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+# Terms; probed read-only 2026-11-20): the session table carries the
+# per-session terminal state and the message table is the
+# content-bearing-record probe surface keyed by session_id.
+_SESSIONS_TABLE = "session"
+_MESSAGES_TABLE = "message"
+REQUIRED_SESSION_TABLE_COLUMNS = frozenset({"id", "last_outcome"})
+REQUIRED_MESSAGE_TABLE_COLUMNS = frozenset({"session_id"})
+# Corroboration map: the ledger outcome token to the session-store
+# last_outcome token that confirms it; any other store value contradicts
+# and demotes, never silently corroborates.
+SESSION_OUTCOME_CORROBORATION = {"succeeded": "completed", "failed": "error"}
+
 # The only lastError.attribution members the adapter may extract. Everything
 # else in the task row (message, detail, request ids, provider payload) is
 # structurally unreachable from the return values below.
@@ -132,6 +168,17 @@ def expand_path(value, home=None):
     return os.path.expanduser(value)
 
 
+def resolve_session_db_path(explicit=None, home=None):
+    """Resolve the session-store database path: the explicit argument,
+    then the home fallback ``~/.zcode/cli/db/db.sqlite`` (the
+    session_store_path contract's home default). Existence is the
+    consult's unknown case, not the resolver's."""
+    if explicit:
+        return Path(expand_path(explicit, home=home))
+    home_dir = Path(expand_path("~", home=home))
+    return home_dir / ".zcode" / "cli" / "db" / "db.sqlite"
+
+
 # ---------------------------------------------------------------------------
 # Read-only SQLite access
 # ---------------------------------------------------------------------------
@@ -141,7 +188,10 @@ def _connect_ro(db_path):
     path = Path(db_path)
     if not path.is_file():
         raise FileNotFoundError(str(path))
-    uri = "file:%s?mode=ro" % path.resolve().as_posix()
+    # percent-encode the path so URI metacharacters (?, #, %) in a
+    # fixture path cannot split or rewrite the URI and silently lose
+    # mode=ro; clean paths pass through unchanged
+    uri = "file:%s?mode=ro" % quote(path.resolve().as_posix(), safe="/")
     return sqlite3.connect(uri, uri=True)
 
 
@@ -194,7 +244,126 @@ class SourceUnavailable(Exception):
         return payload
 
 
-def read_fire_outcome(db_path, automation_id, scheduled_at_ms, workspace_key):
+def consult_session_store(ledger_db_path, session_db_path, session_id,
+                          ledger_outcome):
+    """The terminal-evidence cross-check (plan
+    docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+    Task 1): consult the linked session's ``last_outcome`` in the session
+    store and return ``None`` when it corroborates the ledger outcome
+    through :data:`SESSION_OUTCOME_CORROBORATION`, so the caller keeps
+    today's terminal shape; any other outcome demotes to a named unknown.
+
+    Demotions, each carrying the observed ledger outcome as the
+    non-outcome ``observed_outcome`` member and only structured members
+    (ids, counts, outcome tokens), never raw payloads or error text
+    (the ``db-error`` arm alone carries ``detail``, the sqlite error
+    text): a null ledger session id or an id absent from the store yields
+    ``session-store-missing-session`` naming the absent side; a missing
+    file or schema-divergent store yields ``session-store-unavailable``
+    reusing the missing-table and missing-columns shapes with the
+    offending table named, while an unreadable or corrupt store yields
+    the pre-existing ``db-error`` reason carrying ``detail``; a session
+    joined to more than one retained ledger run row yields
+    ``session-store-reuse-ambiguous`` naming both run ids and their
+    ledger outcomes; a store token outside the corroboration map yields
+    ``session-store-contradiction`` carrying the store token and the
+    session's message count.
+
+    Read-only over both stores; every connection closes on every path."""
+    if not session_id:
+        return _unknown("session-store-missing-session", absent_side="ledger",
+                        session_id=None, observed_outcome=ledger_outcome)
+    try:
+        conn = _connect_ro(session_db_path)
+    except FileNotFoundError:
+        return _unknown("session-store-unavailable",
+                        path=str(session_db_path),
+                        observed_outcome=ledger_outcome)
+    except sqlite3.Error as exc:
+        return _unknown("db-error", detail=str(exc),
+                        observed_outcome=ledger_outcome)
+    store_outcome = None
+    message_count = None
+    try:
+        try:
+            columns = _table_columns(conn, _SESSIONS_TABLE)
+            if columns is None:
+                return _unknown("session-store-unavailable",
+                                table=_SESSIONS_TABLE,
+                                observed_outcome=ledger_outcome)
+            if not REQUIRED_SESSION_TABLE_COLUMNS.issubset(columns):
+                return _unknown(
+                    "session-store-unavailable", table=_SESSIONS_TABLE,
+                    missing=sorted(REQUIRED_SESSION_TABLE_COLUMNS - columns),
+                    observed_outcome=ledger_outcome)
+            message_columns = _table_columns(conn, _MESSAGES_TABLE)
+            if message_columns is None:
+                return _unknown("session-store-unavailable",
+                                table=_MESSAGES_TABLE,
+                                observed_outcome=ledger_outcome)
+            if not REQUIRED_MESSAGE_TABLE_COLUMNS.issubset(message_columns):
+                return _unknown(
+                    "session-store-unavailable", table=_MESSAGES_TABLE,
+                    missing=sorted(REQUIRED_MESSAGE_TABLE_COLUMNS
+                                   - message_columns),
+                    observed_outcome=ledger_outcome)
+            row = conn.execute(
+                "SELECT last_outcome FROM %s WHERE id = ?" % _SESSIONS_TABLE,
+                (session_id,)).fetchone()
+            if row is None:
+                return _unknown("session-store-missing-session",
+                                absent_side="store", session_id=session_id,
+                                observed_outcome=ledger_outcome)
+            store_outcome = row[0]
+            message_count = int(conn.execute(
+                "SELECT COUNT(*) FROM %s WHERE session_id = ?"
+                % _MESSAGES_TABLE, (session_id,)).fetchone()[0])
+        except sqlite3.Error as exc:
+            return _unknown("db-error", detail=str(exc),
+                            observed_outcome=ledger_outcome)
+    finally:
+        conn.close()
+    # per-run attribution: the store's last_outcome is one value for the
+    # whole session, so a session joined to multiple retained run rows is
+    # reuse-ambiguous by construction, before any corroboration decision
+    try:
+        ledger_conn = _connect_ro(ledger_db_path)
+    except FileNotFoundError:
+        return _unknown("missing-database", path=str(ledger_db_path),
+                        observed_outcome=ledger_outcome)
+    except sqlite3.Error as exc:
+        return _unknown("db-error", detail=str(exc),
+                        observed_outcome=ledger_outcome)
+    try:
+        try:
+            joined = ledger_conn.execute(
+                "SELECT run_id, outcome FROM %s WHERE session_id = ?"
+                % _RUNS_TABLE, (session_id,)).fetchall()
+        except sqlite3.Error as exc:
+            return _unknown("db-error", detail=str(exc),
+                            observed_outcome=ledger_outcome)
+    finally:
+        ledger_conn.close()
+    if len(joined) > 1:
+        return _unknown("session-store-reuse-ambiguous",
+                        session_id=session_id,
+                        matched_run_ids=sorted(row[0] for row in joined),
+                        ledger_outcomes={row[0]: row[1] for row in joined},
+                        observed_outcome=ledger_outcome)
+    # map-membership guard: an unmapped ledger outcome must never fall
+    # into a None == None equality with an unmapped store value and read
+    # as corroboration
+    if ledger_outcome in SESSION_OUTCOME_CORROBORATION and \
+            store_outcome == SESSION_OUTCOME_CORROBORATION[ledger_outcome]:
+        return None
+    return _unknown("session-store-contradiction", session_id=session_id,
+                    observed_outcome=ledger_outcome,
+                    store_last_outcome=store_outcome,
+                    message_count=message_count)
+
+
+def read_fire_outcome(db_path, automation_id, scheduled_at_ms, workspace_key,
+                      session_db=None):
     """Read one terminal fire outcome keyed by automation id, fire time, and
     workspace key. Require exactly one terminal row at the expected
     ``scheduled_at``; missing database/schema or absent, ambiguous, or
@@ -202,7 +371,16 @@ def read_fire_outcome(db_path, automation_id, scheduled_at_ms, workspace_key):
     ``skipped`` dispatch verdict reads terminal failed through
     :func:`dispatch_terminal_class` even with an empty outcome, and the
     session-attribution branch runs only for genuinely executed failed
-    rows. Read-only over the whole database."""
+    rows. Read-only over the whole database.
+
+    Every executed terminal row (any row
+    :func:`dispatch_terminal_class` does not classify dispatch-terminal)
+    is cross-checked against the session store at the terminal-evidence
+    boundary before the terminal fact is returned: the store path
+    resolves from the explicit ``session_db`` argument over the
+    ``~/.zcode/cli/db/db.sqlite`` home fallback, and a store value that
+    does not corroborate the ledger outcome demotes the read to a named
+    unknown through :func:`consult_session_store`."""
     try:
         conn = _connect_ro(db_path)
     except FileNotFoundError:
@@ -259,6 +437,15 @@ def read_fire_outcome(db_path, automation_id, scheduled_at_ms, workspace_key):
             dispatch_status=dispatch_status,
             run_id=run_id,
         )
+    # terminal-evidence boundary: the session-store cross-check runs before
+    # any consumer acts on the terminal fact; a dispatch-terminal row never
+    # reaches this point (its payload never ran, so no consult), and a
+    # demotion here carries no top-level outcome field
+    demotion = consult_session_store(db_path,
+                                     resolve_session_db_path(session_db),
+                                     session_id, outcome)
+    if demotion is not None:
+        return demotion
     result = {
         "status": "terminal",
         "reason": "ok",
@@ -528,7 +715,7 @@ def _trace_index_surface(index_path):
 
 
 def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
-                   state_path=None, index_path=None):
+                   state_path=None, index_path=None, session_db=None):
     """Enumerate the post-fire verification arm's member set from the
     task-index fire ledger, runs-driven: each retained ``automation_runs``
     row at ``scheduled_at`` inside the lookback window enumerates a
@@ -545,6 +732,17 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
     terminal member stays processable through the arm's existing writes
     (they read only the run rows); its record-derived ``recurring`` field
     is reported unknown and it never counts eligible.
+
+    Each member the read path would consult (an executed terminal row that
+    is not dispatch-terminal) rides the session-store cross-check through
+    ``session_db`` (Task 2 of the 2026-11-20 cross-check plan): a store
+    value that does not corroborate the ledger outcome demotes the member
+    to the consult's named unknown reason instead of eligible; the
+    census's own unknown arms (``ambiguous``, ``aged-out``,
+    ``nonterminal``) keep precedence, so an already-unknown member reports
+    no consult result. The store path resolves from the explicit
+    ``session_db`` argument over the ``~/.zcode/cli/db/db.sqlite`` home
+    fallback, read-only like every other surface read here.
 
     The unwired signal is report-only arm health: true when eligible
     members exist and zero traces (``one-shot-fire-outcome|`` notes or
@@ -628,6 +826,7 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
 
     state_status, state_note_keys = _trace_state_surface(state_path)
     index_status, index_lines = _trace_index_surface(index_path)
+    session_store_path = resolve_session_db_path(session_db)
     grouped = {}
     for (run_id, automation_id, scheduled_at, outcome, session_id,
          dispatch_status, attempts, recurring) in rows:
@@ -655,6 +854,18 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
             unknown_reason = "nonterminal"
         else:
             unknown_reason = None
+        if unknown_reason is None and outcome in TERMINAL_OUTCOMES \
+                and dispatch_terminal_class(dispatch_status, attempts) is None:
+            # terminal-evidence boundary at the census surface (plan
+            # docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
+            # Task 2): the member rides the same cross-check as the read
+            # path; the census's own unknown arms above keep precedence,
+            # and a dispatch-terminal verdict (its payload never ran)
+            # never consults
+            demotion = consult_session_store(db_path, session_store_path,
+                                             session_id, outcome)
+            if demotion is not None:
+                unknown_reason = demotion["reason"]
         if state_status == "ok":
             note_state = ("present"
                           if (automation_id, str(scheduled_at)) in state_note_keys
@@ -1116,7 +1327,7 @@ def _split_lines(raw):
 
 def rederive_missing_corrections(db_path, index_path, workspace_key,
                                  automation_id=None, state_path=None,
-                                 since_ms=None):
+                                 since_ms=None, session_db=None):
     """Re-derive missing corrections from terminal runtime rows still
     retained for the workspace (a dispatch-terminal row counts terminal
     through :func:`dispatch_terminal_class`): for each terminal row's exact
@@ -1132,7 +1343,10 @@ def rederive_missing_corrections(db_path, index_path, workspace_key,
     (missing database, db error, missing table, or missing required
     columns) is reported as one workspace-level unknown entry instead of an
     indistinguishable empty report; a present store with no retained rows
-    still reports empty (the aged-out case)."""
+    still reports empty (the aged-out case). Each executed terminal row's
+    read rides the session-store cross-check through ``session_db`` (the
+    explicit session-store path over the home fallback), so a contradicted
+    row is reported unknown instead of corrected."""
     report = []
     if since_ms is None:
         since_ms = 0
@@ -1155,7 +1369,8 @@ def rederive_missing_corrections(db_path, index_path, workspace_key,
                            "status": "unknown", "reason": "nonterminal"})
             continue
         result = read_fire_outcome(db_path, run["automation_id"],
-                                   run["scheduled_at"], workspace_key)
+                                   run["scheduled_at"], workspace_key,
+                                   session_db=session_db)
         if result.get("status") != "terminal":
             report.append({"automation_id": run["automation_id"],
                            "scheduled_at": run["scheduled_at"],
@@ -1205,12 +1420,19 @@ def _add_common(parser):
     parser.add_argument("--workspace-key", required=True)
 
 
+def _add_session_db(parser):
+    parser.add_argument("--session-db", default=None,
+                        help="explicit session-store database path (default: "
+                             "~/.zcode/cli/db/db.sqlite)")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_read = sub.add_parser("read-outcome", help="read one terminal fire outcome")
     _add_common(p_read)
+    _add_session_db(p_read)
     p_read.add_argument("--automation-id", required=True)
     p_read.add_argument("--scheduled-at", type=int, required=True, help="epoch ms")
 
@@ -1222,6 +1444,7 @@ def main(argv=None):
     p_record = sub.add_parser("record-outcome",
                               help="read the outcome and record one state note")
     _add_common(p_record)
+    _add_session_db(p_record)
     p_record.add_argument("--automation-id", required=True)
     p_record.add_argument("--scheduled-at", type=int, required=True, help="epoch ms")
     p_record.add_argument("--state", required=True,
@@ -1231,6 +1454,7 @@ def main(argv=None):
     p_correction = sub.add_parser("append-correction",
                                   help="append the keyed memory correction")
     _add_common(p_correction)
+    _add_session_db(p_correction)
     p_correction.add_argument("--automation-id", required=True)
     p_correction.add_argument("--scheduled-at", type=int, required=True, help="epoch ms")
     p_correction.add_argument("--index", required=True,
@@ -1239,6 +1463,7 @@ def main(argv=None):
     p_rederive = sub.add_parser("rederive-corrections",
                                 help="re-derive missing corrections from retained rows")
     _add_common(p_rederive)
+    _add_session_db(p_rederive)
     p_rederive.add_argument("--index", required=True)
     p_rederive.add_argument("--state", default=None)
     p_rederive.add_argument("--since-ms", type=int, default=0)
@@ -1255,13 +1480,18 @@ def main(argv=None):
     p_census.add_argument("--index", default=None,
                           help="explicit memory-index trace surface"
                                " (optional; never defaulted)")
+    _add_session_db(p_census)
 
     args = parser.parse_args(argv)
     db_path = resolve_db_path(args.db)
+    # the commands that read terminal outcomes cross-check the session
+    # store; resolution is pure path math, so carrying it for every
+    # subcommand touches nothing
+    session_db = resolve_session_db_path(getattr(args, "session_db", None))
 
     if args.command == "read-outcome":
         result = read_fire_outcome(db_path, args.automation_id, args.scheduled_at,
-                                   args.workspace_key)
+                                   args.workspace_key, session_db=session_db)
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0
 
@@ -1281,7 +1511,7 @@ def main(argv=None):
 
     if args.command == "record-outcome":
         result = read_fire_outcome(db_path, args.automation_id, args.scheduled_at,
-                                   args.workspace_key)
+                                   args.workspace_key, session_db=session_db)
         if result.get("status") != "terminal":
             print(json.dumps(result, indent=2, sort_keys=True))
             return 1
@@ -1294,7 +1524,7 @@ def main(argv=None):
 
     if args.command == "append-correction":
         result = read_fire_outcome(db_path, args.automation_id, args.scheduled_at,
-                                   args.workspace_key)
+                                   args.workspace_key, session_db=session_db)
         if result.get("status") != "terminal":
             print(json.dumps(result, indent=2, sort_keys=True))
             return 1
@@ -1305,7 +1535,8 @@ def main(argv=None):
     if args.command == "rederive-corrections":
         report = rederive_missing_corrections(
             db_path, args.index, args.workspace_key,
-            state_path=args.state, since_ms=args.since_ms)
+            state_path=args.state, since_ms=args.since_ms,
+            session_db=session_db)
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
 
@@ -1314,7 +1545,8 @@ def main(argv=None):
         verdict = census_members(db_path, args.workspace_key,
                                  since_ms=args.since_ms,
                                  state_path=args.state,
-                                 index_path=args.index)
+                                 index_path=args.index,
+                                 session_db=session_db)
         print(json.dumps(verdict, indent=2, sort_keys=True))
         return 0
     return 2

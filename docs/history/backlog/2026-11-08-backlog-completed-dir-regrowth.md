@@ -9,6 +9,7 @@
 - **Driving force:** correctness
 - **Dedup probe:** searched open backlog bodies for `backlog/completed`, `regrow`, and `fold-then-delete` (rg over `docs/history/backlog/`); hits are cross-references only (`2026-10-04-main-rewind-consolidation-incident.md`, `PLAN-PROMPTS.md` scope arms). The nearest open row, `2026-10-13-covered-stub-rows-pending-disposal.md`, owns covered stubs left at the backlog top level, not the completed/ directory's regrowth or the gate's acceptance of it as a disposition home; the `completed/README.md` sweep record owns the 2026-10-02 one-time sweep only. No open row owns this defect.
 - **Cluster:** docs/history/backlog/2026-10-13-covered-stub-rows-pending-disposal.md (same defect class: terminal-state backlog artifacts the closing boundary leaves behind; that row owns top-level stubs, this row owns the completed/ parking channel)
+- **Cluster:** docs/history/backlog/2026-11-21-covered-adhoc-rows-retention-home.md (same defect class; that row's operator carve-out — completed/ as the sanctioned home for a plan-less covered row — amends this row's landed "completed/ stays empty" rule for exactly that case)
 
 ## Observed versus expected
 

@@ -100,6 +100,8 @@ These rules are judgment work the running agent performs; no script writes the p
   same-day second release keeps its own notes.
 - The group subjects in the draft become the published commit messages: short,
   imperative, feature-level subjects in the repository's `<area>: <summary>` style.
+  Subjects name the work's function; a time span is never a subject (a date-range
+  subject over an interleaved pile is a rejected shape).
 - Example section shape:
 
 ```markdown
@@ -119,7 +121,10 @@ This release makes the assistant's maintenance loop cheaper to run and easier to
 2. Measure the delta: `git rev-list --count "refs/remotes/<remote>/main..main"`. Call the
    value N.
 3. Cluster the delta into feature groups (see the authoring rules above) and give each
-   group its commit count.
+   group its commit count. The rewrite runs a warning-only group-end excluded-path
+   audit over these groups before the backup ref: a group-end tree carrying an
+   excluded-path class prints an `EXCLUDED-PATH AUDIT` stderr line, and a manual
+   replay must run the same audit before mutating history.
 4. Size the counts so they tile the whole range. When this run creates a notes commit
    (the usual case), the counts must sum to N + 1: the extra one is the notes commit, and
    it folds into the LAST group. The only case where the counts sum to N alone is a
@@ -162,9 +167,11 @@ as shell. The rewrite script re-asserts the lock and the branch, creates the bac
 rewrites in the ad-hoc worktree, runs the privacy gate over the published result (every
 blob and message of the rewritten tip tree plus the groups file), moves `main` with a
 compare-and-swap, and prints the persisted push script path on stdout. Before the backup
-ref is created the rewrite also runs the warning-only publish-scope check; its stderr
-`PUBLISH SCOPE` banner (when the delta carries tracked-ignored or charter-empty paths)
-is among the output kept for the final summary.
+ref is created the rewrite also runs the warning-only publish-scope check and the
+group-end excluded-path audit; their stderr banners (the `PUBLISH SCOPE` banner when
+the delta carries tracked-ignored or charter-empty paths, the `EXCLUDED-PATH AUDIT`
+banner when a group-end tree carries an excluded-path class) are among the output
+kept for the final summary.
 
 ```bash
 unset DONE_LOCK_DIR DONE_LOCK_TOKEN RELEASE_GROUPS_FILE PUSH_SCRIPT
@@ -350,8 +357,13 @@ The per-worktree done lock serializes a release run exactly as it serializes a d
   never reaches the result, so per-commit scanning would only reject unpublishable
   history the release never sends.
 - Intermediate squash trees: a blob present in a group-end tree but absent from the
-  final tree publishes inside that intermediate squash commit unscanned. The optional
-  per-group scan arm is deferred until a witness shows it matters.
+  final tree publishes inside that intermediate squash commit unscanned. That
+  deferral's witness arrived: the 2026-11-20 release published root `.ai-playbook/`
+  records inside its intermediate squash trees while the tip tree stayed clean, and
+  the minimal path-listing arm landed at release-rewrite.sh section 4c (the
+  warning-only group-end excluded-path audit reporting each carrying group-end tree
+  under the stderr `EXCLUDED-PATH AUDIT` banner before the backup ref); the blob-scan
+  arm stays deferred.
 - The exclusion list grows only by deliberate one-line-reasoned decisions. A
   directory-level convention is deferred until the list grows substantially beyond
   its size at this plan's landing; the deliberate-decision rule is the operative

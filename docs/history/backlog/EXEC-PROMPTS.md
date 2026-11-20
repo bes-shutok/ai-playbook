@@ -141,6 +141,33 @@ EXEC-PROMPTS-PRUNE: zero-delta-report-defensive-arm-tests -> landing in this com
 
 EXEC-PROMPTS-RECEIPT-RIDER: zero-delta-report-defensive-arm-tests -> panel-fold landing in this commit (focused three-lens r1 over 9a6597934 (correctness/consistency/design): the consistency lens's one blocking folded in this change - the same-commit Cluster-tidy duty owed at the origin row's deletion, both live pointers retargeted (2026-10-31-malformed-closeout-baseline-json-refusal.md Cluster line and 2026-11-02-closeout-migrate-preflight-direction-overbreadth.md Cluster line now name the covering commit 9a6597934; the living plan's sibling citation and the document-registry record stay as historical identifiers); the Lows folded in the same change: the arm-b docstring's inverted direction corrected (naive instant older, not newer, than the newest mtime), the c1 docstring hedged to the behavior-level claim the fixture can actually pin (basename poisoning cannot distinguish the None fallback from a keep-raw-path fallback); the remaining Lows priced and accepted: arm b pins the UTC-arm existence and crash/degrade drifts but not the UTC-vs-local reading itself (a discriminating boundary fixture would be host-timezone-fragile for a warning-only heuristic), the c1 basename assert backed by the family's single-newest-artifact invariant, and the direct-helper seam disclosed in the receipt though not per-docstring (family precedent keeps end-to-end coverage at 964-1235); verdicts ready=yes/ready=no/ready=yes with the blocking folded, subset 13 passed, em-dash gate clean)
 
+## execute-plan-tmp-cleanup-safe-command
+
+Added: 2026-11-21, investigate over docs/history/backlog/2026-11-21-execute-plan-tmp-cleanup-safe-command.md
+
+Work-type verdict: ad-hoc-able under the Ad-hoc backlog arm eligibility test (agents/skills/maintenance/decisions.md): the row names one skill module and a bounded cleanup-command change, with no open design choice, guard-bearing path, schema change, or new dependency.
+
+Origins:
+- docs/history/backlog/2026-11-21-execute-plan-tmp-cleanup-safe-command.md
+
+Urgency: medium - a command refusal delayed the final cleanup, but a path-guarded method completed it; the shared skill's current example may fail in other guarded command environments.
+
+Scope arms: (1) revise only the Phase 5 cleanup example to require a non-symlink target whose resolved parent is the configured execute-plan directory and whose final component matches the run slug; use a supported filesystem operation for the runtime and verify absence. (2) Keep the success-only boundary, exact run-directory scope, and neighboring session directories unchanged.
+
+Orientation: agents/skills/execute-plan/archive-and-cleanup.md, Phase 5 Removal and Verify blocks; agents/skills/execute-plan/worktree-first.md, Transfer-out-and-deletion implementation; agents/skills/maintenance/decisions.md, Ad-hoc backlog arm.
+Issue history: the recursive removal example is present in the initial skill-library commit (6f228dec0) and was moved into archive-and-cleanup.md during the operative-file split (3f8dc5d1f); the current paragraph adds path scope but no command-refusal fallback.
+
+
+Rejected alternatives:
+- Keep the recursive shell command and rely on each executor to improvise: rejected because this run's executor refused the command and cleanup remained incomplete until a separately path-guarded operation was derived; the refusal is witnessed in docs/history/backlog/2026-11-21-execute-plan-tmp-cleanup-safe-command.md.
+- Remove Phase 5 cleanup or broaden it to the parent directory: rejected because the success-only cleanup is scoped to one run directory and broader deletion could remove another session's evidence (evidence: agents/skills/execute-plan/archive-and-cleanup.md)
+- Add a shared deletion helper, validator, or gate: rejected because one refusal was recovered with an exact-path operation and no witnessed incident shows that new machinery is needed (the origin row's catch-frequency evidence; repository guidelines, Machinery admission protocol).
+- Publish a runtime-specific command as the sole remedy: rejected because shared skill text must remain tool-agnostic (evidence: agents/skills/how-to-write-skills/SKILL.md)
+
+Machinery admission: no machinery is proposed; the recommendation changes the documented command shape only. A new blocking helper is rejected because the witnessed refusal had a safe, successful path-guarded recovery and no incident establishes a need for a blocker.
+
+Prompt: Ad-hoc run per the Ad-hoc backlog arm (agents/skills/maintenance/decisions.md): update agents/skills/execute-plan/archive-and-cleanup.md Phase 5 so its removal example validates the exact run-scoped path (not a symlink, resolved directly under the configured execute-plan directory, expected slug) before using the runtime's supported filesystem operation, then verifies the path is absent. Keep cleanup success-only and preserve every sibling session directory. Do not add a helper, gate, or validator. Re-derive the current module and worktree-first references before editing, balance operative-text growth under the skill text budget, and run the required hygiene and added-lines scans. Implement only this single-surface fix; do not broaden it into a tmp-retention redesign.
+
 ## execute-plan-phase3-digest-scope-description
 
 Added: 2026-11-20, investigate over `docs/history/backlog/2026-11-20-execute-plan-phase3-digest-scope-description.md` after Phase 3 freshness rejected the raw-diff digest.
