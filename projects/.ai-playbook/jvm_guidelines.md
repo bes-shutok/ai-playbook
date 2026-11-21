@@ -726,3 +726,29 @@ first fix hit in a context test).
 Shared conversion logic belongs in a referenced helper or a declarative
 mapping, not a default method on the mapper.
 
+
+## 30. Per-element updates of a large TOASTed PostgreSQL value rewrite the whole value
+
+PostgreSQL cannot update part of a TOASTed (out-of-line) value. An
+`UPDATE ... SET col = set_bit(col, i, 1)` on a large `bit varying`, `bytea`,
+`jsonb`, or array column reads, detoasts, and writes the whole value and its
+WAL, so a one-element change costs O(value size). Reading the value to check
+its length (for example `col::text`) adds the same detoast cost per call.
+
+A loop that changes one element per transaction (one per entity) therefore
+costs O(entities x value size). When the value grows with the entity count,
+the cost is quadratic. One shared row also becomes a hot row: writers
+serialize on its lock, and each version leaves a large dead tuple for vacuum.
+
+1. Build a large per-key aggregate in memory, or with one set-based statement,
+   and write it once per key per build.
+2. For incremental changes, batch many element changes into one `UPDATE`, or
+   split the value into bounded chunk rows, so one change rewrites one chunk.
+3. Before accepting a design that mutates a growing single-row value, measure
+   time and WAL bytes per change at target scale (difference of
+   `pg_current_wal_insert_lsn()` around the loop). Do not extrapolate from
+   small test fixtures.
+
+**Witness:** a local PostgreSQL 16 benchmark on a 10M-bit `bit varying` value
+measured 20 to 53 ms and 0.2 to 1.3 MB of WAL for each one-bit `set_bit`
+update. Writing the whole value once took under 1 s and about 1 MB of WAL.

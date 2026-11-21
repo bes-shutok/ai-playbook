@@ -227,14 +227,16 @@
 # before staging and inside captured_tree_landing before and after the tree
 # capture (the post-hook and pre-transaction HEAD-identity checks then
 # carry the same captured pair through the compare-and-swap), the declared
-# set is limited to the two log paths, a two-path pre-stage guard refuses
-# when either log already has a staged delta, and an early guard refuses
+# set is limited to the two log paths and their sibling receipt ledgers
+# (the receipt homes staged beside their logs, the rolling-log-receipt-
+# ledger plan), a four-path pre-stage guard refuses when any of them
+# already has a staged delta, and an early guard refuses
 # any other staged path before staging. Once staging begins, one cleanup
 # owner (an EXIT trap) unstages and verifies only this writer's declared
 # owned log delta on every refusal before the captured-ref swap succeeds;
 # it disarms immediately after the swap, so a later ledger-append or
 # post-commit-hook failure reports that the landed commit stands, and an
-# unverifiable cleanup reports blocked recovery (the two-path guard then
+# unverifiable cleanup reports blocked recovery (the four-path guard then
 # refuses the next primary log writer). The mode never takes the repo-wide
 # merge lock: the docs-branch sync (a final-closeout leg) is skipped.
 # The writer declares each declared owned log path's expected post-edit
@@ -753,6 +755,14 @@ commit_die() { # rc message...: fail loud with the named evidence
 # (Task 1).
 PLAN_PROMPTS_REL="docs/history/backlog/PLAN-PROMPTS.md"
 EXEC_PROMPTS_REL="docs/history/backlog/EXEC-PROMPTS.md"
+# Each log's sibling receipt ledger (the receipt home of record): the
+# declared staged set admits it beside its log so the same-write receipt
+# relocation stages through this transaction (the rolling-log-receipt-
+# ledger plan; r1-F3), and the pre-stage residue guard refuses a
+# pre-existing staged delta on a ledger path exactly as on a log path
+# (r2-F2), never a silent ride-along into the commit.
+PLAN_PROMPTS_RECEIPTS_REL="docs/history/backlog/PLAN-PROMPTS-receipts.md"
+EXEC_PROMPTS_RECEIPTS_REL="docs/history/backlog/EXEC-PROMPTS-receipts.md"
 
 arm_rolling_log_cleanup() { # arm the one cleanup owner before staging begins
   ROLLING_CLEANUP_ARMED=1
@@ -768,7 +778,7 @@ disarm_rolling_log_cleanup() { # kill the owner; the captured ref has advanced
 # compare-and-swap succeeds: it mutates nothing. The staged index and every
 # worktree byte are left exactly as they stand at cleanup entry; any owned
 # staged residue is reported through the existing blocked-recovery path so
-# the operator resolves it before the next primary log write (the two-path
+# the operator resolves it before the next primary log write (the four-path
 # pre-stage guard then refuses either rolling log while it stands). The trap
 # preserves the refusal's original exit status.
 rolling_log_cleanup() {
@@ -778,7 +788,7 @@ rolling_log_cleanup() {
   owned_delta="$(git diff --cached --name-only HEAD -- \
     ${DECLARED+"${DECLARED[@]}"} 2>/dev/null || true)"
   if [ -n "$owned_delta" ]; then
-    echo "done_run commit: rolling-log cleanup: BLOCKED RECOVERY: owned staged residue stands after the refusal (index and worktree bytes left untouched): $(printf '%s' "$owned_delta" | tr '\n' ' '); resolve the residue before the next primary log write (the two-path pre-stage guard refuses either rolling log while it stands)" >&2
+    echo "done_run commit: rolling-log cleanup: BLOCKED RECOVERY: owned staged residue stands after the refusal (index and worktree bytes left untouched): $(printf '%s' "$owned_delta" | tr '\n' ' '); resolve the residue before the next primary log write (the four-path pre-stage guard refuses either rolling log or its sibling receipt ledger while it stands)" >&2
   else
     echo "done_run commit: rolling-log cleanup: no owned staged residue; index and worktree bytes left untouched" >&2
   fi
@@ -1602,8 +1612,9 @@ cmd_commit() {
       commit_die 3 "rolling-log mode declares its owned log paths via --stage; none given"
     for path in ${STAGE_ARGS+"${STAGE_ARGS[@]}"}; do
       case "$path" in
-        "$PLAN_PROMPTS_REL"|"$EXEC_PROMPTS_REL") ;;
-        *) commit_die 3 "rolling-log mode stages only the rolling prompt logs ($PLAN_PROMPTS_REL, $EXEC_PROMPTS_REL): $path";;
+        "$PLAN_PROMPTS_REL"|"$EXEC_PROMPTS_REL"|\
+        "$PLAN_PROMPTS_RECEIPTS_REL"|"$EXEC_PROMPTS_RECEIPTS_REL") ;;
+        *) commit_die 3 "rolling-log mode stages only the rolling prompt logs and their sibling receipt ledgers ($PLAN_PROMPTS_REL, $EXEC_PROMPTS_REL, $PLAN_PROMPTS_RECEIPTS_REL, $EXEC_PROMPTS_RECEIPTS_REL): $path";;
       esac
     done
     # --log-expected declared-set preflight: every declared expectation must
@@ -1616,15 +1627,15 @@ cmd_commit() {
         [ "$path" = "$rl_le_path" ] && rl_declared=1
       done
       [ "$rl_declared" -eq 1 ] || \
-        commit_die 3 "--log-expected names a path outside the declared --stage set: $rl_le_path; declare the rolling prompt log via --stage first"
+        commit_die 3 "--log-expected names a path outside the declared --stage set: $rl_le_path; declare the rolling prompt log or its sibling receipt ledger via --stage first (the owned declared set: $PLAN_PROMPTS_REL, $EXEC_PROMPTS_REL, $PLAN_PROMPTS_RECEIPTS_REL, $EXEC_PROMPTS_RECEIPTS_REL)"
     done
     # The declared-deletion combination refusal (backlog untrack-minor
     # usage-and-expectedref residuals): an --untrack declaration beside
-    # --expected-ref would stage its deletion outside the owned log set and
-    # misfire the foreign guard's generic message; refuse here, named, with
-    # state preserved.
+    # --expected-ref would stage its deletion outside the owned declared
+    # set and misfire the foreign guard's generic message; refuse here,
+    # named, with state preserved.
     if [ "${#UNTRACK_ARGS[@]}" -gt 0 ]; then
-      commit_die 3 "rolling-log mode does not combine --expected-ref with --untrack: the declared index-only deletions stage outside the owned log set ($PLAN_PROMPTS_REL, $EXEC_PROMPTS_REL); run the untrack declaration as its own landing without --expected-ref/--expected-oid; nothing staged, no ref update"
+      commit_die 3 "rolling-log mode does not combine --expected-ref with --untrack: the declared index-only deletions stage outside the owned declared set (the rolling prompt logs and their sibling receipt ledgers: $PLAN_PROMPTS_REL, $EXEC_PROMPTS_REL, $PLAN_PROMPTS_RECEIPTS_REL, $EXEC_PROMPTS_RECEIPTS_REL); run the untrack declaration as its own landing without --expected-ref/--expected-oid; nothing staged, no ref update"
     fi
     rl_ref="$(git symbolic-ref -q HEAD 2>/dev/null || true)"
     [ "$rl_ref" = "$EXPECTED_REF" ] || \
@@ -1633,9 +1644,10 @@ cmd_commit() {
     [ "$rl_oid" = "$EXPECTED_OID" ] || \
       commit_die 1 "rolling-log ref precondition: HEAD's OID (${rl_oid:-unresolved}) does not match the expected starting OID ($EXPECTED_OID); recover under the done lock (reselect the new tip), then retry; nothing staged, no ref update"
     rl_residue="$(git diff --cached --name-only HEAD -- \
-      "$PLAN_PROMPTS_REL" "$EXEC_PROMPTS_REL")"
+      "$PLAN_PROMPTS_REL" "$EXEC_PROMPTS_REL" \
+      "$PLAN_PROMPTS_RECEIPTS_REL" "$EXEC_PROMPTS_RECEIPTS_REL")"
     [ -z "$rl_residue" ] || \
-      commit_die 1 "rolling-log pre-stage guard: a staged delta already exists on a rolling prompt log; resolve it through the Write boundary rule's operator-gated remedy (docs/history/backlog/PLAN-PROMPTS.md Standing rules; the remedy covers every staged path refused by either guard, regardless of who staged it or whether the writer declared it, with or without an unstaged live delta; an unattended writer stands down or parks without operator direction); residue left untouched: $(printf '%s' "$rl_residue" | tr '\n' ' ')"
+      commit_die 1 "rolling-log pre-stage guard: a staged delta already exists on a rolling prompt log or its sibling receipt ledger; resolve it through the Write boundary rule's operator-gated remedy (docs/history/backlog/PLAN-PROMPTS.md Standing rules; the remedy covers every staged path refused by either guard, regardless of who staged it or whether the writer declared it, with or without an unstaged live delta; an unattended writer stands down or parks without operator direction); residue left untouched: $(printf '%s' "$rl_residue" | tr '\n' ' ')"
     while IFS= read -r rl_path; do
       [ -n "$rl_path" ] || continue
       rl_owned=0

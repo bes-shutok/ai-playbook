@@ -3237,7 +3237,7 @@ def _live_surface_paths():
     # until 2026-11-21: the store alone is multi-GB, and the two full content
     # reads per pytest invocation (snapshot plus verification) put multi-GB
     # copies in this process's heap, the operator-kill incident recorded in
-    # docs/history/backlog/2026-11-21-agent-runaway-python-memory-guard.md.
+    # docs/history/backlog/completed/2026-11-21-agent-runaway-python-memory-guard.md.
     home = REAL_HOME_AT_IMPORT
     for name, candidate in (
         ("live-memory-claude", home / ".claude" / "MEMORY.md"),

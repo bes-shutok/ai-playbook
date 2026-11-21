@@ -1,13 +1,13 @@
 # Backlog: agent-run Python has no memory ceiling; the fire-outcome suite's live-surface digest read the 7.5 GB session store twice and the operator had to kill the fleet
 
 - **Filed:** 2026-11-21, interactive operator session immediately after the operator's kill (session sess_5bef92bd)
-- **Status:** covered — digest leg landed on the owning branch (`2026-11-21-fire-outcome-session-store` f1c0f502c; battery witnessed 96 passed / 0.54 s / 34.7 MB peak); guard leg landed ad-hoc operator-directed the same day (see Disposition)
+- **Status:** covered - sanctioned plan-less retention home (this completed/ twin; digest leg landed on the owning branch, guard leg landed ad-hoc operator-directed 2026-11-21; citations re-pointed at this move; see Disposition)
 - **Workflow:** backlog
 - **Priority:** high
 - **Class:** fix-class (digest leg is a plan-lane repair; guard leg adds machinery and is plan-shaped by the ad-hoc eligibility test)
 - **Origin class:** witnessed defect (operator kill 2026-11-21 ~06:37 and ~07:01; deterministic re-occurrence after a clean app restart)
 - **Skill/step:** `scripts/test_maintenance_fire_outcomes.py` `_digest()` on branch `2026-11-21-fire-outcome-session-store` (unlanded); proposed `scripts/py_guard.sh` wrapper plus AGENTS.md Testing Guidelines and Runtime Safety wiring
-- **Cluster:** docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md (the executing plan whose Task 3 battery carries the digest landmine; covered-pending-execution); docs/history/backlog/2026-11-09-required-test-suite-five-minute-residual.md (adjacent mechanism class: that row owns suite time caps, this row the missing memory ceiling)
+- **Cluster:** docs/history/plans/completed/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md (the executing plan whose Task 3 battery carries the digest landmine; covered-pending-execution); docs/history/backlog/2026-11-09-required-test-suite-five-minute-residual.md (adjacent mechanism class: that row owns suite time caps, this row the missing memory ceiling)
 
 ## Observed versus expected
 

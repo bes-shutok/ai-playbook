@@ -65,12 +65,29 @@ Delete the execute-plan session directory **only after the full workflow succeed
 
 **Plan-less ad-hoc closeout (no covering run artifact):** an ad-hoc run with no covering plan has no `closeout-migration.json` manifest or plan path to pass, and `gate-removal`'s `--plan` operand stays mandatory for plan-bearing runs - never satisfied with a synthesized stub. The plan-less arm: verify the worktree's branch tip tree equals the landing squash commit's tree (`git rev-parse <branch>^{tree}` against the landing commit's tree), record that equality evidence in the run report, then perform the removals and record their verifications (worktree registration gone, ref gone) in the run report before deleting the branch; a mismatched tree keeps both resources and reports the unlanded delta (the retained-branch reporting duty's substance applies - keep the ref, name it with its proven OID and the exact unlanded delta, next action owned by this run's orchestrator - with no gate output to quote since no gate runs).
 
-**Removal (orchestrator runs directly; not a sub-agent; only after the closeout checks pass):**
+**Removal (orchestrator runs directly; not a sub-agent; only after the closeout checks pass):** the removal is a path-guarded filesystem operation, never a recursive shell command: guarded command executors refuse blanket recursive deletion (witnessed 2026-11-21, a terminal closeout's cleanup delayed until a path-guarded removal was derived), so validate the exact run-scoped path first - the target is not a symlink, its resolved parent directory equals the configured execute-plan session root (`{tmp_dir}/execute-plan` resolved), and its final component equals this run's `<PLAN_SLUG>` - then remove only that directory with the runtime's supported filesystem operation and verify absence. A validation failure keeps the directory and reports the mismatch; never fall back to a broader command.
 
 ```bash
 TMP_DIR="{tmp_dir}/execute-plan/<PLAN_SLUG>"
-# Safety: path must match this session's slug only: never rm parent execute-plan/ or other slugs
-[ -d "$TMP_DIR" ] && rm -rf "$TMP_DIR"
+# Path-guarded removal: non-symlink target, resolved parent is the configured
+# execute-plan directory, final component is this run's slug; then verify absence.
+python3 - "$TMP_DIR" <<'PY'
+import os, shutil, sys
+target = sys.argv[1]
+run_root = os.path.realpath("{tmp_dir}/execute-plan")
+if not os.path.lexists(target):
+    print("already absent:", target)  # idempotent success, not a refusal
+    sys.exit(0)
+if os.path.islink(target) or not os.path.isdir(target):
+    sys.exit(f"refusing: target is a symlink or not a directory: {target}")
+if os.path.realpath(os.path.dirname(target)) != run_root:
+    sys.exit(f"refusing: resolved parent is not the execute-plan root: {target}")
+if os.path.basename(target) != "<PLAN_SLUG>":
+    sys.exit(f"refusing: final component is not this run's slug: {target}")
+shutil.rmtree(target)
+print("removed", target)
+PY
+test ! -e "$TMP_DIR" && echo "tmp cleanup OK"
 ```
 
 **Verify:**

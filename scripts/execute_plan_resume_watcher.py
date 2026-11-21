@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import abc
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -1271,6 +1272,22 @@ class CodexQuotaWakeScheduler:
             return None
         return lock
 
+    def _wait_for_thread_wake_lock(self, identity: Mapping[str, Any]):
+        """Wait for the exact arm publisher or prior fire to release its thread lock."""
+
+        repo_root = str(pathlib.Path(str(identity["repo_root"])).resolve())
+        thread_id = str(identity["thread_id"])
+        key = hashlib.sha256((repo_root + "\0" + thread_id).encode("utf-8")).hexdigest()[:16]
+        path = self._state_dir / "codex-quota-wakes" / f"thread-{key}.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = path.open("a+")
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        except OSError:
+            lock.close()
+            raise
+        return lock
+
     def _acquire_target_wake_lock(self, identity: Mapping[str, Any]):
         repo_root = str(pathlib.Path(str(identity["repo_root"])).resolve())
         target = str(identity["target"])
@@ -1619,7 +1636,8 @@ class CodexQuotaWakeScheduler:
             if not entry_point.is_absolute() or not entry_point.is_file() or not os.access(entry_point, os.R_OK):
                 raise ValueError("captured Codex entry point is no longer readable")
         try:
-            first_line = executable.open("r", encoding="utf-8").readline().strip()
+            with executable.open("r", encoding="utf-8") as handle:
+                first_line = handle.readline().strip()
         except (OSError, UnicodeDecodeError):
             first_line = ""
         if first_line.startswith("#!"):
@@ -2291,7 +2309,18 @@ class CodexQuotaWakeScheduler:
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         thread_lock = self._acquire_thread_wake_lock(payload)
         if thread_lock is None:
-            return {"decision": "stand_down", "reason": "already-claimed"}
+            # A fire receipt means another callback already owns the attempt;
+            # retain the fast duplicate path. Otherwise this can be the only
+            # launchd callback racing its arm publisher, so wait for its lock.
+            if receipt_path.exists():
+                return {"decision": "stand_down", "reason": "already-claimed"}
+            try:
+                thread_lock = self._wait_for_thread_wake_lock(payload)
+                payload = self._revalidate_fire_payload(payload_path, payload)
+            except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+                if thread_lock is not None:
+                    self._release_thread_wake_lock(thread_lock)
+                return {"decision": "stand_down", "reason": "arm-changed-after-lock-wait", "detail": str(exc)}
         target_lock = self._acquire_target_wake_lock(payload)
         if target_lock is None:
             try:
@@ -2824,7 +2853,7 @@ class CodexQuotaWakeScheduler:
                 "thread_id": payload["thread_id"], "repo_root": payload["repo_root"],
                 "target": payload["target"], "kind": payload["kind"],
                 "phase": payload["phase"], "reset_at_epoch": reset,
-            }, _held_thread_lock=thread_lock, _held_target_lock=target_lock, _not_before_epoch=int(self._clock()) + 60)
+            }, _held_thread_lock=thread_lock, _held_target_lock=target_lock)
             if not scheduled.get("scheduled"):
                 receipt.update(status="operator-required", replacement_arm_error=scheduled.get("reason"), updated_at_epoch=int(self._clock()))
                 _atomic_json_write(receipt_path, receipt)
@@ -2883,7 +2912,8 @@ class CodexQuotaWakeScheduler:
         }, binding
 
     def schedule(
-        self, request: Mapping[str, Any], *, _held_thread_lock=None, _held_target_lock=None, _not_before_epoch: int | None = None
+        self, request: Mapping[str, Any], *, _held_thread_lock=None, _held_target_lock=None,
+        _not_before_epoch: int | None = None, _candidate_reselections: int = 0,
     ) -> dict[str, Any]:
         payload_path: pathlib.Path | None = None
         plist_path: pathlib.Path | None = None
@@ -2891,6 +2921,7 @@ class CodexQuotaWakeScheduler:
         label: str | None = None
         bootstrapped = False
         carrier_sentinel: pathlib.Path | None = None
+        arm_receipt_path: pathlib.Path | None = None
         wake_lock = None
         thread_lock = _held_thread_lock
         owns_thread_lock = _held_thread_lock is None
@@ -2898,22 +2929,84 @@ class CodexQuotaWakeScheduler:
         owns_target_lock = _held_target_lock is None
         spent_pair_cleared = False
         armed_ok = False
+
+        def reselect_expired_candidate(now_epoch: int, *, unload_bootstrapped: bool = False) -> dict[str, Any]:
+            nonlocal bootstrapped, wake_lock, spent_pair_cleared
+            if _candidate_reselections:
+                raise ValueError("Codex quota wake candidate elapsed after its bounded reselection")
+            if unload_bootstrapped:
+                self._bootout(plist_path)
+                still_loaded, detail = self._verify_loaded(label or "")
+                if still_loaded:
+                    raise ValueError(f"expired Codex quota wake could not be verified unloaded: {detail}")
+                bootstrapped = False
+            if wake_lock is not None:
+                fcntl.flock(wake_lock.fileno(), fcntl.LOCK_UN)
+                wake_lock.close()
+                wake_lock = None
+            artifacts = [plist_path, payload_path, arm_receipt_path]
+            if wake_dir is not None:
+                artifacts.extend((wake_dir / "verified-arm.json", wake_dir / "fire.lock"))
+            for artifact in artifacts:
+                if artifact is not None:
+                    artifact.unlink(missing_ok=True)
+            if wake_dir is not None:
+                try:
+                    wake_dir.rmdir()
+                except OSError as exc:
+                    if exc.errno != errno.ENOTEMPTY:
+                        raise
+                    remaining = tuple(wake_dir.iterdir())
+                    known_logs = {"fire.out.log", "fire.err.log"}
+                    if not remaining:
+                        wake_dir.rmdir()
+                    elif not all(
+                        item.name in known_logs and item.is_file() and not item.is_symlink()
+                        for item in remaining
+                    ):
+                        raise
+            replacement = self.schedule(
+                request,
+                _held_thread_lock=thread_lock,
+                _held_target_lock=target_lock,
+                _not_before_epoch=now_epoch + 60,
+                _candidate_reselections=1,
+            )
+            if not replacement.get("scheduled") and spent_pair_cleared and carrier_sentinel is not None:
+                restored = self._restore_spent_pair(carrier_sentinel)
+                spent_pair_cleared = False
+                if not restored:
+                    cleanup_error = "spent carrier sentinel/marker restoration could not be verified"
+                    replacement["cleanup"] = "; ".join(
+                        value for value in (replacement.get("cleanup"), cleanup_error) if value
+                    )
+                    replacement["reason"] = "; ".join(
+                        value for value in (replacement.get("reason"), cleanup_error) if value
+                    )
+            return replacement
+
         try:
             self._prune_terminal_wake_receipts()
             repair = self._repair_pending_carrier_receipts()
             if repair:
                 raise ValueError(repair)
             identity, runtime = self._validate(request)
+            now_epoch = int(self._clock())
+            candidate_not_before = _not_before_epoch
+            if identity["reset_at_epoch"] <= now_epoch:
+                candidate_not_before = max(candidate_not_before or 0, now_epoch + 60)
             fire_epoch, calendar = compute_unique_launchd_minute(
-                identity["reset_at_epoch"], timezone=self._timezone,
-                not_before_epoch=_not_before_epoch,
+                identity["reset_at_epoch"], timezone=self._timezone, margin_seconds=0,
+                not_before_epoch=candidate_not_before,
             )
             if fire_epoch <= int(self._clock()):
-                raise ValueError("scheduled launchd minute is already in the past")
+                now_epoch = int(self._clock())
+                return reselect_expired_candidate(now_epoch)
             if next_launchd_occurrence(
                 calendar, after_epoch=int(self._clock()), timezone=self._timezone
             ) != fire_epoch:
-                raise ValueError("next launchd calendar occurrence does not match the scheduled epoch")
+                now_epoch = int(self._clock())
+                return reselect_expired_candidate(now_epoch)
             identity.update(runtime)
             identity["scheduled_epoch"] = fire_epoch
             identity["calendar"] = calendar
@@ -2955,8 +3048,8 @@ class CodexQuotaWakeScheduler:
                 raise ValueError("quota wake identity changed while acquiring scoped locks")
             locked_identity.update(locked_runtime)
             locked_fire_epoch, locked_calendar = compute_unique_launchd_minute(
-                locked_identity["reset_at_epoch"], timezone=self._timezone,
-                not_before_epoch=_not_before_epoch,
+                locked_identity["reset_at_epoch"], timezone=self._timezone, margin_seconds=0,
+                not_before_epoch=candidate_not_before,
             )
             if locked_fire_epoch != fire_epoch or locked_calendar != calendar:
                 raise ValueError("quota wake calendar changed while acquiring scoped locks")
@@ -3024,6 +3117,15 @@ class CodexQuotaWakeScheduler:
             with plist_tmp.open("wb") as handle:
                 plistlib.dump(plist, handle)
             os.replace(plist_tmp, plist_path)
+            # Recheck after all job files are prepared and immediately before
+            # launchd bootstrap; a calendar occurrence that elapsed during
+            # preparation must never be bootstrapped.
+            now_epoch = int(self._clock())
+            final_occurrence = next_launchd_occurrence(
+                calendar, after_epoch=now_epoch, timezone=self._timezone
+            )
+            if fire_epoch <= now_epoch or final_occurrence != fire_epoch:
+                return reselect_expired_candidate(now_epoch)
             loaded, detail = self._bootstrap(plist_path)
             if not loaded:
                 raise ValueError(f"launchd bootstrap failed: {detail}")
@@ -3031,6 +3133,15 @@ class CodexQuotaWakeScheduler:
             verified, detail = self._verify_loaded(label)
             if not verified:
                 raise ValueError(f"launchd loaded-label verification failed: {detail}")
+            # A calendar job may load after its unique annual occurrence has
+            # passed during bootstrap. Verify it still resolves to this exact
+            # minute before declaring the carrier armed.
+            now_epoch = int(self._clock())
+            loaded_occurrence = next_launchd_occurrence(
+                calendar, after_epoch=now_epoch, timezone=self._timezone
+            )
+            if fire_epoch <= now_epoch or loaded_occurrence != fire_epoch:
+                return reselect_expired_candidate(now_epoch, unload_bootstrapped=True)
             persisted_plist = plistlib.loads(plist_path.read_bytes())
             if persisted_plist != plist:
                 raise ValueError("launchd plist read-back did not match the requested date and command")
@@ -3040,12 +3151,19 @@ class CodexQuotaWakeScheduler:
             persisted_arm_receipt = json.loads(arm_receipt_path.read_text(encoding="utf-8"))
             if persisted_arm_receipt != {"payload_digest": digest, "payload": payload}:
                 raise ValueError("Codex quota wake arm receipt read-back did not match its identity")
+            verified_at_epoch = int(self._clock())
             _atomic_json_write(verified_arm_path, {
                 "payload_digest": digest,
                 "label": label,
                 "fire_epoch": fire_epoch,
-                "verified_at_epoch": int(self._clock()),
+                "verified_at_epoch": verified_at_epoch,
             })
+            now_epoch = int(self._clock())
+            verified_occurrence = next_launchd_occurrence(
+                calendar, after_epoch=now_epoch, timezone=self._timezone
+            )
+            if fire_epoch <= now_epoch or verified_occurrence != fire_epoch:
+                return reselect_expired_candidate(now_epoch, unload_bootstrapped=True)
             armed_ok = True
             return {
                 "scheduled": True,

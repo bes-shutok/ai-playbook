@@ -1,13 +1,13 @@
 # Backlog: interactive operator-directed ad-hoc changes have no focused-review-panel mandate
 
 - **Filed:** 2026-11-21, operator direction in the memory-guard review-panel session ("We should never do ad-hoc changes without focused review panel. Create backlog and investigate it.")
-- **Status:** open
+- **Status:** covered (docs/history/plans/completed/2026-11-21-interactive-adhoc-landing-no-panel-mandate.md)
 - **Workflow:** backlog
 - **Priority:** high
 - **Class:** fix-class (process-machinery text; plan-shaped by the ad-hoc eligibility test — multi-surface governance text, a blocking-ceremony addition, open design choices)
 - **Origin class:** witnessed defect (operator challenge 2026-11-21: "did you run a focused review panel for the changes at least?" — the challenged landing had gates but no panel; the post-hoc panel then found two blocking defects)
 - **Skill/step:** the exec lane's Ad-hoc backlog arm (`agents/skills/maintenance/decisions.md`) mandates the doing-code-review panel plus the fail-closed `Ad-hoc-panel-pass` receipt for its own ad-hoc path; the interactive operator-directed ad-hoc path (a same-session landing ordered by the operator, no EXEC-PROMPTS entry, no arm flow) has no codified home and inherits no panel duty
-- **Cluster:** none — single origin (the witnessed incident row is evidence, not a same-class sibling: docs/history/backlog/2026-11-21-agent-runaway-python-memory-guard.md)
+- **Cluster:** none — single origin (the witnessed incident row is evidence, not a same-class sibling: docs/history/backlog/completed/2026-11-21-agent-runaway-python-memory-guard.md)
 
 ## Observed versus expected
 

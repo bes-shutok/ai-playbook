@@ -1480,6 +1480,185 @@ class TestPromptLogPruneAudit:
         )
         assert self.final_line(proc) == "OUTCOME: pass"
 
+    def test_receipt_only_in_sibling_ledger_resolves_removal(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        self.write(
+            repo,
+            LOG_REL,
+            log_text([entry("ledger-home-prune", ["2026-10-01-ledger-home.md"])]),
+        )
+        self.write(repo, ledger_rel, "# fixture receipt ledger header\n")
+        base = self.commit(repo, "seed the log and its empty receipt ledger")
+        # The migration-duty shape: one commit removes the entry and
+        # appends its receipt to the log's sibling receipt ledger, so the
+        # removal witness lives only in the ledger source.
+        self.write(repo, LOG_REL, log_text([]))
+        self.write(
+            repo,
+            ledger_rel,
+            "# fixture receipt ledger header\n\n"
+            + f"PLAN-PROMPTS-PRUNE: ledger-home-prune -> {base}"
+            + " (own frozen entry pruned at the authoring landing)\n",
+        )
+        self.commit(repo, "prune the entry, append its receipt to the ledger")
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert (
+            f"PRUNE-OK: ledger-home-prune -> {base} (log ledger receipt)"
+            in proc.stdout
+        )
+        assert "REMOVED-WITHOUT-WITNESS" not in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: pass"
+
+    def test_ledger_home_receipt_deletion_is_flagged(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        self.write(
+            repo, LOG_REL, log_text([entry("kept-entry", ["2026-10-01-kept.md"])])
+        )
+        self.write(
+            repo,
+            ledger_rel,
+            "# fixture receipt ledger header\n\n"
+            "PLAN-PROMPTS-PRUNE: ledger-ghost -> abc1234\n",
+        )
+        base = self.commit(repo, "seed the log and its receipted ledger")
+        # The r1-F2 shape: a later commit deletes the receipt from its
+        # ledger home; the receipt-loss class refuses exactly as an
+        # in-log removal did.
+        self.write(
+            repo,
+            ledger_rel,
+            "# fixture receipt ledger header\n",
+        )
+        self.commit(repo, "delete the receipt from its ledger home")
+        short = self.git(repo, "rev-parse", "--short", "HEAD").strip()
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert (
+            "RECEIPT-LINE-REMOVED-WITHOUT-WITNESS: ledger-ghost "
+            f"(commit {short} delete the receipt from its ledger home)"
+            in proc.stdout
+        )
+        assert self.final_line(proc) == "OUTCOME: fail"
+
+    def test_receipt_from_neither_source_still_flags(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        # The legacy in-log receipt beside a committed but empty receipt
+        # ledger: the deletion resolves from neither source.
+        self.write(
+            repo,
+            LOG_REL,
+            log_text_with_ledger(
+                [entry("kept-entry", ["2026-10-01-kept.md"])],
+                ["PLAN-PROMPTS-PRUNE: neither-home -> abc1234"],
+            ),
+        )
+        self.write(repo, ledger_rel, "# fixture receipt ledger header\n")
+        base = self.commit(repo, "seed the log with an in-log receipt")
+        self.write(
+            repo,
+            LOG_REL,
+            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(
+                "PLAN-PROMPTS-PRUNE: neither-home -> abc1234\n", ""
+            ),
+        )
+        self.commit(repo, "delete the in-log receipt, ledger empty")
+        short = self.git(repo, "rev-parse", "--short", "HEAD").strip()
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert (
+            "RECEIPT-LINE-REMOVED-WITHOUT-WITNESS: neither-home "
+            f"(commit {short} delete the in-log receipt, ledger empty)"
+            in proc.stdout
+        )
+        assert self.final_line(proc) == "OUTCOME: fail"
+
+    def test_same_change_relocation_never_flags_receipt_loss(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        self.write(
+            repo, LOG_REL, log_text([entry("kept-entry", ["2026-10-01-kept.md"])])
+        )
+        self.write(repo, ledger_rel, "# fixture receipt ledger header\n")
+        base = self.commit(repo, "seed the log and its empty receipt ledger")
+        # The migration-duty shape as its own commit: the legacy in-log
+        # receipt line leaves the log and appends byte-identically to
+        # the ledger in the same change, so the combined receipt text
+        # loses nothing and neither the receipt-loss class nor the
+        # receipt-without-removal warning fires.
+        relocated = (
+            f"PLAN-PROMPTS-PRUNE: relocated-entry -> {base}"
+            " (own frozen entry pruned at the authoring landing)"
+        )
+        self.write(
+            repo,
+            LOG_REL,
+            log_text_with_ledger(
+                [entry("kept-entry", ["2026-10-01-kept.md"])], [relocated]
+            ),
+        )
+        self.commit(repo, "carry the legacy in-log receipt")
+        # The audited range starts after the receipt landed in the log,
+        # so the relocation commit is the only walked one.
+        base = self.git(repo, "rev-parse", "HEAD").strip()
+        self.write(repo, LOG_REL, log_text([entry("kept-entry", ["2026-10-01-kept.md"])]))
+        self.write(
+            repo,
+            ledger_rel,
+            "# fixture receipt ledger header\n\n" + relocated + "\n",
+        )
+        self.commit(repo, "relocate the in-log receipt into the ledger")
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "RECEIPT-LINE-REMOVED-WITHOUT-WITNESS" not in proc.stdout
+        assert "RECEIPT-WITHOUT-REMOVAL" not in proc.stdout
+        assert "0 warning(s)" in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: pass"
+
+    def test_wrong_home_ledger_receipt_never_cross_witnesses(self, tmp_path):
+        repo = tmp_path
+        plan_ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.init_repo_with_log(
+            repo, [entry("plan-side-entry", ["2026-10-01-plan-side.md"])], "seed"
+        )
+        self.write(
+            repo,
+            EXEC_LOG_REL,
+            log_text([entry("exec-side-entry", ["2026-10-01-exec-side.md"])]),
+        )
+        self.commit(repo, "seed the exec log with its entry")
+        base = self.git(repo, "rev-parse", "HEAD").strip()
+        # The receipt lands in the PLAN log's ledger while the removed
+        # entry belongs to the EXEC log: the wrong home never witnesses.
+        self.write(repo, EXEC_LOG_REL, log_text([]))
+        self.write(
+            repo,
+            plan_ledger_rel,
+            "# PLAN receipt ledger\n\n"
+            + f"EXEC-PROMPTS-PRUNE: exec-side-entry -> {base}\n",
+        )
+        self.commit(repo, "remove the exec entry, receipt in the wrong ledger")
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert "REMOVED-WITHOUT-WITNESS: exec-side-entry" in proc.stdout
+        assert "(log ledger receipt)" not in proc.stdout
+        # The wrong-home append is visible under the same rule: the PLAN
+        # log's combined sources gained a receipt while it removed no
+        # entry, so the receipt-without-removal arm warns (warning-only).
+        assert any(
+            line.startswith("RECEIPT-WITHOUT-REMOVAL:")
+            and line.endswith(f" {LOG_REL}")
+            for line in proc.stdout.splitlines()
+        ), proc.stdout
+        assert self.final_line(proc) == "OUTCOME: fail"
+
     def test_ledger_receipt_unresolvable_token_still_flags(self, tmp_path):
         repo = tmp_path
         self.init_repo_with_log(
@@ -2357,6 +2536,88 @@ class TestPromptLogPruneAudit:
         assert proc.stdout.count("PENDING-RECEIPT-REMOVAL:") == 2
         assert "2 warning(s), 2 pending receipt flag(s)" in proc.stdout
 
+    def seed_ledger_home_receipts(self, repo: Path) -> str:
+        """A committed log beside a committed receipt ledger carrying
+        two receipt lines (the receipt home): the base for the
+        ledger-side pending-removal tests; returns the base sha."""
+        self.init_repo_with_log(
+            repo,
+            [entry("kept-entry", ["2026-10-01-kept-origin.md"])],
+            "seed the log",
+        )
+        self.write(
+            repo,
+            "docs/history/backlog/PLAN-PROMPTS-receipts.md",
+            "# fixture receipt ledger header\n\n"
+            "PLAN-PROMPTS-PRUNE: gone-entry -> abc1234\n"
+            "PLAN-PROMPTS-PRUNE: kept-entry -> def5678\n",
+        )
+        return self.commit(repo, "commit the receipted ledger")
+
+    def test_pending_ledger_home_removal_flags_naming_the_ledger(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        base = self.seed_ledger_home_receipts(repo)
+        head = self.git(repo, "rev-parse", "--short", "HEAD").strip()
+        self.write(
+            repo,
+            ledger_rel,
+            self.git(repo, "show", f"HEAD:{ledger_rel}").replace(
+                "PLAN-PROMPTS-PRUNE: gone-entry -> abc1234\n", ""
+            ),
+        )
+        self.git(repo, "add", ledger_rel)
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert (
+            f"PENDING-RECEIPT-REMOVAL: gone-entry -> abc1234 {ledger_rel} "
+            f"index (HEAD {head})" in proc.stdout
+        )
+        assert (
+            f"PENDING-RECEIPT-REMOVAL: gone-entry -> abc1234 {LOG_REL} "
+            not in proc.stdout
+        )
+        assert "1 warning(s), 1 pending receipt flag(s)" in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: fail"
+
+    def test_pending_relocation_delta_stays_silent(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.init_repo_with_log(
+            repo,
+            [entry("kept-entry", ["2026-10-01-kept-origin.md"])],
+            "seed the log",
+        )
+        self.write(
+            repo,
+            LOG_REL,
+            log_text_with_ledger(
+                [entry("kept-entry", ["2026-10-01-kept-origin.md"])],
+                ["PLAN-PROMPTS-PRUNE: moving-entry -> abc1234"],
+            ),
+        )
+        self.write(repo, ledger_rel, "# fixture receipt ledger header\n")
+        base = self.commit(repo, "commit the legacy in-log receipt")
+        # The relocation duty staged in the index: the line leaves the
+        # log and appends byte-identically to the ledger, so the
+        # combined pending delta loses nothing.
+        relocated_log = self.git(repo, "show", f"HEAD:{LOG_REL}").replace(
+            "PLAN-PROMPTS-PRUNE: moving-entry -> abc1234\n", ""
+        )
+        self.write(repo, LOG_REL, relocated_log)
+        self.write(
+            repo,
+            ledger_rel,
+            "# fixture receipt ledger header\n\n"
+            "PLAN-PROMPTS-PRUNE: moving-entry -> abc1234\n",
+        )
+        self.git(repo, "add", LOG_REL, ledger_rel)
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "PENDING-RECEIPT-REMOVAL" not in proc.stdout
+        assert "0 pending receipt flag(s)" in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: pass"
+
     def test_pending_duplicate_receipt_delta_counts_copies(self, tmp_path):
         repo = tmp_path
         self.init_repo_with_log(
@@ -3108,16 +3369,25 @@ class TestReceiptRepair:
         )
         return self.git(repo, "rev-parse", "HEAD").strip()
 
+    PLAN_LEDGER_REL = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+    LEDGER_HEADER = "# fixture receipt ledger header\n"
+
     def seed(self, repo: Path, receipts: list[str]) -> str:
+        """A committed log beside its committed receipt ledger carrying
+        the given receipt lines (the receipt home): the base for the
+        repair tests."""
         self.git(repo, "-c", "init.defaultBranch=main", "init")
         self.write(
             repo,
             LOG_REL,
-            log_text_with_ledger(
-                [entry("live-entry", ["2026-10-01-live.md"])], receipts
-            ),
+            log_text([entry("live-entry", ["2026-10-01-live.md"])]),
         )
-        return self.commit(repo, "seed the log with entries and receipts")
+        self.write(
+            repo,
+            self.PLAN_LEDGER_REL,
+            self.LEDGER_HEADER + "".join(f"{line}\n" for line in receipts),
+        )
+        return self.commit(repo, "seed the log and its receipt ledger")
 
     def run(self, repo: Path, base: str, repair: bool) -> subprocess.CompletedProcess:
         args = [sys.executable, str(SCRIPT), "--prune-audit", "--base", base]
@@ -3136,8 +3406,10 @@ class TestReceiptRepair:
     def strip_receipt(self, repo: Path, line: str, commit_message: str) -> str:
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
         )
         return self.commit(repo, commit_message)
 
@@ -3150,20 +3422,220 @@ class TestReceiptRepair:
         assert first.returncode == 1, first.stdout + first.stderr
         assert "RECEIPT-LINE-REMOVED-WITHOUT-WITNESS: ghost-a" in first.stdout
         assert self.final_line(first) == "OUTCOME: fail"
-        # The landing repair restores the exact bytes and the rerun passes.
+        # The landing repair restores the exact bytes into the receipt
+        # ledger (the receipt home) and the rerun passes.
         proc = self.run(repo, base, repair=True)
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "PRUNE-OK: ghost-a -> landing (repair reconciliation" in proc.stdout
         assert self.final_line(proc) == "OUTCOME: fail" or self.final_line(proc) == "OUTCOME: pass"
         assert self.final_line(proc) == "OUTCOME: pass"
-        worktree = (repo / LOG_REL).read_text(encoding="utf-8")
+        worktree = (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8")
         assert line in worktree
-        assert line in self.git(repo, "show", f":{LOG_REL}")
+        assert line in self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
+        # The log is never a restore target: its bytes stay untouched.
+        log_after = self.git(repo, "show", f"HEAD:{LOG_REL}")
+        assert line not in (repo / LOG_REL).read_text(encoding="utf-8")
+        assert (repo / LOG_REL).read_text(encoding="utf-8") == log_after
         # Idempotence: the second repair makes no further change.
         before = worktree
         again = self.run(repo, base, repair=True)
         assert again.returncode == 0, again.stdout + again.stderr
-        assert (repo / LOG_REL).read_text(encoding="utf-8") == before
+        assert (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8") == before
+
+    def test_legacy_in_log_deletion_restores_into_the_ledger(self, tmp_path):
+        repo = tmp_path
+        line = "PLAN-PROMPTS-PRUNE: legacy-home -> abc1234"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        # The pre-migration shape: the receipt lives in the log body
+        # beside an empty committed receipt ledger.
+        self.write(
+            repo,
+            LOG_REL,
+            log_text_with_ledger(
+                [entry("live-entry", ["2026-10-01-live.md"])], [line]
+            ),
+        )
+        self.write(repo, self.PLAN_LEDGER_REL, self.LEDGER_HEADER)
+        base = self.commit(repo, "seed the log with an in-log receipt")
+        self.write(
+            repo,
+            LOG_REL,
+            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+        )
+        self.commit(repo, "delete the in-log receipt line without a witness")
+        proc = self.run(repo, base, repair=True)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        # The restoration lands in the receipt ledger (the receipt
+        # home), never back into the log body.
+        assert line in (repo / self.PLAN_LEDGER_REL).read_text(
+            encoding="utf-8"
+        )
+        assert line in self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
+        assert line not in (repo / LOG_REL).read_text(encoding="utf-8")
+
+    def test_whole_ledger_worktree_loss_recreates_the_fixed_header(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        line = "PLAN-PROMPTS-PRUNE: headerless -> abc1234"
+        base = self.seed(repo, [line])
+        self.strip_receipt(repo, line, "delete the receipt line without a witness")
+        # Whole-ledger worktree loss: the tracked ledger's working-tree
+        # file is gone, so the repair's absence-create arm must recreate
+        # it with the fixed header line ahead of the restored receipt
+        # line. (A ledger never tracked at all cannot apply: the index
+        # update leg refuses untracked paths and the insertion rolls
+        # back, the accepted limitation the safety suite pins.)
+        (repo / self.PLAN_LEDGER_REL).unlink()
+        proc = self.run(repo, base, repair=True)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        expected_header = (
+            "Receipt ledger for docs/history/backlog/PLAN-PROMPTS.md, that "
+            "log's receipt home of record (added 2026-11-21, plan "
+            "docs/history/plans/2026-11-21-rolling-log-prune-receipt-"
+            "accumulation.md): append-only, one receipt line per line, byte "
+            "grammar identical to the in-log receipt form pinned in the "
+            "shared Standing rules block.\n"
+        )
+        expected = expected_header + line + "\n"
+        assert (
+            (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8")
+            == expected
+        )
+        # The index image keeps its exact prior bytes (the fixture's own
+        # seeded header) with only the restored receipt line appended;
+        # header injection is absence-create only, never index rewriting.
+        assert (
+            self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
+            == self.LEDGER_HEADER + line + "\n"
+        )
+        # The recreated header is byte-identical to the tracked receipt
+        # ledger's first line (the canonical seeded shape; repo bytes
+        # read per the TestPromptLogStandingRulesPreamble widening).
+        tracked_first_line = (
+            (SCRIPT.parent.parent / self.PLAN_LEDGER_REL)
+            .read_text(encoding="utf-8")
+            .splitlines(True)[0]
+        )
+        assert expected_header == tracked_first_line
+
+    def test_whole_sibling_log_worktree_loss_fails_the_repair(self, tmp_path):
+        repo = tmp_path
+        line = "PLAN-PROMPTS-PRUNE: ghost-a -> abc1234"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        # The audited log beside its committed receipt ledger, the
+        # sibling log committed too, so its whole-file loss reads as a
+        # committed loss and never the benign never-committed absence.
+        self.write(
+            repo,
+            LOG_REL,
+            log_text([entry("live-entry", ["2026-10-01-live.md"])]),
+        )
+        self.write(repo, self.PLAN_LEDGER_REL, self.LEDGER_HEADER + f"{line}\n")
+        self.write(
+            repo,
+            EXEC_LOG_REL,
+            log_text([entry("sibling-live", ["2026-10-02-live.md"])]),
+        )
+        base = self.commit(repo, "seed both logs and the receipt ledger")
+        self.strip_receipt(repo, line, "delete the receipt line without a witness")
+        # The committed sibling log's whole working-tree file is gone.
+        (repo / EXEC_LOG_REL).unlink()
+        proc = self.run(repo, base, repair=True)
+        # The whole-file loss names itself and fails the mode (the
+        # fail-loud predecessor behavior) even though the restorable
+        # receipt need still applies: recovery and the exit are
+        # orthogonal.
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert (
+            f"RECEIPT-REPAIR-UNRECOVERABLE: {EXEC_LOG_REL}: the "
+            "working-tree image is absent while the log is committed"
+        ) in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: fail"
+        assert "PRUNE-OK" not in proc.stdout
+        # The restoration still landed in the receipt ledger (the
+        # receipt home), both images.
+        assert line in (repo / self.PLAN_LEDGER_REL).read_text(
+            encoding="utf-8"
+        )
+        assert line in self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
+        # The lost log itself is never recreated by the repair.
+        assert not (repo / EXEC_LOG_REL).exists()
+
+    def test_default_audit_fails_on_committed_sibling_log_worktree_loss(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        line = "PLAN-PROMPTS-PRUNE: ghost-a -> abc1234"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        # Both logs and the receipt ledger committed, no receipt delta
+        # anywhere (the receipt survives at HEAD and in the worktree):
+        # the committed sibling log's whole working-tree file is simply
+        # gone, so the default prune-audit must fail naming the loss
+        # instead of auditing the absence-mapped empty images as pass.
+        self.write(
+            repo,
+            LOG_REL,
+            log_text([entry("live-entry", ["2026-10-01-live.md"])]),
+        )
+        self.write(repo, self.PLAN_LEDGER_REL, self.LEDGER_HEADER + f"{line}\n")
+        self.write(
+            repo,
+            EXEC_LOG_REL,
+            log_text([entry("sibling-live", ["2026-10-02-live.md"])]),
+        )
+        base = self.commit(repo, "seed both logs and the receipt ledger")
+        (repo / EXEC_LOG_REL).unlink()
+        proc = self.run(repo, base, repair=False)
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert (
+            f"PENDING-SOURCE-WORKTREE-LOSS: {EXEC_LOG_REL} committed but "
+            "absent from the working tree"
+        ) in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: fail"
+        assert "OUTCOME: pass" not in proc.stdout
+
+    def test_repair_rerun_after_whole_log_loss_still_fails(self, tmp_path):
+        repo = tmp_path
+        line = "PLAN-PROMPTS-PRUNE: ghost-a -> abc1234"
+        self.git(repo, "-c", "init.defaultBranch=main", "init")
+        # The whole-sibling-log-loss repair fails; the rerun must not
+        # pass either: the applied ledger restoration reconciles the
+        # committed receipt deletion, but the loss persists, so the
+        # worktree-presence probe names it on the second invocation.
+        self.write(
+            repo,
+            LOG_REL,
+            log_text([entry("live-entry", ["2026-10-01-live.md"])]),
+        )
+        self.write(repo, self.PLAN_LEDGER_REL, self.LEDGER_HEADER + f"{line}\n")
+        self.write(
+            repo,
+            EXEC_LOG_REL,
+            log_text([entry("sibling-live", ["2026-10-02-live.md"])]),
+        )
+        base = self.commit(repo, "seed both logs and the receipt ledger")
+        self.strip_receipt(repo, line, "delete the receipt line without a witness")
+        (repo / EXEC_LOG_REL).unlink()
+        first = self.run(repo, base, repair=True)
+        assert first.returncode == 1, first.stdout + first.stderr
+        assert not (repo / EXEC_LOG_REL).exists()
+        second = self.run(repo, base, repair=True)
+        assert second.returncode == 1, second.stdout + second.stderr
+        assert (
+            f"PENDING-SOURCE-WORKTREE-LOSS: {EXEC_LOG_REL} committed but "
+            "absent from the working tree"
+        ) in second.stdout
+        assert self.final_line(second) == "OUTCOME: fail"
+        assert "OUTCOME: pass" not in second.stdout
+        # The rerun's reconciliation must not duplicate the restored
+        # receipt line in the ledger.
+        assert (
+            (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8").count(
+                line
+            )
+            == 1
+        )
 
     def test_multiplicity_one_pending_readd_reconciles_one_deletion(self, tmp_path):
         repo = tmp_path
@@ -3173,8 +3645,8 @@ class TestReceiptRepair:
         # One pending restoration of the identical line.
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}") + line + "\n",
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}") + line + "\n",
         )
         proc = self.run(repo, base, repair=False)
         assert proc.returncode == 1, proc.stdout + proc.stderr
@@ -3195,19 +3667,13 @@ class TestReceiptRepair:
         # One commit deletes both distinct variants of the same slug:
         # no unique exact source exists, so the repair names the line
         # and never invents either variant.
-        self.write(
-            repo,
-            LOG_REL,
-            log_text_with_ledger(
-                [entry("live-entry", ["2026-10-01-live.md"])], []
-            ),
-        )
+        self.write(repo, self.PLAN_LEDGER_REL, self.LEDGER_HEADER)
         self.commit(repo, "delete both ambiguous receipt variants")
         proc = self.run(repo, base, repair=True)
         assert proc.returncode == 1, proc.stdout + proc.stderr
         assert "RECEIPT-REPAIR-UNRECOVERABLE: amb" in proc.stdout
         assert self.final_line(proc) == "OUTCOME: fail"
-        worktree = (repo / LOG_REL).read_text(encoding="utf-8")
+        worktree = (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8")
         assert "PLAN-PROMPTS-PRUNE: amb" not in worktree
 
     def test_default_invocation_is_read_only(self, tmp_path):
@@ -3215,12 +3681,12 @@ class TestReceiptRepair:
         line = "PLAN-PROMPTS-PRUNE: ghost-a -> abc1234"
         base = self.seed(repo, [line])
         self.strip_receipt(repo, line, "delete the receipt line without a witness")
-        before_worktree = (repo / LOG_REL).read_bytes()
-        before_index = self.git(repo, "show", f":{LOG_REL}")
+        before_worktree = (repo / self.PLAN_LEDGER_REL).read_bytes()
+        before_index = self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
         proc = self.run(repo, base, repair=False)
         assert proc.returncode == 1
-        assert (repo / LOG_REL).read_bytes() == before_worktree
-        assert self.git(repo, "show", f":{LOG_REL}") == before_index
+        assert (repo / self.PLAN_LEDGER_REL).read_bytes() == before_worktree
+        assert self.git(repo, "show", f":{self.PLAN_LEDGER_REL}") == before_index
 
     def test_pending_deletion_is_repaired_in_both_images(self, tmp_path):
         repo = tmp_path
@@ -3228,16 +3694,53 @@ class TestReceiptRepair:
         base = self.seed(repo, [line])
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
         )
-        self.git(repo, "add", LOG_REL)
+        self.git(repo, "add", self.PLAN_LEDGER_REL)
         proc = self.run(repo, base, repair=True)
         assert proc.returncode == 0, proc.stdout + proc.stderr
-        worktree = (repo / LOG_REL).read_text(encoding="utf-8")
-        index = self.git(repo, "show", f":{LOG_REL}")
+        worktree = (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8")
+        index = self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
         assert line in worktree
         assert line in index
+        # No duplication: each image holds exactly one copy of the
+        # restored line.
+        assert worktree.count(line) == 1
+        assert index.count(line) == 1
+
+    def test_staged_index_deletion_with_current_worktree_never_duplicates(
+        self, tmp_path
+    ):
+        repo = tmp_path
+        line = "PLAN-PROMPTS-PRUNE: ghost-a -> abc1234"
+        base = self.seed(repo, [line])
+        # The staged-index deletion with an up-to-date worktree: the
+        # index image loses the receipt line while the working tree
+        # keeps its HEAD bytes.
+        self.write(
+            repo,
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
+        )
+        self.git(repo, "add", self.PLAN_LEDGER_REL)
+        self.write(
+            repo,
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}"),
+        )
+        proc = self.run(repo, base, repair=True)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        worktree = (repo / self.PLAN_LEDGER_REL).read_text(encoding="utf-8")
+        index = self.git(repo, "show", f":{self.PLAN_LEDGER_REL}")
+        # The index regains the line through the staging blob; the
+        # working tree already held it and gains no duplicate copy.
+        assert worktree.count(line) == 1
+        assert index.count(line) == 1
 
     def test_unrelated_staged_bytes_survive_the_repair(self, tmp_path):
         repo = tmp_path
@@ -3245,10 +3748,12 @@ class TestReceiptRepair:
         base = self.seed(repo, [line])
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
         )
-        self.git(repo, "add", LOG_REL)
+        self.git(repo, "add", self.PLAN_LEDGER_REL)
         # An unrelated staged edit in another file.
         self.write(repo, "docs/unrelated.txt", "keep me\n")
         self.git(repo, "add", "docs/unrelated.txt")
@@ -3303,17 +3808,22 @@ class TestReceiptRepairSafety:
         assert lines, proc.stdout + proc.stderr
         return lines[-1]
 
+    PLAN_LEDGER_REL = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+
     def seed_pending_deletion(self, repo: Path) -> tuple[str, str]:
         self.git(repo, "-c", "init.defaultBranch=main", "init")
         line = "PLAN-PROMPTS-PRUNE: ghost-a -> abc1234"
         self.write(
             repo,
             LOG_REL,
-            log_text_with_ledger(
-                [entry("live-entry", ["2026-10-01-live.md"])], [line]
-            ),
+            log_text([entry("live-entry", ["2026-10-01-live.md"])]),
         )
-        base = self.commit(repo, "seed the log")
+        self.write(
+            repo,
+            self.PLAN_LEDGER_REL,
+            "# fixture receipt ledger header\n\n" + line + "\n",
+        )
+        base = self.commit(repo, "seed the log and its receipt ledger")
         return base, line
 
     def test_partway_index_failure_rolls_worktree_back(self, tmp_path):
@@ -3321,15 +3831,18 @@ class TestReceiptRepairSafety:
 
         repo = tmp_path
         base, line = self.seed_pending_deletion(repo)
-        # The staged deletion leaves the log untracked in the index, so
-        # the repair's index update leg has no tracked mode to keep and
-        # fails after the worktree insertion landed: the rollback arm.
+        # The staged deletion leaves the receipt ledger untracked in the
+        # index, so the repair's index update leg has no tracked mode to
+        # keep and fails after the worktree insertion landed: the
+        # rollback arm.
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
         )
-        self.git(repo, "rm", "--cached", "--quiet", LOG_REL)
+        self.git(repo, "rm", "--cached", "--quiet", self.PLAN_LEDGER_REL)
         args = [
             sys.executable, str(SCRIPT),
             "--prune-audit", "--repair", "--base", base, str(repo / LOG_REL),
@@ -3342,7 +3855,9 @@ class TestReceiptRepairSafety:
         assert "rolled back" in proc.stdout
         assert self.final_line(proc) == "OUTCOME: fail"
         # Both images retain their pre-repair content.
-        assert line not in (repo / LOG_REL).read_text(encoding="utf-8")
+        assert line not in (repo / self.PLAN_LEDGER_REL).read_text(
+            encoding="utf-8"
+        )
 
     def test_concurrent_edit_settles_on_the_fresh_read_retry(self, tmp_path):
         import check_prompt_log_origins as m
@@ -3351,8 +3866,10 @@ class TestReceiptRepairSafety:
         base, line = self.seed_pending_deletion(repo)
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
         )
         self.commit(repo, "delete the receipt line")
         real_reader = m._worktree_text
@@ -3370,12 +3887,12 @@ class TestReceiptRepairSafety:
                 )
             return real_reader(path)
 
-        log_path = repo / LOG_REL
+        ledger_path = repo / self.PLAN_LEDGER_REL
         out = io.StringIO()
         with mock.patch.object(m, "_worktree_text", flaky_reader):
-            code = m.prune_audit_repair(log_path, repo, base, out)
+            code = m.prune_audit_repair(repo / LOG_REL, repo, base, out)
         assert code == 0, out.getvalue()
-        text = log_path.read_text(encoding="utf-8")
+        text = ledger_path.read_text(encoding="utf-8")
         assert line in text
         assert "concurrent unrelated byte" in text
 
@@ -3386,8 +3903,10 @@ class TestReceiptRepairSafety:
         base, line = self.seed_pending_deletion(repo)
         self.write(
             repo,
-            LOG_REL,
-            self.git(repo, "show", f"HEAD:{LOG_REL}").replace(line + "\n", ""),
+            self.PLAN_LEDGER_REL,
+            self.git(repo, "show", f"HEAD:{self.PLAN_LEDGER_REL}").replace(
+                line + "\n", ""
+            ),
         )
         self.commit(repo, "delete the receipt line")
         real_reader = m._worktree_text
@@ -3401,15 +3920,15 @@ class TestReceiptRepairSafety:
             )
             return real_reader(path)
 
-        log_path = repo / LOG_REL
+        ledger_path = repo / self.PLAN_LEDGER_REL
         out = io.StringIO()
         with mock.patch.object(m, "_worktree_text", churning_reader):
-            code = m.prune_audit_repair(log_path, repo, base, out)
+            code = m.prune_audit_repair(repo / LOG_REL, repo, base, out)
         assert code == 1
         assert "RECEIPT-REPAIR-CONFLICT" in out.getvalue()
         assert "kept changing" in out.getvalue()
         # The repair inserted nothing: the receipt line is still absent.
-        assert line not in log_path.read_text(encoding="utf-8")
+        assert line not in ledger_path.read_text(encoding="utf-8")
 
 
 class TestTipRecognition:
@@ -3579,6 +4098,41 @@ class TestTipRecognition:
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert (
             f"PRUNE-OK: path-tip-prune -> {witness_rel} (tip receipt)"
+            in proc.stdout
+        )
+        assert "REMOVED-WITHOUT-WITNESS" not in proc.stdout
+        assert self.final_line(proc) == "OUTCOME: pass"
+
+    def test_tip_receipt_resolves_from_the_receipt_ledger_image(self, tmp_path):
+        repo = tmp_path
+        ledger_rel = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        self.init_repo_with_log(
+            repo,
+            [entry("ledger-tip-prune", ["2026-10-01-ledger-tip-origin.md"])],
+            "seed the log",
+        )
+        base = self.git(repo, "rev-parse", "HEAD").strip()
+        self.write(repo, LOG_REL, log_text([]))
+        self.commit(repo, "prune ledger-tip-prune without any receipt")
+        removal = self.git(repo, "rev-parse", "HEAD").strip()
+        before = self.audit(repo / LOG_REL, base)
+        assert before.returncode == 1, before.stdout + before.stderr
+        assert "REMOVED-WITHOUT-WITNESS: ledger-tip-prune" in before.stdout
+        # The backfilled receipt appends to the sibling receipt ledger
+        # (the receipt home), and the tip receipt resolves from that
+        # ledger source of the tip's committed receipt text.
+        self.write(
+            repo,
+            ledger_rel,
+            "# fixture receipt ledger header\n\n"
+            + f"PLAN-PROMPTS-PRUNE: ledger-tip-prune -> {removal}"
+            + " (backfilled into the receipt home)\n",
+        )
+        self.commit(repo, "backfill the receipt into the ledger at the tip")
+        proc = self.audit(repo / LOG_REL, base)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert (
+            f"PRUNE-OK: ledger-tip-prune -> {removal} (tip receipt)"
             in proc.stdout
         )
         assert "REMOVED-WITHOUT-WITNESS" not in proc.stdout
@@ -3853,20 +4407,60 @@ class TestPromptLogStandingRulesPreamble:
         return proc.stdout
 
     def block_span(self, lines: list[str]) -> tuple[int, int]:
-        """The Standing rules block's line span: the header line plus
-        its contiguous bullet lines (blank lines between bullets
-        included)."""
+        """The Standing rules block's line span: the header line plus its
+        bullets, the blank lines between bullets, and every wrapped
+        continuation line of a bullet (a hard-wrapped rule's continuation
+        never terminates the block, a receipt-prefixed line hugging a
+        bullet being one such continuation). The block ends at a
+        terminator, never at a continuation: an entry heading, a receipt
+        line after the block's bullet run (the start of the receipt
+        region), a blank line whose next non-blank line is not a bullet,
+        or the end of the file."""
         start = next(
             i for i, line in enumerate(lines) if line.strip() == self.BLOCK_HEADER
         )
         end = start + 1
         while end < len(lines):
             line = lines[end]
-            if line.startswith("- ") or (line.strip() == "" and end + 1 < len(lines) and lines[end + 1].startswith("- ")):
+            if line.startswith("## "):
+                break
+            if line.startswith(self.RECEIPT_PREFIX):
+                if not self._inside_bullet_run(lines, start, end):
+                    break
+                # A receipt-prefixed line directly following a bullet or
+                # a continuation is that bullet's wrapped continuation.
                 end += 1
                 continue
-            break
+            if line.startswith("- "):
+                end += 1
+                continue
+            if line.strip() == "":
+                nxt = next(
+                    (j for j in range(end + 1, len(lines)) if lines[j].strip()),
+                    None,
+                )
+                if nxt is not None and lines[nxt].startswith("- "):
+                    end += 1
+                    continue
+                break
+            # Any other non-blank line: a wrapped continuation line.
+            end += 1
         return start, end
+
+    def _inside_bullet_run(
+        self, lines: list[str], start: int, end: int
+    ) -> bool:
+        """True when the line at ``end`` directly follows the block's
+        bullet-or-continuation run (the previous block line is a bullet
+        or a continuation), i.e. it is itself a wrapped continuation
+        rather than a post-block receipt line."""
+        prev = end - 1
+        if prev <= start or prev >= len(lines):
+            return False
+        prev_line = lines[prev]
+        return prev_line.startswith("- ") or (
+            prev_line.strip() != "" and not prev_line.startswith("## ")
+        )
 
     def preamble_bounds(self, lines: list[str]) -> tuple[int, int]:
         """The preamble region: after the title line, before the first
@@ -3903,6 +4497,58 @@ class TestPromptLogStandingRulesPreamble:
                 line.lstrip().startswith("- " + label) for line in lines[start:end]
             ), f"missing rule bullet: {label}"
         assert block.strip() != ""
+
+    def test_block_span_wrapped_bullets_span_to_the_receipt_terminator(self):
+        """The walker over a synthetic wrapped block: a hard-wrapped
+        rule's continuation lines (receipt-prefixed example lines
+        hugging the bullet included) stay inside the span, and the block
+        ends at a terminator (the receipt region's first line, here)
+        never at a continuation; an entry heading terminates too."""
+        lines = [
+            "Tracked rolling log fixture.",
+            "The Standing rules block below is the contract's canonical home,"
+            " outside every entry range",
+            "Standing rules:",
+            "",
+            "- Order: fixture order rule",
+            "- Prune rule: an entry is removed when its plan file exists, printed"
+            " as one",
+            f"{self.RECEIPT_PREFIX} wrapped-example -> docs/history/plans/fixture.md"
+            " (wrapped continuation of the Prune rule bullet)",
+            f"{self.RECEIPT_PREFIX} <slug> -> <witness>\u0060 receipt line per"
+            " removed entry; the bullet's prose resumes here",
+            "- Freeze rule: fixture freeze rule",
+            "",
+            "PLAN-PROMPTS-PRUNE: first-pruned-entry -> docs/history/plans/one.md",
+            "",
+            "## first-real-entry",
+            "",
+            "Origins:",
+            "- docs/history/backlog/fixture-origin.md",
+        ]
+        start, end = self.block_span(lines)
+        assert lines[start].strip() == self.BLOCK_HEADER
+        span = lines[start:end]
+        # Every bullet is inside the span, including the one after the
+        # wrapped continuation run.
+        assert any(line.startswith("- Order:") for line in span)
+        assert any(line.startswith("- Prune rule:") for line in span)
+        assert any(line.startswith("- Freeze rule:") for line in span)
+        # The wrapped receipt-prefixed continuation lines stay inside the
+        # span: the walker never ends the block at a continuation.
+        assert any(
+            line.startswith(self.RECEIPT_PREFIX + " wrapped-example")
+            for line in span
+        )
+        assert any("receipt line per" in line for line in span)
+        # The block ends at the terminator after the bullet run: the
+        # post-block receipt line (the receipt region's first line) and
+        # the entry heading stay outside the span.
+        joined = "\n".join(span)
+        assert "first-pruned-entry" not in joined
+        assert "## first-real-entry" not in joined
+        last_content = [line for line in span if line.strip()][-1]
+        assert last_content == "- Freeze rule: fixture freeze rule"
 
     def test_hermeticity_pins(self):
         source = Path(__file__).read_text(encoding="utf-8")
@@ -4261,6 +4907,70 @@ class TestPruneAuditHeadlessBodyDetector:
         assert any("HEADLESS-BODY-SECTION" in line for line in lines), proc.stdout
         assert any("warning(s)" in line for line in lines), proc.stdout
 
+    def test_prune_with_ledger_relocation_warns_nothing(self, tmp_path):
+        """The both-sources cell: the entry prune relocates its receipt
+        into the log's sibling receipt ledger in the same commit, so
+        neither headless-body arm fires (the receipt left the log with
+        its section; the ledger append is never log-body prose)."""
+        repo = tmp_path
+        subprocess.run(
+            ["git", "-c", "init.defaultBranch=main", "init", str(repo)],
+            check=True, capture_output=True, env=fixture_env(),
+        )
+        log_path = repo / LOG_REL
+        ledger_path = repo / "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        before = log_text_with_ledger(
+            [
+                entry("alpha-entry", ["2026-11-01-alpha.md"]),
+                entry("relocated-entry", ["2026-11-02-relocated.md"]),
+            ],
+            [],
+        )
+        receipt = (
+            "PLAN-PROMPTS-PRUNE: relocated-entry -> landing"
+            " (own frozen entry pruned at the authoring landing)"
+        )
+        log_path.write_text(before, encoding="utf-8")
+        ledger_path.write_text(
+            "# fixture receipt ledger header\n", encoding="utf-8"
+        )
+        env = fixture_env()
+
+        def commit(message: str) -> str:
+            subprocess.run(
+                ["git", "add", "-A"], cwd=repo, check=True,
+                capture_output=True, env=env,
+            )
+            subprocess.run(
+                ["git", "-c", "user.name=Fixture", "-c", "user.email=f@example.test", "commit", "-m", message],
+                cwd=repo, check=True, capture_output=True, env=env,
+            )
+            return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+        base = commit("seed the log and its empty receipt ledger")
+        log_path.write_text(
+            log_text([entry("alpha-entry", ["2026-11-01-alpha.md"])]),
+            encoding="utf-8",
+        )
+        ledger_path.write_text(
+            "# fixture receipt ledger header\n\n" + receipt + "\n",
+            encoding="utf-8",
+        )
+        commit("prune the entry, relocate its receipt into the ledger")
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--prune-audit", "--base", base, str(log_path)],
+            capture_output=True, text=True, timeout=60, env=env,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert "HEADLESS-BODY" not in proc.stdout
+        assert "COLLATERAL-RECEIPT-REMOVAL" not in proc.stdout
+        assert "RECEIPT-WITHOUT-REMOVAL" not in proc.stdout
+        assert f"PRUNE-OK: relocated-entry -> landing (in-commit receipt)" in proc.stdout
+        assert "0 warning(s)" in proc.stdout
+        lines = proc.stdout.rstrip().splitlines()
+        assert lines[-1] == "OUTCOME: pass", proc.stdout + proc.stderr
+
 
 class TestPruneAuditCollateralReceiptDetector:
     """The warning-only collateral-receipt arm over one commit's log
@@ -4371,3 +5081,60 @@ class TestPruneAuditCollateralReceiptDetector:
             ["EXEC-PROMPTS-PRUNE: old-entry -> 1234567 (landing)"],
         )
         assert m.collateral_receipt_removal_warnings(text, text) == []
+
+    def test_splice_eating_a_ledger_receipt_warns_collateral(self):
+        """The both-sources cell: the splice removes the entry section
+        from the log while the sibling receipt line is eaten from the
+        sibling receipt ledger's post-image; the walk consults the
+        combined receipt text, so the ledger-side loss warns like an
+        in-log one."""
+        import check_prompt_log_origins as m
+        ledger_before = (
+            "# fixture receipt ledger header\n\n"
+            "EXEC-PROMPTS-PRUNE: sibling-durable-entry -> landing in"
+            " this commit (ad-hoc)\n"
+        )
+        before = m.combined_receipt_text(
+            log_text_with_ledger(
+                [
+                    entry("alpha-entry", ["2026-11-01-alpha.md"]),
+                    entry("spliced-entry", ["2026-10-30-spliced.md"]),
+                    entry("beta-entry", ["2026-11-02-beta.md"]),
+                ],
+                [],
+            ),
+            ledger_before,
+        )
+        after = m.combined_receipt_text(
+            log_text_with_ledger(
+                [
+                    entry("alpha-entry", ["2026-11-01-alpha.md"]),
+                    entry("beta-entry", ["2026-11-02-beta.md"]),
+                ],
+                [],
+            ),
+            "# fixture receipt ledger header\n",
+        )
+        messages = m.collateral_receipt_removal_warnings(before, after)
+        joined = "\n".join(messages)
+        assert "COLLATERAL-RECEIPT-REMOVAL" in joined, joined
+        assert "sibling-durable-entry" in joined, joined
+
+    def test_relocation_between_sources_warns_nothing(self):
+        """The migration shape at the arm's own seam: the entry's receipt
+        leaves the log and appends byte-identically to the ledger in one
+        commit whose entry (if any) was removed elsewhere — the combined
+        delta loses and adds nothing, so the arm stays silent."""
+        import check_prompt_log_origins as m
+        receipt = "EXEC-PROMPTS-PRUNE: old-entry -> 1234567 (landing)"
+        before = m.combined_receipt_text(
+            log_text_with_ledger(
+                [entry("alpha-entry", ["2026-11-01-alpha.md"])], [receipt]
+            ),
+            "# fixture receipt ledger header\n",
+        )
+        after = m.combined_receipt_text(
+            log_text([entry("alpha-entry", ["2026-11-01-alpha.md"])]),
+            "# fixture receipt ledger header\n\n" + receipt + "\n",
+        )
+        assert m.collateral_receipt_removal_warnings(before, after) == []

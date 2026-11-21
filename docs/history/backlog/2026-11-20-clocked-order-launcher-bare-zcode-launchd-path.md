@@ -7,7 +7,7 @@
 - **Class:** fix-class
 - **Origin class:** witnessed defect (three same-day launch-failed orders, launcher exit 127)
 - **Skill/step:** the clocked-order plist composer behind `scripts/execute_plan_runtime.py --operation clocked-order-schedule` (generated plists under `~/.ai-playbook/runtime/launchd/clocked-order-<hash>/`)
-- **Cluster:** docs/history/backlog/2026-11-20-fire-outcomes-adapter-unadmitted-runtime-sibling.md (deleted covered 2026-11-20, landing 1b370cb39; the deployment surface this defect degrades)
+- **Cluster:** docs/history/backlog/2026-11-20-fire-outcomes-adapter-unadmitted-runtime-sibling.md (deleted covered 2026-11-20, landing 1b370cb39; the deployment surface this defect degrades); docs/history/backlog/2026-11-22-dead-authoring-carrier-residue-undecayed.md (its resume-watcher companion arm prices this launcher fix as the watcher substrate)
 
 ## Observed versus expected
 

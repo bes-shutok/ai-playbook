@@ -2756,7 +2756,7 @@ Third witness (2026-11-19, playbook repo, authoring run's PLAN-PROMPTS freeze): 
 
 **Rule:** the squash landing lands branch content only; the executed plan's move from the plans root to the completed archive is a branch commit the executor composes and lands through a second landing call (the egress backfill record carrying the archived bytes' sha256 gates it). After the implementation landing passes, verify the plan's archive location on disk before teardown; a missing move means the archive landing is still owed.
 
-**Why:** witnessed 2026-10-19 (playbook repo, execution run): the first landing passed with the egress record present, but the plan stayed at the plans root; the move was composed as a branch commit and landed as a second squash. The same shape repeated the prior day's run, and the gate-removal squash-accounting row records the accounting twin of it. Third witness (2026-10-21, certification-seal-landing-survival landing): when the archive move rides the same squash, any post-squash step that resolves the plan's review series by identity (the readiness oracle keys `plan_identity` to the pre-archive active path) finds nothing at the completed path; run such a step against the pre-archive identity or order it before the move (residual L1 in `docs/history/backlog/2026-10-21-seal-landing-survival-review-residuals.md`). See also #104 (the origins archive gate's covered-row arm) and #107 (the egress record the archive move wants).
+**Why:** witnessed 2026-10-19 (playbook repo, execution run): the first landing passed with the egress record present, but the plan stayed at the plans root; the move was composed as a branch commit and landed as a second squash. The same shape repeated the prior day's run, and the gate-removal squash-accounting row records the accounting twin of it. Third witness (2026-10-21, certification-seal-landing-survival landing): when the archive move rides the same squash, any post-squash step that resolves the plan's review series by identity (the readiness oracle keys `plan_identity` to the pre-archive active path) finds nothing at the completed path; run such a step against the pre-archive identity or order it before the move (residual L1 in `docs/history/backlog/2026-10-21-seal-landing-survival-review-residuals.md`). Fourth witness (2026-11-21, maintenance false-stop execution): running `plan_readiness.py` on the completed path returned `no review artifact`; validating R14 with `--source-plan` set to the pre-archive path resolved the archive twin and passed. Use the pre-archive identity for readiness and review lookups after a move. See also #104 (the origins archive gate's covered-row arm) and #107 (the egress record the archive move wants).
 
 ## 123. A Squash Landing Absorbs the Branch; Post-Landing Branch Work Rebases as a Reset
 
@@ -6360,13 +6360,13 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 ## 424. A Paused Run's Report Enumerates Its Standing Resources by Path
 
-**Trigger:** an authoring or execution run pauses (quota wall, operator gate, deferral) or ends with the loop not closed, and the report's cleanup line covers only what was removed.
+**Trigger:** an authoring or execution run pauses (quota wall, operator gate, deferral) or ends with the loop not closed, and the report's cleanup line covers only what was removed or confuses unrelated registrations with this run's standing resources.
 
-**Rule:** the final report carries two separate lines: cleanup status (what this session removed, receipts included) and standing state (every resource still held by path: the worktree root, the branch and its tip, the claim file, any held lock or armed carrier, the pause record's path). A generic "cleanup clean" line is not standing state; a reader cannot tell from it whether teardown is complete or deliberately deferred, and will ask.
+**Rule:** the final report carries two separate lines: cleanup status (what this session removed, receipts included) and standing state (every resource still held by path: the worktree root, the branch and its tip, the claim file, any held lock or armed carrier, the pause record's path). Bind standing resources to this run's manifest or claim and to the user's named scope; unrelated registrations are not evidence that this run retained resources. A generic "cleanup clean" line is not standing state; a reader cannot tell from it whether teardown is complete or deliberately deferred, and will ask.
 
-**Why:** witnessed 2026-11-07 (playbook repo, an authoring run paused at an operator gate): the run report's cleanup line said only that the session's own surfaces were untouched; the operator then had to ask whether the ad-hoc worktree and branch had been removed, when the correct answer was "no, deliberately: the paused run's untracked review records live only inside that worktree, and teardown would destroy them."
+**Why:** witnessed 2026-11-07 (playbook repo, an authoring run paused at an operator gate): the run report's cleanup line said only that the session's own surfaces were untouched; the operator then had to ask whether the ad-hoc worktree and branch had been removed, when the correct answer was "no, deliberately: the paused run's untracked review records live only inside that worktree, and teardown would destroy them." Second witness: after a run's worktree and branch were removed, a follow-up treated unrelated registered worktrees as if they blocked a user-requested conditional action; the user clarified those resources were not created by this run.
 
-**See also:** #422 (sanctioned partial state past one bounded wait: the bound re-entry one-liner is the standing-state line's durable twin), #85 (release-summary claims derive from evidence, not memory).
+**See also:** #422 (sanctioned partial state past one bounded wait: the bound re-entry one-liner is the standing-state line's durable twin), #85 (release-summary claims derive from evidence, not memory), `agents/skills/self-heal/SKILL.md` (resource cleanup disposition).
 
 ## 425. Probe for a Live Foreign Worker Before Committing After a Stale-Claim Takeover
 
@@ -7094,3 +7094,38 @@ parse.
 **Why:** witnessed 2026-11-21 (playbook repo, an authoring run's round close, plan known-red-baseline-stales-under-landing-traffic): the first seal draft bound round-start to the pre-fold commit and digest; the staging preflight refused "bare rewrite: the declared digest matches neither the round-start digest nor a verifying chain" (the zero-hop arm of the corrections anchor leg); re-anchoring both anchors to the round's own reviewed tip - the blob sha256 verified with `git show <sha>:<plan> | shasum` before writing - passed clean and cleared the degraded-corrections warning.
 
 **See also:** #32 (the machine-resolvable seal shape), #186 (the same records' slug resolution, naming infix, and certification staging rules), #166 (the closeout setup this seal precedes).
+
+## 493. Classify a Capped Runner's Timeout Wave by Duration and Queue Wait Before Attributing It
+
+**Principle:** Family H (verify the real thing: the timeout outcome's own fields say which suites ran and which were never started).
+
+**Shape trigger:** a capped parallel test runner reports a wave of timeout outcomes and the newest diff is the tempting attribution.
+
+**Rule:** classify before attributing. A timeout whose duration sits near the per-suite cap is real strain; a timeout whose duration is near zero with queue_wait near the global budget is a queue drain (the runner cancelled it unstarted at the global cap). Attribute against the baseline failing-suite set by suite name, never by count, and never blame the current diff for a load-shaped wave without that classification.
+
+**Why:** witnessed 2026-11-21 (playbook repo, two post-remediation inventory runs under the memory guard): both runs pinned at the runner's 270 s global budget under host load 12-32; run one showed 6 strained suites (58 s durations) plus 14 drained unran (0.1 s durations, queue_wait near 266 s); run two showed 15 strained plus 16 drained, including a suite that runs 0.54 s standalone stretching 100x. The seven real failures matched the pre-existing baseline exactly in run one and no guard breach fired: the wave was host contention against a pre-existing 267-of-270-second budget edge, not the diff. The drain signature is near-zero duration plus queue_wait at the budget.
+
+**See also:** #286 (the same read-what-actually-happened discipline for worker liveness), and the five-minute-residual row owning the inventory's time budget (docs/history/backlog/2026-11-09-required-test-suite-five-minute-residual.md).
+
+## 494. Cite a Reporter's Own TOTAL Row, Never a Per-Row Re-Sum
+
+**Principle:** Family H (verify the real thing, not the abstraction: an aggregate the reporter itself prints is the citation surface; a hand re-sum of its rows is a different number wearing the same label).
+
+**Trigger:** a plan's Gate delta (or any operative text) cites a catch-to-incident ratio from `python3 scripts/gate_liveness_ledger.py show`, and the authoring session computes the totals by grepping and summing the per-gate rows.
+
+**Rule:** read the script's own `TOTAL:` row and cite those values; never re-sum per-gate rows, because the ledger's per-row set carries sub-rows of other rows (for example `dirt-regression` beside `dirt-regression-gate`, `write-manifest` beside its variant rows), so a naive sum double-counts them. Same shape anywhere a reporter prints an aggregate: cite the aggregate with its producing command and date as the pin's provenance, and when a re-derived number disagrees with the printed one, the printed one wins until the reporter itself is shown wrong.
+
+**Why:** witnessed 2026-11-21 (playbook repo, the interactive-adhoc panel-mandate authoring run): the Gate delta cited catches=60/incidents=98 from a per-row `awk` sum while the script's TOTAL row read catches=30/incidents=49; the r1 review's re-derivation staged the citation drift as a finding and the fold had to re-pin from the TOTAL row.
+
+**See also:** #423 (re-derive every digest, path, flag, or identifier from disk before a precision-critical step), #39 (pins over live sources carry derivation provenance).
+## 495. Probe git mv's Missing-Parent Refusal Before Pinning the Move in a Plan
+
+**Principle:** Family H (verify the real thing, not the abstraction: a pinned shell step's semantics are measured against the real tool, never assumed from memory).
+
+**Trigger:** a plan task or closeout recipe prescribes `git mv <file> <dir>/<file>` into a directory that does not exist on the tree today (the directory's creation delegated to the move itself).
+
+**Rule:** before pinning the move, probe it: git refuses a missing destination parent with rc 128 ("destination path does not exist ... also used as git dir"? measured: plain refusal, rc 128, git 2.56.1); an explicit `mkdir -p <dir>` precedes the move, and the plan's assumption text states the mkdir as the creation mechanism instead of claiming the move creates the directory.
+
+**Why:** witnessed 2026-11-21 (playbook repo, plan covered-adhoc-rows-retention-home r1 F1): the plan's Task 3 pinned the bare `git mv` into the then-absent `docs/history/backlog/completed/` with Assumption 3 claiming "git mv creates the parent directory"; the reviewer's fixture probe measured the rc 128 refusal and the fold added the explicit mkdir step plus the assumption correction.
+
+**See also:** #199 (the same probe-first bar for fixture reachability through the gate's enumeration universe), #4151-class (the git-mv staging-vs-edit ordering lessons).

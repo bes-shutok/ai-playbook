@@ -1,11 +1,11 @@
 # Plan: rolling-log prune receipt relocation to per-log receipt ledgers
 
-Backlog origin: docs/history/backlog/2026-11-19-rolling-log-prune-receipt-accumulation.md
+Backlog origin: docs/history/backlog/2026-11-19-rolling-log-prune-receipt-accumulation.md (deleted at this plan's completion pass; disposition below)
 Authoring claim: 2026-11-19-rolling-log-prune-receipt-accumulation.md (session sess_2218f376-ecbb-4214-a616-845ab149dfea)
 Driving force: efficiency
 Plan review record: the staging series .ai-playbook/reviews/2026-11-21-plan-review-rolling-log-prune-receipt-accumulation-r*.md (the highest rN for this source-plan path is authoritative, including any deferred-residual list; a series in which no round carries a source-plan identity resolves to its highest rN lexically)
 Execution budget: 2h total, largest task 1h
-Executed: no
+Executed: yes (e8dcb26ac)
 
 ## Terms
 
@@ -168,12 +168,12 @@ Files:
 - `docs/history/backlog/EXEC-PROMPTS-receipts.md` *(new)*
 - `docs/history/backlog/PLAN-PROMPTS.md`
 
-- [ ] Create each log's receipt ledger beside its log with a fixed short header naming the file as that log's receipt ledger (append-only, one receipt line per line, byte grammar identical to the in-log receipt form) [class: IMPLEMENTATION_REQUIRED]
-- [ ] Amend the shared Standing rules block in `docs/history/backlog/PLAN-PROMPTS.md` (the contract's canonical home; EXEC-PROMPTS.md carries no Standing rules block of its own, r1-F6/r2-F5) so the Prune rule names both per-log receipt ledgers as the receipt home of record: from this change a landing appends its receipt line to the removed entry's log's receipt ledger, never the log body [class: IMPLEMENTATION_REQUIRED]
-- [ ] The same amendment relocates any in-log receipt line (a pre-amendment rider or manual write) to that log's ledger at the log's next write: the retention window for in-log receipts is 0 days, relocation needs no age computation, and relocation appends the receipt byte-identically to the ledger and removes it from the log in the same write [class: IMPLEMENTATION_REQUIRED]
-- [ ] The amendment states that the Write boundary rule's owned staged set for a rolling-log write includes that log's sibling receipt ledger (admitting the same-write relocation on the primary route, r1-F3), that the prune audit consults both files for witness resolution and receipt-deletion detection (r1-F2), and that entry bodies and the freeze rule are untouched [class: IMPLEMENTATION_REQUIRED]
-- [ ] Witness: given the amended shared Standing rules block, expects it to name both ledger files, the 0-day relocation rule, the ledger as the receipt home for new receipts, and the extended owned staged set; given a new landing receipt, expects the amended Prune rule to direct it to the receipt ledger, never the log body [class: REPOSITORY_TEST]
-- [ ] Commit: `feat: name per-log receipt ledgers as the rolling logs' receipt home` [class: IMPLEMENTATION_REQUIRED]
+- [x] Create each log's receipt ledger beside its log with a fixed short header naming the file as that log's receipt ledger (append-only, one receipt line per line, byte grammar identical to the in-log receipt form) [class: IMPLEMENTATION_REQUIRED]
+- [x] Amend the shared Standing rules block in `docs/history/backlog/PLAN-PROMPTS.md` (the contract's canonical home; EXEC-PROMPTS.md carries no Standing rules block of its own, r1-F6/r2-F5) so the Prune rule names both per-log receipt ledgers as the receipt home of record: from this change a landing appends its receipt line to the removed entry's log's receipt ledger, never the log body [class: IMPLEMENTATION_REQUIRED]
+- [x] The same amendment relocates any in-log receipt line (a pre-amendment rider or manual write) to that log's ledger at the log's next write: the retention window for in-log receipts is 0 days, relocation needs no age computation, and relocation appends the receipt byte-identically to the ledger and removes it from the log in the same write [class: IMPLEMENTATION_REQUIRED]
+- [x] The amendment states that the Write boundary rule's owned staged set for a rolling-log write includes that log's sibling receipt ledger (admitting the same-write relocation on the primary route, r1-F3), that the prune audit consults both files for witness resolution and receipt-deletion detection (r1-F2), and that entry bodies and the freeze rule are untouched [class: IMPLEMENTATION_REQUIRED]
+- [x] Witness: given the amended shared Standing rules block, expects it to name both ledger files, the 0-day relocation rule, the ledger as the receipt home for new receipts, and the extended owned staged set; given a new landing receipt, expects the amended Prune rule to direct it to the receipt ledger, never the log body [class: REPOSITORY_TEST]
+- [x] Commit: `feat: name per-log receipt ledgers as the rolling logs' receipt home` (backfilled 2026-11-21, archive-correction exception) [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 2: Prune-audit and rolling-log transaction resolve and guard receipts in the receipt ledgers
 
@@ -190,20 +190,20 @@ Primary class anchors:
 - `receipt_compare_slug` in `scripts/check_prompt_log_origins.py`
 - `LEDGER_RECEIPT_LINE_RE` in `scripts/check_prompt_log_origins.py`
 
-- [ ] Run -> expect RED: the receipt-resolution surface over a fixture whose removal receipt lives only in the log's sibling receipt ledger fails to resolve the witness today (the ledger file is not an audit input), with the failing check selected at execution from repository evidence [class: REPOSITORY_TEST]
-- [ ] Extend the audit's receipt discovery to read the log's sibling receipt ledger beside the log file: a receipt line in either source resolves the removal witness; the ledger path derives from the log path by convention (no new CLI operand); receipt discovery for the prune-audit, repair, and tip-recognition modes consults both sources [class: IMPLEMENTATION_REQUIRED]
-- [ ] Extend the audit's receipt-deletion detection to the ledger source: the receipt-loss class (`RECEIPT-LINE-REMOVED-WITHOUT-WITNESS`), the pending index/worktree receipt scan, and the collateral-receipt arm consult receipt lines in both sources, so a receipt removed from its ledger home without its witness surviving refuses exactly as an in-log removal did (r1-F2); the receipt-without-removal arm's scoping consults both sources under the same rule (r2-F3) [class: IMPLEMENTATION_REQUIRED]
-- [ ] Repair the suite's Standing-rules block-span walker so wrapped Standing-rules bullets parse to the block's true end: today the walker ends at the first wrapped continuation line and false-fails the real committed log's label-set test (`TestPromptLogStandingRulesPreamble::test_label_set_in_preamble_block`, red on main, r2-F1); the block ends at a receipt line, an entry heading, or an equivalent terminator, never at a continuation line [class: IMPLEMENTATION_REQUIRED]
-- [ ] Extend `scripts/done_run.sh`'s primary rolling-log transaction's declared staged set to admit each log's sibling receipt ledger beside its log in BOTH guards that enforce it: the stage-path admission check (r1-F3) and the pre-stage residue guard with its foreign staged-path enumeration (today scoped to the two log pathspecs only, r2-F2), with test coverage in the runner's test files [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run -> expect GREEN [class: REPOSITORY_TEST]
-- [ ] Witness: given an entry removal whose receipt exists only in the per-log receipt ledger, expects the prune audit to resolve the witness and pass; given a receipt resolvable from neither the log nor the ledger, expects the existing receipt-loss refusal unchanged (safety witness: the audit does not loosen) [class: REPOSITORY_TEST]
-- [ ] Witness: given the receipt-repair mode over a relocated receipt, expects the restored line to land in the receipt ledger (the receipt home), not the log [class: REPOSITORY_TEST]
-- [ ] Witness: given a migration edit that removes receipt lines from a log in the same change that appends them to the ledger, expects the receipt-loss class not to fire; given a receipt deleted from its ledger home without its witness surviving, expects the receipt-loss refusal [class: REPOSITORY_TEST]
-- [ ] Witness: given a primary rolling-log transaction staging a log beside its sibling receipt ledger, expects the declared-set guard to admit both paths; given a staged path outside the four admitted paths (two logs, two ledgers), expects the guard's refusal unchanged (safety witness: the declared-set fence does not widen past the sibling ledgers) [class: REPOSITORY_TEST]
-- [ ] Witness: given a pre-existing staged delta on a sibling receipt-ledger path when a rolling-log transaction starts, expects the pre-stage residue refusal naming the Write boundary rule's remedy route, never a silent ride-along into the commit (r2-F2) [class: REPOSITORY_TEST]
-- [ ] Witness: given the real committed rolling log's wrapped Standing-rules bullets, expects the repaired block-span walker to span the whole block so the preamble label-set test passes over the real bytes (r2-F1) [class: REPOSITORY_TEST]
-- [ ] Extend the receipt-reading fixture families (the prune-audit receipt-loss class, the repair mode, the collateral-receipt arm, the headless-body detector) so both sources are covered [class: REPOSITORY_TEST]
-- [ ] Commit: `feat: prune audit and rolling-log transaction resolve and guard receipts in the receipt ledgers` [class: IMPLEMENTATION_REQUIRED]
+- [x] Run -> expect RED: the receipt-resolution surface over a fixture whose removal receipt lives only in the log's sibling receipt ledger fails to resolve the witness today (the ledger file is not an audit input), with the failing check selected at execution from repository evidence [class: REPOSITORY_TEST]
+- [x] Extend the audit's receipt discovery to read the log's sibling receipt ledger beside the log file: a receipt line in either source resolves the removal witness; the ledger path derives from the log path by convention (no new CLI operand); receipt discovery for the prune-audit, repair, and tip-recognition modes consults both sources [class: IMPLEMENTATION_REQUIRED]
+- [x] Extend the audit's receipt-deletion detection to the ledger source: the receipt-loss class (`RECEIPT-LINE-REMOVED-WITHOUT-WITNESS`), the pending index/worktree receipt scan, and the collateral-receipt arm consult receipt lines in both sources, so a receipt removed from its ledger home without its witness surviving refuses exactly as an in-log removal did (r1-F2); the receipt-without-removal arm's scoping consults both sources under the same rule (r2-F3) [class: IMPLEMENTATION_REQUIRED]
+- [x] Repair the suite's Standing-rules block-span walker so wrapped Standing-rules bullets parse to the block's true end: today the walker ends at the first wrapped continuation line and false-fails the real committed log's label-set test (`TestPromptLogStandingRulesPreamble::test_label_set_in_preamble_block`, red on main, r2-F1); the block ends at a receipt line, an entry heading, or an equivalent terminator, never at a continuation line [class: IMPLEMENTATION_REQUIRED]
+- [x] Extend `scripts/done_run.sh`'s primary rolling-log transaction's declared staged set to admit each log's sibling receipt ledger beside its log in BOTH guards that enforce it: the stage-path admission check (r1-F3) and the pre-stage residue guard with its foreign staged-path enumeration (today scoped to the two log pathspecs only, r2-F2), with test coverage in the runner's test files [class: IMPLEMENTATION_REQUIRED]
+- [x] Run -> expect GREEN [class: REPOSITORY_TEST]
+- [x] Witness: given an entry removal whose receipt exists only in the per-log receipt ledger, expects the prune audit to resolve the witness and pass; given a receipt resolvable from neither the log nor the ledger, expects the existing receipt-loss refusal unchanged (safety witness: the audit does not loosen) [class: REPOSITORY_TEST]
+- [x] Witness: given the receipt-repair mode over a relocated receipt, expects the restored line to land in the receipt ledger (the receipt home), not the log [class: REPOSITORY_TEST]
+- [x] Witness: given a migration edit that removes receipt lines from a log in the same change that appends them to the ledger, expects the receipt-loss class not to fire; given a receipt deleted from its ledger home without its witness surviving, expects the receipt-loss refusal [class: REPOSITORY_TEST]
+- [x] Witness: given a primary rolling-log transaction staging a log beside its sibling receipt ledger, expects the declared-set guard to admit both paths; given a staged path outside the four admitted paths (two logs, two ledgers), expects the guard's refusal unchanged (safety witness: the declared-set fence does not widen past the sibling ledgers) [class: REPOSITORY_TEST]
+- [x] Witness: given a pre-existing staged delta on a sibling receipt-ledger path when a rolling-log transaction starts, expects the pre-stage residue refusal naming the Write boundary rule's remedy route, never a silent ride-along into the commit (r2-F2) [class: REPOSITORY_TEST]
+- [x] Witness: given the real committed rolling log's wrapped Standing-rules bullets, expects the repaired block-span walker to span the whole block so the preamble label-set test passes over the real bytes (r2-F1) [class: REPOSITORY_TEST]
+- [x] Extend the receipt-reading fixture families (the prune-audit receipt-loss class, the repair mode, the collateral-receipt arm, the headless-body detector) so both sources are covered [class: REPOSITORY_TEST]
+- [x] Commit: `feat: prune audit and rolling-log transaction resolve and guard receipts in the receipt ledgers` [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 3: Initial receipt migration (one commit, both logs)
 
@@ -215,8 +215,17 @@ Files:
 - `docs/history/backlog/PLAN-PROMPTS-receipts.md`
 - `docs/history/backlog/EXEC-PROMPTS-receipts.md`
 
-- [ ] Run -> expect GREEN (characterization: the prune audit over the pre-migration logs passes with every in-log receipt resolving today, captured before the move) [class: REPOSITORY_TEST]
-- [ ] Relocate every in-log receipt line from both logs into their per-log receipt ledgers (the 0-day window: age plays no part; a receipt whose introducing commit is unresolvable relocates the same way), byte-identical lines, in one commit composed on the authoring branch as a landing rider; the recurring primary-checkout route for later migrations stages each log beside its ledger through the Write boundary rule's extended declared set [class: IMPLEMENTATION_REQUIRED]
-- [ ] Witness: given the post-migration logs, expects each log to carry no in-log receipt lines, each ledger to carry the relocated receipts byte-identically, and `wc -c` over `docs/history/backlog/EXEC-PROMPTS.md` to read under the 262144-byte tool-output cap [class: REPOSITORY_TEST]
-- [ ] Run -> expect GREEN: the prune audit over the post-migration bytes passes with every historical receipt resolving from the ledgers [class: REPOSITORY_TEST]
-- [ ] Commit: `feat: migrate rolling-log receipts to the per-log receipt ledgers` [class: IMPLEMENTATION_REQUIRED]
+- [x] Run -> expect GREEN (characterization: the prune audit over the pre-migration logs passes with every in-log receipt resolving today, captured before the move) [class: REPOSITORY_TEST]
+- [x] Relocate every in-log receipt line from both logs into their per-log receipt ledgers (the 0-day window: age plays no part; a receipt whose introducing commit is unresolvable relocates the same way), byte-identical lines, in one commit composed on the authoring branch as a landing rider; the recurring primary-checkout route for later migrations stages each log beside its ledger through the Write boundary rule's extended declared set [class: IMPLEMENTATION_REQUIRED]
+- [x] Witness: given the post-migration logs, expects each log to carry no in-log receipt lines, each ledger to carry the relocated receipts byte-identically, and `wc -c` over `docs/history/backlog/EXEC-PROMPTS.md` to read under the 262144-byte tool-output cap [class: REPOSITORY_TEST]
+- [x] Run -> expect GREEN: the prune audit over the post-migration bytes passes with every historical receipt resolving from the ledgers [class: REPOSITORY_TEST]
+- [x] Commit: `feat: migrate rolling-log receipts to the per-log receipt ledgers` [class: IMPLEMENTATION_REQUIRED]
+
+
+## Disposition of migrated backlog items
+
+- `docs/history/backlog/2026-11-19-rolling-log-prune-receipt-accumulation.md` (the origin row): covered by this plan's execution, landed 81e15c422 (Executed: yes (e8dcb26ac)); deleted in this completion pass per the covered-row rule. Residual polish from the review loop lives in `docs/history/backlog/2026-11-21-receipt-ledger-follow-ups.md` (items 1-27, open).
+
+## Backfill completion record (explicitly marked, 2026-11-21)
+
+Task 1's commit checklist box was left unchecked in the archived bytes. The work it records is contemporaneous and verified from the corpus: the receipt ledgers exist at `docs/history/backlog/PLAN-PROMPTS-receipts.md` and `docs/history/backlog/EXEC-PROMPTS-receipts.md` (created by the execution landing of 2026-11-21), the shared Standing rules block in `docs/history/backlog/PLAN-PROMPTS.md` carries the receipt-ledger amendment (the ledgers as the receipt home of record, the 0-day in-log relocation window, and the extended owned staged set), and the plan header's execution flip records the run that landed them. This record substitutes that evidence for the missing contemporaneous checkbox tick, per the plans skill's archive-correction exception. No plan body text outside this record and the marked checkbox changed.

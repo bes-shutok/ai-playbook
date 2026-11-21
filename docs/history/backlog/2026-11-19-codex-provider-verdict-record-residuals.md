@@ -1,7 +1,7 @@
 # Backlog: Codex provider verdict record residuals from the certification round
 
 - **Filed:** 2026-11-19, plans authoring closeout (plan 2026-11-19-codex-incomplete-run-owner-status-unavailable, r2 certification round)
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-22-codex-provider-verdict-record-residuals.md)
 - **Workflow:** backlog
 - **Priority:** low
 - **Class:** fix-class (docs precision)

@@ -43,3 +43,7 @@ No machinery proposed: the fix removes divergent private matchers in favor of on
 ## Dedup probe
 
 Searched open backlog rows for slug grammar, slug normalization, dated-slug, date-prefix, and receipt re-mint phrasing: the archive-ceremony row owns the receipt-carrying gap (not the form mismatch), the reconciler row owns one consumer-side normalizer, the gate-removal row owns shared-slug collisions; no open row owns the cross-gate grammar divergence itself.
+
+## 2026-11-22 witnesses (24h harvest)
+
+The evidence-leg slug trap hit three execution landings on 2026-11-21 (04:16, 06:09, and 09:42 - the last mid-run on a pre-fix base) and an authoring closeout's exec-completion mint the same day; each run re-derived the remedy from the guard source or minted the receipt after the refusal. The covering plan stays execution-pending; these witnesses are its urgency input, not a new row.

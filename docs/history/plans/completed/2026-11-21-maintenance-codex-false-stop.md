@@ -2,9 +2,11 @@
 
 Authoring claim: maintenance-codex-false-stop (session 01a1fd29-335e-7671-aacd-ae20a0864c8e)
 Driving force: automation
+Plan review record: .ai-playbook/reviews/2026-11-21-plan-review-maintenance-codex-false-stop-p7ac99a84-r*.md
 Backlog origins (scope of record):
 - docs/history/backlog/2026-11-21-maintenance-child-primitive-false-stop.md
 - docs/history/backlog/2026-11-21-maintenance-unverified-thread-occupancy.md
+Executed: yes (800759b88e14951949580318f75d4761ae3b5a6e)
 
 ## Terms
 
@@ -52,6 +54,11 @@ Decision points requiring a grill: none remain.
 
 **Done when:** the two regression cases pass alongside the existing continuation scenarios, and the five-hour reset wake and protected same-target case remain asserted.
 
+## Disposition of migrated backlog items
+
+- `docs/history/backlog/2026-11-21-maintenance-child-primitive-false-stop.md`: executed by this plan; D2 now chooses the in-session lane before child-only automation prerequisites, and the D-17 cases verify the eligible in-session result.
+- `docs/history/backlog/2026-11-21-maintenance-unverified-thread-occupancy.md`: executed by this plan; thread presence alone no longer establishes occupancy, while runtime-scoped occupant and same-target evidence remain in force.
+
 **Ship when:** none.
 
 ## Review Scope
@@ -77,9 +84,9 @@ Decision points requiring a grill: none remain.
 ## Validation Commands
 
 ```bash
-scripts/py_guard.sh python3 -m pytest scripts/test_maintenance_d17_continuation_scenarios.py -q
-scripts/py_guard.sh python3 -m pytest scripts/test_maintenance_codex_quota_wake.py scripts/test_maintenance_runtime_scope.py -q
-scripts/py_guard.sh python3 scripts/skill_text_budget.py
+PATH="$HOME/.agents/venvs/ai-playbook-test/bin:$PATH" scripts/py_guard.sh python3 -m pytest scripts/test_maintenance_d17_continuation_scenarios.py -q
+PATH="$HOME/.agents/venvs/ai-playbook-test/bin:$PATH" scripts/py_guard.sh python3 -m pytest scripts/test_maintenance_codex_quota_wake.py scripts/test_maintenance_runtime_scope.py -q
+scripts/py_guard.sh python3 scripts/skill_text_budget.py --check
 bash ~/.ai-playbook/scripts/scan-public-hygiene.sh
 ```
 
@@ -94,10 +101,10 @@ Primary class anchors:
 - `MaintenanceD17ScenarioAgreementTest` in `scripts/test_maintenance_d17_continuation_scenarios.py`
 - `MaintenanceD17GuardCompositionTest` in `scripts/test_maintenance_d17_continuation_scenarios.py`
 
-- [ ] Given in-session authoring with usable quota and no automation-listing or creation primitive, expect D2 to proceed; a child-dispatch selection still requires re-arm. [class: REPOSITORY_TEST]
-- [ ] Given an unrelated active thread without ordinary-occupancy or same-target evidence, expect lane eligibility; given evidence of an ordinary occupant or same-target claim, expect the existing capacity or collision behavior. [class: REPOSITORY_TEST]
-- [ ] Run the new scenarios against current rules and confirm both fail for the observed false-stop reasons. [class: REPOSITORY_TEST]
-- [ ] Commit: `test: pin maintenance false stops` [class: REPOSITORY_TEST]
+- [x] Given in-session authoring with usable quota and no automation-listing or creation primitive, expect D2 to proceed; a child-dispatch selection still requires re-arm. [class: REPOSITORY_TEST]
+- [x] Given an unrelated active thread without ordinary-occupancy or same-target evidence, expect lane eligibility; given evidence of an ordinary occupant or same-target claim, expect the existing capacity or collision behavior. [class: REPOSITORY_TEST]
+- [x] Run the new scenarios against current rules and confirm both fail for the observed false-stop reasons. [class: REPOSITORY_TEST]
+- [x] Commit: `test: pin maintenance false stops` [class: REPOSITORY_TEST]
 
 ### Task 2: Apply lane decision before child-only prerequisites
 
@@ -111,11 +118,11 @@ Files:
 - `scripts/test_maintenance_codex_quota_wake.py`
 - `scripts/test_maintenance_runtime_scope.py`
 
-- [ ] Order the existing lane decision before child-only prerequisite checks; in-session D2 must need no automation listing or creation, while child dispatch retains re-arm-first safety. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Treat active-thread presence alone as insufficient; preserve runtime-scoped ordinary-occupant counting and all state-file, armed, fired, widened, and discovery evidence arms. Preserve fleet-cap rules, global collision, same-target holds, and audit/re-triage exclusivity. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Given usable quota, an empty eligible queue still ends the loop; given a genuine primary quota wall, the existing reset-anchored wake resumes after reset. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the D-17 suite for both false-stop cases and its existing quota and empty-queue scenarios. [class: REPOSITORY_TEST]
-- [ ] Run `scripts/test_maintenance_codex_quota_wake.py` and verify the reset-anchored wake. [class: REPOSITORY_TEST]
-- [ ] Run `scripts/test_maintenance_runtime_scope.py` and verify ordinary occupancy, fleet-cap, and same-target behavior. [class: REPOSITORY_TEST]
-- [ ] If operative skill text grows, delete equivalent bytes in the same change; do not add a growth-debt note. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `maintenance: order decisions and preserve occupancy evidence` [class: IMPLEMENTATION_REQUIRED]
+- [x] Order the existing lane decision before child-only prerequisite checks; in-session D2 must need no automation listing or creation, while child dispatch retains re-arm-first safety. [class: IMPLEMENTATION_REQUIRED]
+- [x] Treat active-thread presence alone as insufficient; preserve runtime-scoped ordinary-occupant counting and all state-file, armed, fired, widened, and discovery evidence arms. Preserve fleet-cap rules, global collision, same-target holds, and audit/re-triage exclusivity. [class: IMPLEMENTATION_REQUIRED]
+- [x] Given usable quota, an empty eligible queue still ends the loop; given a genuine primary quota wall, the existing reset-anchored wake resumes after reset. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the D-17 suite for both false-stop cases and its existing quota and empty-queue scenarios. [class: REPOSITORY_TEST]
+- [x] Run `scripts/test_maintenance_codex_quota_wake.py` and verify the reset-anchored wake. [class: REPOSITORY_TEST]
+- [x] Run `scripts/test_maintenance_runtime_scope.py` and verify ordinary occupancy, fleet-cap, and same-target behavior. [class: REPOSITORY_TEST]
+- [x] If operative skill text grows, delete equivalent bytes in the same change; do not add a growth-debt note. [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `maintenance: order decisions and preserve occupancy evidence` [class: IMPLEMENTATION_REQUIRED]

@@ -27,6 +27,7 @@ DECISIONS = (ROOT / "agents/skills/maintenance/decisions.md").read_text(encoding
 MAINTENANCE = (ROOT / "agents/skills/maintenance/SKILL.md").read_text(encoding="utf-8")
 DIRECTIVES = (ROOT / "docs/maintenance/operator-directives.md").read_text(encoding="utf-8")
 AUTHORING = (ROOT / "agents/skills/maintenance/template-authoring.md").read_text(encoding="utf-8")
+GUARDS = (ROOT / "agents/skills/maintenance/guards.md").read_text(encoding="utf-8")
 
 
 def heading_section(text: str, heading: str) -> str:
@@ -63,19 +64,25 @@ SELF_HEAL_INTEGRATION = bullet(
 )
 D17 = bullet(heading_section(DIRECTIVES, "## D-17: maintenance autopilot continues across picks without user turns"), "- directive:")
 D6 = bullet(heading_section(DIRECTIVES, "## D-6: executing and authoring lanes continue unless the 5h limit is low"), "- directive:")
-FINAL_STEP = paragraph(AUTHORING, "FINAL STEP, after the report:")
 D1_EXECUTE = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- `D1 (execute)`")
+D2_AUTHOR = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- `D2 (author)`")
+G1A_GUARD = paragraph(GUARDS, "- `G1a (authoring lane)`:")
 ADMISSION_CONTRACT = bullet(MAINTENANCE, "- The fleet caps the landing queue at one recorded run:")
 LOOP_LIVENESS = bullet(MAINTENANCE, "- User-directed maintenance payload duties")
+STEP_ZERO = heading_section(MAINTENANCE, "### Step 0: context load")
 
 SITES = {
+    "step_zero": STEP_ZERO,
     "blocker_recovery": BLOCKER_RECOVERY,
     "continue_loop": CONTINUE_LOOP,
     "cycle_gate": CYCLE_GATE,
     "self_heal_integration": SELF_HEAL_INTEGRATION,
     "d17": D17,
     "d6": D6,
-    "final_step": FINAL_STEP,
+    "d2_author": D2_AUTHOR,
+    "authoring_child_rearm": AUTHORING,
+    "g1a_guard": G1A_GUARD,
+    "runtime_occupancy": paragraph(GUARDS, "Runtime scope for ordinary occupancy"),
 }
 
 # Each row states only the clauses that own that scenario; keys make the
@@ -95,7 +102,6 @@ SCENARIOS = {
             "continue_loop": ("context management is cleared with the existing dated trace", "explicit user-paced gate still stops"),
             "cycle_gate": ("context-management stop is not user-paced", "records the D-17 disposition", "without a prompt"),
             "d17": ("context-management stop", "clear it with the existing dated clear trace", "continue without a prompt"),
-            "final_step": ("context-management stops do not hold the cycle gate", "continue eligible work without a user turn"),
         },
         "fixture": "autopilot; gate armed only for context management; dated trace; record disposition; continue without prompt",
     },
@@ -104,16 +110,14 @@ SCENARIOS = {
             "continue_loop": ("explicit user-paced gate still stops",),
             "cycle_gate": ("explicit user-paced directive", "reports readiness and stops until a real user directive clears it"),
             "d17": ("requires user action before the next cycle", "still arms the gate and stops"),
-            "final_step": ("explicit user-paced directive does",),
         },
         "fixture": "explicit user-paced directive; report readiness; hold until a real user directive clears gate",
     },
     "empty_eligible_queue": {
         "sites": {
-            "continue_loop": ("a dispatchable target exists", "turn stops at that boundary"),
+            "continue_loop": ("a dispatchable target exists",),
             "cycle_gate": ("empty eligible queue still end the loop",),
             "d17": ("empty-queue stop",),
-            "final_step": ("while a target remains",),
         },
         "fixture": "no eligible targets remain; stop at the empty-queue boundary",
     },
@@ -123,6 +127,33 @@ SCENARIOS = {
             "d6": ("primary-window probe reading at its pause thresholds", "records the resume point in the state file and stops", "weekly-secondary binding window's pause stays report-only"),
         },
         "fixture": "primary five-hour quota pause stops; weekly-secondary pause remains report-only",
+    },
+    "in_session_authoring_without_child_automation": {
+        "expected_outcome": "in_session",
+        "sites": {
+            "d2_author": (
+                "in-session authoring",
+                "no automation listing or creation primitive is required before the D2 lane decision",
+            ),
+            "continue_loop": ("full lane decision through the normal machinery",),
+            "authoring_child_rearm": ("FIRST ACTION", "re-arm per the recipe"),
+        },
+        "fixture": "usable quota; no automation listing or creation primitive; choose in-session D2; child dispatch still performs its FIRST ACTION re-arm",
+    },
+    "unrelated_thread_without_guard_evidence": {
+        "expected_outcome": "eligible",
+        "sites": {
+            "g1a_guard": (
+                "active-thread presence alone does not establish an occupant or same-target claim",
+                "same-target claim or child holds across runtimes",
+                "ordinary occupants",
+            ),
+            "runtime_occupancy": (
+                "counts only when its valid `runtime_id` matches that runtime",
+                "shared unknown occupants",
+            ),
+        },
+        "fixture": "unrelated active thread only; no ordinary-occupancy evidence and no same-target claim; lane eligible; real occupant still consumes capacity and real same-target claim still collides",
     },
     "explicit_stop_request": {
         "sites": {
@@ -136,6 +167,21 @@ SCENARIOS = {
             "blocker_recovery": ("A user-only decision", "stay blocking outside this consultation", "explicit operator stop"),
         },
         "fixture": "missing authority or explicit operator stop; remain held without self-heal bypass",
+    },
+    "missing_parent_carrier_capability": {
+        "sites": {
+            "step_zero": (
+                "required parent-carrier primitive is unavailable",
+                "non-user-only blocker",
+                "consult `self-heal` once",
+                "continue to the independent survey and full guarded lane decision",
+                "make no liveness claim or guessed re-arm",
+                "ownership and safety holds",
+            ),
+            "blocker_recovery": ("non-user-only blocker", "one `self-heal` consultation"),
+            "cycle_gate": ("a blocked stop arms the bounded retry successor", "empty eligible queue still end the loop"),
+        },
+        "fixture": "usable primary quota; required parent-carrier listing capability absent; consult self-heal once, then continue independent survey and guarded lane decision without asserting carrier live or guessing re-arm",
     },
 }
 
@@ -197,20 +243,41 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
             with self.subTest(terminal=name):
                 self._assert_scenario(name)
 
+    def test_in_session_authoring_does_not_require_child_automation_tools(self) -> None:
+        self.assertEqual(
+            SCENARIOS["in_session_authoring_without_child_automation"]["expected_outcome"],
+            "in_session",
+        )
+        self._assert_scenario("in_session_authoring_without_child_automation")
+
     def test_site_mapping_is_explicit_and_region_scoped(self) -> None:
         expected_sites = {
             "routine_blocker_with_another_pick": {"blocker_recovery", "self_heal_integration", "continue_loop"},
-            "context_management_gate": {"continue_loop", "cycle_gate", "d17", "final_step"},
-            "explicit_user_paced_gate": {"continue_loop", "cycle_gate", "d17", "final_step"},
-            "empty_eligible_queue": {"continue_loop", "cycle_gate", "d17", "final_step"},
+            "context_management_gate": {"continue_loop", "cycle_gate", "d17"},
+            "explicit_user_paced_gate": {"continue_loop", "cycle_gate", "d17"},
+            "empty_eligible_queue": {"continue_loop", "cycle_gate", "d17"},
             "primary_quota_pause": {"d17", "d6"},
+            "in_session_authoring_without_child_automation": {"d2_author", "continue_loop", "authoring_child_rearm"},
+            "unrelated_thread_without_guard_evidence": {"g1a_guard", "runtime_occupancy"},
             "explicit_stop_request": {"cycle_gate", "d17"},
             "user_only_blocker": {"blocker_recovery"},
+            "missing_parent_carrier_capability": {"step_zero", "blocker_recovery", "cycle_gate"},
         }
         self.assertEqual({name: set(row["sites"]) for name, row in SCENARIOS.items()}, expected_sites)
         for name in SCENARIOS:
             with self.subTest(scenario=name):
                 self._assert_scenario(name)
+
+    def test_missing_parent_carrier_capability_recovers_into_independent_lane_decision(self) -> None:
+        self.assertIn("turn-start carrier re-arm", STEP_ZERO)
+        tokens = SCENARIOS["missing_parent_carrier_capability"]["sites"]["step_zero"]
+        for token in tokens:
+            self.assertIn(token, STEP_ZERO)
+        self.assertLess(STEP_ZERO.index(tokens[1]), STEP_ZERO.index(tokens[2]))
+        self.assertLess(STEP_ZERO.index(tokens[2]), STEP_ZERO.index(tokens[3]))
+        self._assert_scenario("missing_parent_carrier_capability")
+        for terminal in ("explicit_stop_request", "empty_eligible_queue", "primary_quota_pause", "user_only_blocker"):
+            self._assert_scenario(terminal)
 
     def test_hygiene_scan_reports_no_hit_for_this_file(self) -> None:
         executable_dirs = [
@@ -237,6 +304,21 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
 
 class MaintenanceD17GuardCompositionTest(unittest.TestCase):
     """Compose real quota, admission, and rearm verdicts as D-17 inputs."""
+
+    def test_unrelated_thread_without_occupancy_evidence_keeps_lane_free(self) -> None:
+        scenario = SCENARIOS["unrelated_thread_without_guard_evidence"]
+        self.assertEqual(scenario["expected_outcome"], "eligible")
+        self.assertIn("active thread", scenario["fixture"])
+        self.assertIn("no ordinary-occupancy evidence", scenario["fixture"])
+        self.assertIn("no same-target claim", scenario["fixture"])
+        self.assertIn("real occupant still consumes capacity", scenario["fixture"])
+        self.assertIn("real same-target claim still collides", scenario["fixture"])
+        self._assert_scenario_for_guard_composition()
+
+    def _assert_scenario_for_guard_composition(self) -> None:
+        for site, tokens in SCENARIOS["unrelated_thread_without_guard_evidence"]["sites"].items():
+            for token in tokens:
+                self.assertIn(token, SITES[site], f"unrelated_thread_without_guard_evidence: {token!r} missing from {site}")
 
     def test_quota_headroom_and_wall_verdicts_feed_the_d17_loop(self) -> None:
         now = 1_000

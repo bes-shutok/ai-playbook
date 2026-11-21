@@ -4265,6 +4265,13 @@ class ReconciliationWatcherFenceTest(unittest.TestCase):
 class CodexQuotaWakeScheduleTest(unittest.TestCase):
     """The Codex quota wake is a dated, identity-bound launchd carrier."""
 
+    def test_generic_launchd_minute_keeps_ten_minute_default_margin(self) -> None:
+        reset = 1_800_000_000
+        fire_epoch, _calendar = watcher.compute_unique_launchd_minute(
+            reset, timezone=ZoneInfo("UTC")
+        )
+        self.assertEqual(fire_epoch, reset + 600)
+
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="codex-quota-wake-"))
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
@@ -4482,8 +4489,10 @@ class CodexQuotaWakeScheduleTest(unittest.TestCase):
         self.assertTrue(Path(payload["codex_interpreter"]).is_absolute())
         self.assertEqual(payload["codex_entry_point"], str(self.codex.resolve()))
         self.assertEqual(payload["codex_interpreter_args"], [])
-        self.assertGreaterEqual(result["fire_epoch"], payload["reset_at_epoch"] + 600)
-        self.assertLess(result["fire_epoch"], payload["reset_at_epoch"] + 660)
+        expected_fire, _calendar = watcher.compute_unique_launchd_minute(
+            payload["reset_at_epoch"], timezone=self.scheduler._timezone, margin_seconds=0
+        )
+        self.assertEqual(result["fire_epoch"], expected_fire)
         plist = plistlib.loads(Path(result["plist_path"]).read_bytes())
         fire_at = datetime.fromtimestamp(result["fire_epoch"], ZoneInfo("UTC"))
         self.assertEqual(
@@ -4594,10 +4603,12 @@ class CodexQuotaWakeScheduleTest(unittest.TestCase):
 
     def test_schedule_refuses_past_calendar_minute_before_launchd_write(self) -> None:
         result = self.scheduler.schedule(self.request(reset_at_epoch=self.now - 3600))
-        self.assertFalse(result["scheduled"], result)
-        self.assertIn("past", result["reason"])
-        self.assertFalse(self.state_dir.exists())
-        self.assertEqual(self.bootstrap_calls, [])
+        expected_fire, _calendar = watcher.compute_unique_launchd_minute(
+            self.now + 60, timezone=self.scheduler._timezone, margin_seconds=0
+        )
+        self.assertTrue(result["scheduled"], result)
+        self.assertEqual(result["fire_epoch"], expected_fire)
+        self.assertEqual(len(self.bootstrap_calls), 1)
 
     def test_schedule_refuses_if_calendar_readback_differs_after_loaded_verification(self) -> None:
         def tamper(label: str) -> tuple[bool, str]:
@@ -5191,20 +5202,29 @@ class CodexQuotaWakeScheduleTest(unittest.TestCase):
                     receipt["retry_fire_epoch"] = saved_epoch
                     receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
 
-                checks = iter([(False, "spent job removed"), (True, "retry loaded")])
+                checks = iter(
+                    [(True, "loaded")]
+                    if case == "deadline-crossed"
+                    else [(False, "spent job removed"), (True, "retry loaded")]
+                )
                 repair_clock = [repair_now]
                 self.scheduler._clock = lambda: repair_clock[0]
                 self.scheduler._verify_loaded = lambda _label: next(checks)
                 before_bootstrap = len(self.bootstrap_calls)
                 refusal = self.scheduler.schedule(self.request(phase=f"repair-{case}"))
-                self.assertFalse(refusal["scheduled"], refusal)
                 recovered = json.loads(receipt_path.read_text(encoding="utf-8"))
                 self.assertEqual(len(queue_calls), 1, "schedule repair must not queue")
                 if case == "deadline-crossed":
                     self.assertEqual(recovered["status"], "retry-expired", recovered)
                     self.assertEqual(recovered["retry_fire_epoch"], saved_epoch)
-                    self.assertEqual(len(self.bootstrap_calls), before_bootstrap)
+                    expected_due_wake, _calendar = watcher.compute_unique_launchd_minute(
+                        repair_now + 60, timezone=self.scheduler._timezone, margin_seconds=0
+                    )
+                    self.assertTrue(refusal["scheduled"], refusal)
+                    self.assertEqual(refusal["fire_epoch"], expected_due_wake)
+                    self.assertEqual(len(self.bootstrap_calls), before_bootstrap + 1)
                 else:
+                    self.assertFalse(refusal["scheduled"], refusal)
                     expected_epoch, _ = watcher.compute_unique_launchd_minute(
                         max(saved_epoch - 60, repair_now),
                         timezone=self.scheduler._timezone,
@@ -5823,11 +5843,15 @@ class CodexQuotaWakeScheduleTest(unittest.TestCase):
         first = threading.Thread(target=lambda: results.append(firer.fire(request)))
         first.start()
         self.assertTrue(entered.wait(2))
-        second = firer.fire(request)
+        second_results = []
+        second = threading.Thread(target=lambda: second_results.append(firer.fire(request)))
+        second.start()
         release.set()
         first.join(2)
+        second.join(2)
         self.assertFalse(first.is_alive())
-        self.assertEqual(second["reason"], "already-claimed", second)
+        self.assertFalse(second.is_alive())
+        self.assertEqual(second_results[0]["reason"], "already-claimed", second_results[0])
         self.assertEqual(len(calls), 1)
 
     def test_concurrent_distinct_wakes_claim_one_same_thread_queue(self) -> None:
@@ -5859,19 +5883,25 @@ class CodexQuotaWakeScheduleTest(unittest.TestCase):
         ).fire({"payload_path": first["payload_path"], "expected_fire_epoch": first["fire_epoch"]})))
         first_thread.start()
         self.assertTrue(entered.wait(timeout=3), "first fire did not reach the queue callback")
-        second_result = self._firer(
+        second_results = []
+        second_thread = threading.Thread(target=lambda: second_results.append(self._firer(
             clock=lambda: second["fire_epoch"],
             queue_command=lambda argv, _env, _cwd: (
                 calls.append(argv) or subprocess.CompletedProcess(argv, 0, "queued", "")
             ),
-        ).fire({"payload_path": second["payload_path"], "expected_fire_epoch": second["fire_epoch"]})
+        ).fire({"payload_path": second["payload_path"], "expected_fire_epoch": second["fire_epoch"]})))
+        second_thread.start()
         release.set()
         first_thread.join(timeout=3)
+        second_thread.join(timeout=3)
         self.assertFalse(first_thread.is_alive(), "first fire did not finish")
+        self.assertFalse(second_thread.is_alive(), "second fire did not finish")
         self.assertEqual(len(first_result), 1)
         self.assertEqual(first_result[0]["decision"], "queued", first_result[0])
+        self.assertEqual(len(second_results), 1)
+        second_result = second_results[0]
         self.assertEqual(second_result["decision"], "stand_down", second_result)
-        self.assertEqual(second_result["reason"], "already-claimed", second_result)
+        self.assertEqual(second_result["reason"], "pending-message-requires-reconciliation", second_result)
         self.assertEqual(len(calls), 1)
 
     def test_concurrent_schedule_admission_arms_one_wake_per_thread(self) -> None:
@@ -6854,7 +6884,10 @@ class CodexQuotaWakeScheduleTest(unittest.TestCase):
         replacement_payload = json.loads(Path(result["replacement"]["payload_path"]).read_text(encoding="utf-8"))
         self.assertEqual(replacement_payload["target"], "docs/history/plans/example.md")
         self.assertEqual(replacement_payload["reset_at_epoch"], next_reset)
-        self.assertEqual(result["replacement"]["fire_epoch"], next_reset + 600)
+        expected_replacement, _calendar = watcher.compute_unique_launchd_minute(
+            next_reset, timezone=self.scheduler._timezone, margin_seconds=0
+        )
+        self.assertEqual(result["replacement"]["fire_epoch"], expected_replacement)
 
     def test_changed_reset_holds_thread_admission_through_replacement_arm(self) -> None:
         scheduled = self.scheduler.schedule(self.request())

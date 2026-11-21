@@ -8897,7 +8897,14 @@ class DoneRunRollingLogRefBoundCommitTest(FixtureMixin, unittest.TestCase):
 
     PLAN_LOG = "docs/history/backlog/PLAN-PROMPTS.md"
     EXEC_LOG = "docs/history/backlog/EXEC-PROMPTS.md"
+    PLAN_LEDGER = "docs/history/backlog/PLAN-PROMPTS-receipts.md"
+    EXEC_LEDGER = "docs/history/backlog/EXEC-PROMPTS-receipts.md"
     ENTRY = "\n- appended prompt entry\n"
+    RECEIPT = (
+        "\nPLAN-PROMPTS-PRUNE: sibling-ledger-admission"
+        " -> docs/history/plans/2026-11-21-sibling.md"
+        " (own frozen entry pruned at the authoring landing)\n"
+    )
     EM_DASH = "\u2014"
 
     # The private-runner-copy doctoring mechanism (same shape as
@@ -8950,6 +8957,30 @@ class DoneRunRollingLogRefBoundCommitTest(FixtureMixin, unittest.TestCase):
         env = self.commit_env()
         env.update(exports)
         return env
+
+    def ledger_log_fixture(self) -> tuple[dict, str, str]:
+        """Both rolling logs AND both sibling receipt ledgers tracked at
+        HEAD (the receipt homes), a held done boundary, and the caller
+        selection (symbolic ref + starting OID) read under that hold."""
+        self.init_fixture_repo()
+        log_dir = self.fixture / "docs" / "history" / "backlog"
+        log_dir.mkdir(parents=True)
+        (log_dir / "PLAN-PROMPTS.md").write_text("# PLAN prompts\n")
+        (log_dir / "EXEC-PROMPTS.md").write_text("# EXEC prompts\n")
+        (log_dir / "PLAN-PROMPTS-receipts.md").write_text(
+            "# PLAN receipt ledger\n"
+        )
+        (log_dir / "EXEC-PROMPTS-receipts.md").write_text(
+            "# EXEC receipt ledger\n"
+        )
+        self.git(
+            "add", self.PLAN_LOG, self.EXEC_LOG, self.PLAN_LEDGER, self.EXEC_LEDGER
+        )
+        self.git("commit", "-qm", "seed the rolling logs and their receipt ledgers")
+        setup_proc, exports = self.seed_setup_session("--owned-path", self.PLAN_LOG)
+        branch = self.git("branch", "--show-current").stdout.strip()
+        head = self.git("rev-parse", "HEAD").stdout.strip()
+        return exports, "refs/heads/" + branch, head
 
     def capture_refusal_snapshot(self, *paths: str) -> tuple[str, str, dict[str, bytes | None]]:
         """Capture the ref, exact index listing, and selected worktree bytes."""
@@ -9256,6 +9287,89 @@ class DoneRunRollingLogRefBoundCommitTest(FixtureMixin, unittest.TestCase):
         self.assertEqual(self.head(), oid)
         self.assertTrue(self.worktree_dirty(self.PLAN_LOG))
         self.assert_cleanup_blocks_on_residue(proc)
+
+    # ---- sibling receipt-ledger admission and residue (the receipt-    ---- #
+    # ---- ledger plan's declared staged set)                                ---- #
+
+    def test_sibling_receipt_ledger_stages_beside_its_log_and_lands(self) -> None:
+        exports, ref, oid = self.ledger_log_fixture()
+        # A fifth path stays a usage refusal, now naming the four
+        # admitted paths (the fence does not widen past the ledgers).
+        refused = self.run_commit(
+            "--stage", "docs/history/backlog/STRANGER.md",
+            "--subject", "log: a fifth path is not admitted",
+            "--expected-ref", ref, "--expected-oid", oid,
+            env=self.rolling_env(exports),
+        )
+        self.assertEqual(refused.returncode, 3, refused.stderr)
+        self.assertIn("stages only the rolling prompt logs", refused.stderr)
+        for admitted in (self.PLAN_LOG, self.EXEC_LOG, self.PLAN_LEDGER, self.EXEC_LEDGER):
+            self.assertIn(admitted, refused.stderr)
+        self.assertEqual(self.head(), oid)
+        self.assertEqual(self.staged_paths(), [])
+        self.assert_no_rolling_cleanup(refused)
+        # The same-write relocation shape: the writer appends the entry
+        # to its log and the receipt to the log's sibling receipt
+        # ledger, staging both through the extended declared set.
+        (self.fixture / self.PLAN_LOG).write_text("# PLAN prompts\n" + self.ENTRY)
+        with (self.fixture / self.PLAN_LEDGER).open("a", encoding="utf-8") as handle:
+            handle.write(self.RECEIPT)
+        proc = self.run_commit(
+            "--stage", self.PLAN_LOG, "--stage", self.PLAN_LEDGER,
+            "--subject", "log: append the entry and relocate its receipt",
+            "--expected-ref", ref, "--expected-oid", oid,
+            env=self.rolling_env(exports),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        landing = self.head()
+        shown = self.git("show", "--name-only", "--format=", landing).stdout
+        self.assertEqual(
+            sorted(line for line in shown.splitlines() if line.strip()),
+            sorted([self.PLAN_LOG, self.PLAN_LEDGER]),
+        )
+        self.assertIn(
+            self.ENTRY.strip(),
+            self.git("show", f"HEAD:{self.PLAN_LOG}").stdout,
+        )
+        self.assertIn(
+            "sibling-ledger-admission",
+            self.git("show", f"HEAD:{self.PLAN_LEDGER}").stdout,
+        )
+        self.assert_no_rolling_cleanup(proc)
+
+    def test_pre_existing_ledger_staged_delta_refuses_with_remedy(self) -> None:
+        exports, ref, oid = self.ledger_log_fixture()
+        # A pre-existing staged delta on a sibling receipt-ledger path
+        # (the r2-F2 shape): the four-path residue guard refuses with
+        # the Write boundary rule's remedy route, never a silent
+        # ride-along into the commit.
+        with (self.fixture / self.PLAN_LEDGER).open("a", encoding="utf-8") as handle:
+            handle.write("\nPLAN-PROMPTS-PRUNE: pre-staged -> docs/history/plans/x.md\n")
+        self.git("add", self.PLAN_LEDGER)
+        (self.fixture / self.PLAN_LOG).write_text("# PLAN prompts\n" + self.ENTRY)
+        before = self.capture_refusal_snapshot(self.PLAN_LEDGER, self.PLAN_LOG)
+        proc = self.run_commit(
+            "--stage", self.PLAN_LOG, "--stage", self.PLAN_LEDGER,
+            "--subject", "log: append beside a pre-staged ledger delta",
+            "--expected-ref", ref, "--expected-oid", oid,
+            env=self.rolling_env(exports),
+        )
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertIn(
+            "a staged delta already exists on a rolling prompt log or its "
+            "sibling receipt ledger",
+            proc.stderr,
+        )
+        self.assertIn("Write boundary rule", proc.stderr)
+        self.assertIn(self.PLAN_LEDGER, proc.stderr)
+        # nothing changed: the residue stands untouched, the writer's
+        # log edit never entered the index, no commit, no ref move
+        after = self.capture_refusal_snapshot(self.PLAN_LEDGER, self.PLAN_LOG)
+        self.assertEqual(before, after)
+        self.assertEqual(self.staged_paths(), [self.PLAN_LEDGER])
+        self.assertEqual(self.head(), oid)
+        self.assertTrue(self.worktree_dirty(self.PLAN_LOG))
+        self.assert_no_rolling_cleanup(proc)
 
     # ---- writer-declared expected-bytes advisory (--log-expected) --------- #
     # Plan 2026-11-17-declared-log-path-foreign-unstaged-byte-carry.md

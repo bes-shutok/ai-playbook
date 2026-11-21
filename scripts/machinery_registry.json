@@ -2169,7 +2169,7 @@
       "disposition": "keep",
       "id": "script:origins-completed-dir-posture",
       "kind": "script",
-      "note": "warning-only posture branch in check_plan_origins_closed.py plan mode: a row parked under the backlog completed/ directory emits 'archived against the fold-then-delete rule' in strict mode and still exits 0 (corpus warn mode unchanged); concrete incident: 52 parked rows regrew under the charter-empty completed/ directory through gate-accepted landings, documented by the witness plan; expected catch frequency: every parking attempt (the origin row's regrowth commits are the rate evidence); false-positive cost: same-run adjacency (Task 1 lands, Task 2 sweeps immediately after); legacy twins are corpus-mode-only and stay silent; review date: 2027-02-09 (one quarter after the Task 1 landing commit 2026-11-09); promotion: first true catch of a post-alignment parking attempt; no-catch sunset: at the 2027-02-09 review, if no true catch, remove the posture branch and move the row to the removals record",
+      "note": "warning-only posture branch in check_plan_origins_closed.py plan mode: a row parked under the backlog completed/ directory emits 'archived against the fold-then-delete rule' in strict mode and still exits 0 (corpus warn mode unchanged); concrete incident: 52 parked rows regrew under the charter-empty completed/ directory through gate-accepted landings, documented by the witness plan; expected catch frequency: every parking attempt (the origin row's regrowth commits are the rate evidence); false-positive cost: same-run adjacency (Task 1 lands, Task 2 sweeps immediately after); legacy twins are corpus-mode-only and stay silent; review date: 2027-02-09 (one quarter after the Task 1 landing commit 2026-11-09); promotion: first true catch of a post-alignment parking attempt; no-catch sunset: at the 2027-02-09 review, if no true catch, remove the posture branch and move the row to the removals record; amendment (2026-11-21, plan docs/history/plans/completed/2026-11-21-covered-adhoc-rows-retention-home.md): a readable completed-home row whose Status line carries the literal marker 'sanctioned plan-less retention home' emits the honest detail span 'sanctioned plan-less retention home (plan-less carve-out)' instead of the legacy detail; amendment incident: the memory-guard dossier row's sanctioned parking (docs/history/backlog/completed/2026-11-21-agent-runaway-python-memory-guard.md, first witnessed instance); expected catch frequency: every sanctioned plan-less parking, rare; false-positive cost: bounded (the warning stays, only the detail span changes); review date: 2027-02-21 (aligned with the memory-guard machinery review); posture stays warning-only, promotion criteria unchanged.",
       "paths": [],
       "tests": [
         "scripts/test_check_plan_origins_closed.py"
@@ -2380,20 +2380,20 @@
         "ref": "scripts/test_plan_readiness.py"
       }
     },
-{
-    "disposition": "keep",
-    "id": "duty:post-fire-verification-census",
-    "kind": "protocol",
-    "note": "plan 2026-11-14-post-fire-verification-arm-zero-executions.md Task 3: the warning-only post-fire verification census wiring (the census subcommand in scripts/maintenance_fire_outcomes.py and its focused cells in scripts/test_maintenance_fire_outcomes.py; origin row docs/history/backlog/2026-11-14-post-fire-verification-arm-zero-executions.md). Warning-only wiring: each survey turn runs the census (workspace key, then the state and index paths the survey already resolves) and processes every returned member through the arm's existing record-outcome and append-correction writes per the survey-arms Post-fire verification arm bullet; eligible terminal members with zero traces report the arm unwired, report-only in the survey's notes entry, never blocking or arming. Admission record: concrete incident = the origin row's zero-execution window (the arm landed 2026-11-06 and showed zero corpus traces while one 24-hour window carried ten terminal failed-outcome ledger rows, eight of them false failures over landed work); expected catch = every survey turn holding passed-fire one-shot members, one census pass per survey turn; false-positive cost = one unwired line misreporting a wiped corpus, bounded by the unknown degradation (an unsupplied, absent, or unreadable trace surface reports unknown, never a false unwired); landing posture = warning-only, review date 2026-12-05, promotion rides the criteria named by this duty's pre-registered removals row. Witness re-point duty: the witness ref to this plan's living path re-points to the covering plan's completed twin docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md at the completion fold (the duty:archive-ceremony-post-landing-report shape: the completion pass that archives the covering plan and deletes the origin row owns the re-point), mirroring the executed re-point record in the script:skill_text_budget.py row.",
-    "paths": [],
-    "tests": [
-      "scripts/test_maintenance_fire_outcomes.py"
-    ],
-    "witness": {
-      "class": "incident",
-      "ref": "docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md"
+    {
+      "disposition": "keep",
+      "id": "duty:post-fire-verification-census",
+      "kind": "protocol",
+      "note": "plan 2026-11-14-post-fire-verification-arm-zero-executions.md Task 3: the warning-only post-fire verification census wiring (the census subcommand in scripts/maintenance_fire_outcomes.py and its focused cells in scripts/test_maintenance_fire_outcomes.py; origin row docs/history/backlog/2026-11-14-post-fire-verification-arm-zero-executions.md). Warning-only wiring: each survey turn runs the census (workspace key, then the state and index paths the survey already resolves) and processes every returned member through the arm's existing record-outcome and append-correction writes per the survey-arms Post-fire verification arm bullet; eligible terminal members with zero traces report the arm unwired, report-only in the survey's notes entry, never blocking or arming. Admission record: concrete incident = the origin row's zero-execution window (the arm landed 2026-11-06 and showed zero corpus traces while one 24-hour window carried ten terminal failed-outcome ledger rows, eight of them false failures over landed work); expected catch = every survey turn holding passed-fire one-shot members, one census pass per survey turn; false-positive cost = one unwired line misreporting a wiped corpus, bounded by the unknown degradation (an unsupplied, absent, or unreadable trace surface reports unknown, never a false unwired); landing posture = warning-only, review date 2026-12-05, promotion rides the criteria named by this duty's pre-registered removals row. Witness re-point duty: the witness ref to this plan's living path re-points to the covering plan's completed twin docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md at the completion fold (the duty:archive-ceremony-post-landing-report shape: the completion pass that archives the covering plan and deletes the origin row owns the re-point), mirroring the executed re-point record in the script:skill_text_budget.py row.",
+      "paths": [],
+      "tests": [
+        "scripts/test_maintenance_fire_outcomes.py"
+      ],
+      "witness": {
+        "class": "incident",
+        "ref": "docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md"
+      }
     }
-  }
   ],
   "removals": [
     {
@@ -2790,18 +2790,18 @@
         "ref": "scripts/test_plan_readiness.py"
       }
     },
-{
-    "disposition": "delete",
-    "id": "duty:post-fire-verification-census",
-    "kind": "protocol",
-    "note": "pre-registered removals row (plan docs/history/plans/2026-11-14-post-fire-verification-arm-zero-executions.md Task 3): co-removal set is the census subcommand in scripts/maintenance_fire_outcomes.py, its suite cells (the census-named cells in scripts/test_maintenance_fire_outcomes.py), and both registry rows (this removals row and the admission entry); sunset = review date 2026-12-05 (the warning-only period ending at the review date): remove the duty at that review if it holds no true catch, the review inputs being the exercised-catch record read from the census notes (the one-shot-fire-outcome| outcome notes) and the recorded correction decisions, or the removal takes the pre-registered row; promotion criteria = a first true catch (a passed-fire one-shot member the census enumerated and processed with its outcome note or keyed correction recorded report-only) per the Machinery admission protocol, in the same reviewed change that retires this row. Witness re-point duty: this row's plan-path ref re-points to the covering plan's completed twin (docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md) at the plan-family completion fold, the duty:archive-ceremony-post-landing-report shape, the script:skill_text_budget.py entries-row precedent.",
-    "paths": [],
-    "tests": [],
-    "witness": {
-      "class": "user-decision",
-      "ref": "docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md"
+    {
+      "disposition": "delete",
+      "id": "duty:post-fire-verification-census",
+      "kind": "protocol",
+      "note": "pre-registered removals row (plan docs/history/plans/2026-11-14-post-fire-verification-arm-zero-executions.md Task 3): co-removal set is the census subcommand in scripts/maintenance_fire_outcomes.py, its suite cells (the census-named cells in scripts/test_maintenance_fire_outcomes.py), and both registry rows (this removals row and the admission entry); sunset = review date 2026-12-05 (the warning-only period ending at the review date): remove the duty at that review if it holds no true catch, the review inputs being the exercised-catch record read from the census notes (the one-shot-fire-outcome| outcome notes) and the recorded correction decisions, or the removal takes the pre-registered row; promotion criteria = a first true catch (a passed-fire one-shot member the census enumerated and processed with its outcome note or keyed correction recorded report-only) per the Machinery admission protocol, in the same reviewed change that retires this row. Witness re-point duty: this row's plan-path ref re-points to the covering plan's completed twin (docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md) at the plan-family completion fold, the duty:archive-ceremony-post-landing-report shape, the script:skill_text_budget.py entries-row precedent.",
+      "paths": [],
+      "tests": [],
+      "witness": {
+        "class": "user-decision",
+        "ref": "docs/history/plans/completed/2026-11-14-post-fire-verification-arm-zero-executions.md"
+      }
     }
-  }
   ],
   "schema_version": 1
 }

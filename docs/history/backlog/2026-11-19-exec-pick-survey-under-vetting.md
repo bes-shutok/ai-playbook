@@ -1,7 +1,7 @@
 # Backlog: an interactive exec pick treated date order as the full candidate set and reported "only two candidates" while 22 open plans carried Executed: no
 
 - **Filed:** 2026-11-19, interactive $maintenance exec turn (post-stand-down operator challenge)
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-21-exec-pick-survey-under-vetting.md)
 - **Workflow:** backlog
 - **Priority:** medium
 - **Class:** fix-class

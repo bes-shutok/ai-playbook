@@ -1032,8 +1032,9 @@ if [[ "$MODE" == "land-worktree" ]]; then
   # the base ref moves. The landing range is every commit after the source
   # branch's merge base with the resolved base tip through the verified
   # source tip. When any commit in that range touched either rolling prompt
-  # log (commit-history detection with rename detection disabled, so a
-  # deletion, a rename, or a touch later reverted cannot hide), the existing
+  # log or its sibling receipt ledger (commit-history detection with rename
+  # detection disabled, so a deletion, a rename, or a touch later reverted
+  # cannot hide), the existing
   # checker audits the range's prompt-log removals exactly once, over both
   # logs, with the verified source tip passed as the pinned upper endpoint
   # (--head) so a concurrent worktree HEAD move cannot change the audited
@@ -1051,8 +1052,14 @@ if [[ "$MODE" == "land-worktree" ]]; then
     tool_error "merge base unresolvable between the base tip and ${SOURCE_TIP}"
   PROMPT_LOG_PLAN="docs/history/backlog/PLAN-PROMPTS.md"
   PROMPT_LOG_EXEC="docs/history/backlog/EXEC-PROMPTS.md"
+  # The sibling receipt ledgers join the touch pathspec: a ledger-only
+  # receipt deletion triggers the pre-ref-update prune audit exactly as
+  # an in-log removal did (the ledgers are the receipt home of record).
+  PROMPT_LOG_PLAN_RECEIPTS="${PROMPT_LOG_PLAN%.md}-receipts.md"
+  PROMPT_LOG_EXEC_RECEIPTS="${PROMPT_LOG_EXEC%.md}-receipts.md"
   git -C "$REPO_ROOT" log --format=%H --no-renames \
     "${MERGE_BASE}..${SOURCE_TIP}" -- "$PROMPT_LOG_PLAN" "$PROMPT_LOG_EXEC" \
+    "$PROMPT_LOG_PLAN_RECEIPTS" "$PROMPT_LOG_EXEC_RECEIPTS" \
     > "$WT_TOUCH_OUT" || \
     tool_error "git log over the landing range's prompt-log touch failed"
   if [[ -s "$WT_TOUCH_OUT" ]]; then

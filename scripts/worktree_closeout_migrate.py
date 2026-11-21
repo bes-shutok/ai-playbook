@@ -2964,8 +2964,9 @@ def cmd_check_stranded_pointers(args: argparse.Namespace) -> int:
     (index rows landed in the same change while index edits remain
     uncommitted). Machinery admission: warning-only first per the protocol
     (entry stranded-doc-pointer-edit-orphan; family record: the
-    EXEC-PROMPTS-PRUNE receipt at the top of
-    docs/history/backlog/EXEC-PROMPTS.md; witness landing 44f9499a5);
+    EXEC-PROMPTS-PRUNE receipt in the log's receipt ledger home,
+    docs/history/backlog/EXEC-PROMPTS-receipts.md; witness landing
+    44f9499a5);
     exits 0 on every audited outcome - usage
     errors still exit 2 per the legacy argparse convention - and never
     blocks a closeout gate or commits. Pairing map: the docs/AGENTS.md

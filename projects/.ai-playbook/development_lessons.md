@@ -9147,3 +9147,51 @@ the same run-report discipline family).
 **Why:** witnessed 2026-11-17 (playbook repo, a maintenance exec run): replacing one EXEC-PROMPTS entry section with its prune receipt sliced from the entry heading to the next entry heading, deleting two sibling durable receipts that a parallel landing had appended between the entry body and the next heading; the landing receipt claimed no such deletion and the surface lost two records until the review panel caught it and they were restored byte-verbatim from the parent commit. A before/after size check would not have caught it (the receipt was close in size to the span); only reading what was actually removed did.
 
 **See also:** #567 (a self-including probe is vacuous - the same verify-set-membership family), #566 (derive mechanism claims from the real source).
+
+## 570. Sweep a New Mandate's Own Documented Entry Points for Violations of That Mandate
+
+**Principle:** Family H (verify the real thing: a mandate's flagship commands are its own first test surface, and no existing gate compares the rule against its exemplars at landing time).
+
+**Shape trigger:** landing a change that adds a mandate (a rule governing agent or tool behavior in instruction files) while the same instruction files document commands the mandate governs.
+
+**Rule:** before claiming done, re-derive the mandate's compliance over every command path the instruction files themselves document (build tasks, test runners, example invocations). A mandate that its own documented entry points violate is a self-contradiction the changed-byte gates cannot catch, because they check the diff, not the rule against its examples.
+
+**Why:** witnessed 2026-11-21 (playbook repo): the agent-run memory-guard mandate ("wraps every agent-run Python process, suite, or heredoc") landed while the same instruction file's flagship test command ran the full inventory through bare python, its per-suite children equally unguarded. The post-hoc review panel caught the contradiction as a blocking finding beside a missing signal trap; the remediation wired the flagship task through the guard. No gate had compared the mandate against the command it was exemplifying, and the operator's panel-before-done direction (the focused-review-panel mandate row) is the process-level repair for exactly this blind spot.
+
+**See also:** #571 (the same panel's other blocking finding, the supervisor's severed signal path).
+
+## 571. A Supervisor That Relocates Its Child to a Fresh Process Group Owns the Group's Every Death Mode
+
+**Principle:** Family H (verify the real thing: the group-kill path must hold for every way the supervisor itself can die, not only the breach path).
+
+**Shape trigger:** writing a supervisor wrapper that moves its child into a fresh process group (setpgid-style) so a group kill cannot reach the supervisor's own ancestors.
+
+**Rule:** the relocation severs signal inheritance, so the supervisor must trap INT/TERM/HUP into a group kill plus an EXIT safety net, and must fail closed when the relocation cannot be confirmed (an unconfirmed child polls as an empty group: no resource accounting, and the breach kill targets a nonexistent group). A bare SIGKILL of the supervisor cannot be trapped; acknowledge that residual in the tool's own documentation instead of silently assuming it away.
+
+**Why:** witnessed 2026-11-21 (playbook repo, a review panel over a new memory-supervisor wrapper): the wrapper launched its command in a fresh process group but had no signal trap, so any interrupt or termination that killed the wrapper left the guarded group running with no ceiling at all, strictly worse than pre-guard behavior where the signal would have reached the child directly. The same panel flagged the unconfirmed-relocation window; both fixed in remediation (traps, fail-closed confirmation), with the SIGKILL residual documented rather than hidden.
+
+**See also:** #570 (the same panel's other blocking finding: the mandate's unwired flagship command).
+
+## 572. Bash Cannot Trap a Signal Ignored on Entry: a Backgrounded Supervisor's INT Trap Is Dead Code
+
+**Principle:** Family H (verify the real thing: a trap line's efficacy is measured in the supervisor's actual launch context, not in an interactive foreground shell).
+
+**Shape trigger:** a supervisor wrapper whose signal-trap arm includes SIGINT, launched by tools that background their commands (subprocess with pipes, job control off, agent shell calls).
+
+**Rule:** a backgrounded non-interactive shell inherits SIG_IGN for SIGINT (and SIGQUIT), and signals ignored on entry cannot be trapped or reset in bash: the INT trap arm is foreground-effective only, and in the background the wrapper survives an INT entirely rather than orphaning the group. SIGTERM and SIGHUP are not inherited-ignored and stay effective. Scope the INT arm's documentation to the foreground case and record the backgrounded-INT no-op beside the untrappable-SIGKILL residual instead of relying on the trap.
+
+**Why:** witnessed 2026-11-21 (playbook repo, the memory-supervisor suite's parametrized INT pin turned red after direct probing: a SIGINT sent to the backgrounded wrapper left it and its group alive; the same probe showed SIGTERM's trap firing clean). The suite docstring and the panel receipt carry the residual; the wrapper's own header clause is the deferred repair (its bytes ride a separate lane).
+
+**See also:** #571 (the rule this refines: the INT arm's caveat), #493 (the same verify-the-real-thing family applied to runner reports).
+
+## 573. A Regression Pin Is Only as Strong as Its Discriminator: Mutate the Guarded Behavior and Watch the Pin Fail
+
+**Principle:** Family H (verify the real thing: the pin's assertions must fail under the exact mutation the pin exists to catch, not merely pass under the correct code).
+
+**Shape trigger:** writing a regression pin whose assertions observe side effects a weaker implementation could also satisfy (a single-process workload cannot distinguish a group kill from a pid kill; a survivor-free assert cannot distinguish trap-based cleanup from explicit cleanup).
+
+**Rule:** before trusting a new pin, run the mutation: break the guarded behavior the way a regression would and watch the pin go red. A pin that stays green under its target mutation pins nothing. When the pinned behavior is a mechanism with a weaker neighbor (group kill vs pid kill, trap cleanup vs explicit cleanup), give the workload enough structure that only the mechanism satisfies the assertions - a spawned descendant discriminates a group kill where a single process cannot.
+
+**Why:** witnessed 2026-11-21 (playbook repo, a review panel's empirical mutation probe over a new memory-supervisor suite): the trap pin's pinned child was a single process, so a pid-only kill (`kill -9 "$child"` in place of the group kill) passed every assertion; the folded fix spawned a marked grandchild, and the same mutation then left the grandchild holding the inherited pipe and the pin red. The pin's green runs had never been tested against the failure class it was written for.
+
+**See also:** #571 (the supervisor whose trap pin needed the discriminator), #286 (read what actually happened; the same verify-first posture applied to liveness).

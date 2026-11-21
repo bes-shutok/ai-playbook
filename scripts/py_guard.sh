@@ -2,7 +2,7 @@
 # py_guard.sh — run a command under a hard memory ceiling for its whole process group.
 #
 # Why: agent-initiated Python has no memory ceiling. The 2026-11-21 incident
-# (backlog row docs/history/backlog/2026-11-21-agent-runaway-python-memory-guard.md)
+# (backlog row docs/history/backlog/completed/2026-11-21-agent-runaway-python-memory-guard.md)
 # had one pytest helper read the ~7.5GB runtime session store twice per run;
 # the multi-GB process plus its timeout-retry loop forced the operator to kill
 # the fleet. AGENTS.md (Testing Guidelines + Runtime Safety) mandates this

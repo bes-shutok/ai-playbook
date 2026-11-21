@@ -1,7 +1,7 @@
 # Backlog: ad-hoc landings that archive plans can leave the exec-review completion receipt unminted, red-ing later gated log-writes
 
 - **Filed:** 2026-11-19, scheduler-turn session (the declared-log-path authoring landing arc)
-- **Status:** open
+- **Status:** covered-pending-execution (docs/history/plans/2026-11-21-archive-ceremony-receipt-carrying-gap-at-adhoc-landings.md)
 - **Workflow:** backlog
 - **Priority:** medium
 - **Origin class:** self-serving

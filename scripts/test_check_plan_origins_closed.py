@@ -678,6 +678,66 @@ class PlanOriginsClosedTest(unittest.TestCase):
         self.assertIn(ALPHA, proc.stdout)
         self.assertNotIn("straggler:", proc.stdout)
 
+    def test_sanctioned_marker_row_emits_sanctioned_detail(self) -> None:
+        # Plan 2026-11-21-covered-adhoc-rows-retention-home Task 2: a
+        # completed-home row whose Status line carries the sanctioned
+        # marker emits the honest detail span and still exits 0.
+        self._write(
+            self.completed / ALPHA,
+            f"# Backlog: {ALPHA}\n\n"
+            f"- **Status:** covered - sanctioned plan-less retention home "
+            f"(this completed/ twin)\n\nbody\n",
+        )
+        plan = self._plan(
+            "2026-11-21-fixture-sanctioned-marker.md",
+            [f"docs/history/backlog/{ALPHA}"],
+        )
+        proc = self._run("--plan", str(plan))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn(
+            "sanctioned plan-less retention home (plan-less carve-out)",
+            proc.stdout,
+        )
+        self.assertNotIn("fold-then-delete rule", proc.stdout)
+
+    def test_marker_in_row_outside_completed_home_has_no_effect(self) -> None:
+        # Edge pin: the marker only matters on rows the strict mode
+        # already classifies completed; a top-level open row carrying it
+        # behaves exactly like any open straggler.
+        self._write(
+            self.backlog / ALPHA,
+            f"# Backlog: {ALPHA}\n\n"
+            f"- **Status:** covered - sanctioned plan-less retention home\n\nbody\n",
+        )
+        plan = self._plan(
+            "2026-11-21-fixture-marker-top-level.md",
+            [f"docs/history/backlog/{ALPHA}"],
+        )
+        proc = self._run("--plan", str(plan))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(
+            f"straggler: {ALPHA} (open at the backlog top level)",
+            proc.stdout,
+        )
+
+    def test_unreadable_completed_row_keeps_legacy_detail(self) -> None:
+        # Fallback pin: an unreadable row file keeps the legacy detail
+        # span without crashing the warning path.
+        path = self._archived(ALPHA)
+        path.chmod(0o000)
+        try:
+            plan = self._plan(
+                "2026-11-21-fixture-unreadable-marker.md",
+                [f"docs/history/backlog/{ALPHA}"],
+            )
+            proc = self._run("--plan", str(plan))
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            self.assertIn(
+                "archived against the fold-then-delete rule", proc.stdout
+            )
+        finally:
+            path.chmod(0o644)
+
     def test_missing_and_rejected_postures_unchanged(self) -> None:
         # Byte-identical pin: the posture branch must not disturb the
         # missing = straggler fail-closed line or the rejected pass state.

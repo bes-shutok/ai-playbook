@@ -149,6 +149,10 @@ PASS_STATES = ("completed", "closed", "rejected")
 # fail set. Corpus warn mode never changes with this constant.
 COMPLETED_DIR_POSTURE = "warning"
 COMPLETED_DIR_POSTURE_DETAIL = "archived against the fold-then-delete rule"
+SANCTIONED_PLANLESS_MARKER = "sanctioned plan-less retention home"
+SANCTIONED_PLANLESS_DETAIL = (
+    "sanctioned plan-less retention home (plan-less carve-out)"
+)
 
 # The plan-side "## Origins dispositions" section (case-insensitive
 # heading) lists one disposition line per origin; its backtick backlog
@@ -639,6 +643,32 @@ def _witness_plan_exists(
     return False
 
 
+def _row_carries_sanctioned_marker(
+    completed_dir: Path, basename: str
+) -> bool:
+    """True when the completed-home row's ``Status:`` line carries the
+    sanctioned plan-less marker. An unreadable row keeps the legacy
+    detail (no crash on the warning path); the marker is explicit
+    intent, never inferred, and only rows the strict mode already
+    classifies ``completed`` reach this read."""
+    try:
+        found = next(
+            (p for p in sorted(completed_dir.rglob(basename)) if p.is_file()),
+            None,
+        )
+        if found is None:
+            return False
+        lines = found.read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines()[:STATUS_HEADER_LINES]
+    except OSError:
+        return False
+    return any(
+        STATUS_LINE_RE.match(line) and SANCTIONED_PLANLESS_MARKER in line
+        for line in lines
+    )
+
+
 def run_plan_mode(
     plan_path: Path,
     backlog_dir: Path,
@@ -691,10 +721,18 @@ def run_plan_mode(
                 and COMPLETED_DIR_POSTURE == "warning"
             ):
                 # Warning-only posture defect: parking stays visible at
-                # every landing without blocking until promotion.
+                # every landing without blocking until promotion. A row
+                # whose Status carries the sanctioned plan-less marker
+                # takes the honest detail span; a marker-less or
+                # unreadable row keeps the legacy span byte-identical.
+                posture_detail = (
+                    SANCTIONED_PLANLESS_DETAIL
+                    if _row_carries_sanctioned_marker(completed_dir, name)
+                    else COMPLETED_DIR_POSTURE_DETAIL
+                )
                 print(
                     f"warning: {plan_path.name}: origin {name} "
-                    f"{COMPLETED_DIR_POSTURE_DETAIL} ({detail})"
+                    f"{posture_detail} ({detail})"
                 )
             continue
         if state == "missing" and _disposition_consult(text, name):

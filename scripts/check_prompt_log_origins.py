@@ -80,37 +80,47 @@ existing commit, is PRUNE-OK (the recorded landing commit digest
 substitutes for the plans-root witness where no plan file exists); a
 receipt naming a different slug, or whose landing commit does not
 resolve, never witnesses. The audit also accepts the log charter's own
-receipt ledger form (the in-log ``PLAN-PROMPTS-PRUNE:`` /
+receipt ledger form (the ``PLAN-PROMPTS-PRUNE:`` /
 ``EXEC-PROMPTS-PRUNE:`` line per removed entry, trailing rationale
-prose tolerated): when the removal's own log post-image carries such a
-line naming the removed slug and its token resolves (a commit digest,
-or a path present in the removal commit's tree), the removal is
-PRUNE-OK (log ledger receipt). A newly added line of that same shape
+prose tolerated): when the removal commit's post-image of the touched
+log or of that log's sibling receipt ledger (``<log-stem>-receipts.md``
+beside the log, the receipt home of record, derived by convention with
+no CLI operand) carries such a line naming the removed slug and its
+token resolves (a commit digest, or a path present in the removal
+commit's tree), the removal is PRUNE-OK (log ledger receipt). A newly
+added line of that same shape
 whose token is the literal ``landing`` (the logs' receipt form for a
 removal receipted in its own commit) is the in-commit receipt and
 joins the same log-ledger count; the match is a per-log
-``(slug, token)`` count delta between the log's pre-image and
-post-image, so a pre-existing (earlier) ``landing`` line never
+``(slug, token)`` count delta between the combined pre-image and
+post-image (the log beside its receipt ledger), so a pre-existing
+(earlier) ``landing`` line never
 qualifies and a sibling-log receipt cannot cross-witness. The evidence
 classes keep that fixed precedence: plan-file witness, then
 commit-message receipt, then the
 log's own ledger line; a removal classified by an earlier class never
 consults later ones, and each log's removals consult only that log's
-post-image. Beside the removal-commit-side classes, the audit
-recognizes the audited tip's committed log image (never working-tree
+own two sources. Beside the removal-commit-side classes, the audit
+recognizes the audited tip's committed receipt text (the log image
+beside its sibling receipt ledger's image, never working-tree
 bytes; the uncommitted reconcile budget stays responsible for pending
 restores): an otherwise-unwitnessed removal classifies ``PRUNE-OK``
-through the tip receipt when the tip image carries a ledger line
+through the tip receipt when the tip receipt text carries a ledger line
 naming the removed slug with a token resolvable at the tip (any
 commit-ish the resolution probe accepts, or a path in the tip
 commit's tree; the in-commit ``landing`` literal is excluded by the
 token-equality guard before the probes run, and stays owned by the
 in-commit class), and an otherwise-flagged receipt-line deletion
 classifies ``PRUNE-OK`` through the tip restoration when the tip
-image carries that line's exact committed bytes, consumed one draw
+receipt text carries that line's exact committed bytes, consumed one draw
 per occurrence by full-line identity across the walk. The slug-token
 disjunct never clears an eaten-line flag, and a fresh
-non-byte-identical line never restores one. Warning-only structural
+non-byte-identical line never restores one. Receipt-line loss is
+audited across the same two sources: a receipt removed from its
+ledger home without its witness surviving refuses exactly as an
+in-log removal did, while a receipt relocated between the sources in
+one commit (out of the log, byte-identically into the ledger) removes
+nothing. Warning-only structural
 arms (added 2026-11-15, the prompt-log-prune-audit-headless-body-detector
 row; never an exit-code input): per log-touching commit, the
 headless-body detector reports a body-form line sitting outside any
@@ -123,7 +133,8 @@ shape) exempts the headless-section arm's removals wholesale. The
 collateral-receipt arm (added 2026-11-17, the
 prune-audit-collateral-sibling-receipt-deletion-undetected row) warns
 when a commit removes an entry together with a receipt-ledger line
-whose slug matches none of that commit's removed entry slugs and the
+from either source whose slug matches none of that commit's removed
+entry slugs and the
 line is not re-added by the same commit (the witnessed splice shape:
 each deleted sibling receipt named a different slug, so no removal
 class fired). The
@@ -160,7 +171,7 @@ import tarfile
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import TextIO
+from typing import NamedTuple, TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
@@ -200,6 +211,60 @@ SIBLING_LOG_RELS = {
     "docs/history/backlog/PLAN-PROMPTS.md": "docs/history/backlog/EXEC-PROMPTS.md",
     "docs/history/backlog/EXEC-PROMPTS.md": "docs/history/backlog/PLAN-PROMPTS.md",
 }
+# The per-log receipt ledger's naming convention: the log path's stem plus
+# the receipts suffix, in the log's own directory. The ledger is the
+# receipt home of record (the rolling-log-receipt-ledger plan): receipt
+# discovery and receipt-deletion detection consult it beside the log in
+# every prune-audit, repair, and tip-recognition surface, the path derived
+# from the log path by convention with no CLI operand of its own.
+RECEIPT_LEDGER_SUFFIX = "-receipts.md"
+
+
+def sibling_receipt_ledger_rel(log_rel: str) -> str:
+    """The log's sibling receipt ledger path, derived by convention from
+    the log path: ``<log-stem>-receipts.md`` in the log's own directory."""
+    stem = log_rel[: -len(".md")] if log_rel.endswith(".md") else log_rel
+    return stem + RECEIPT_LEDGER_SUFFIX
+
+
+RECEIPT_LEDGER_HEADER_TEMPLATE = (
+    "Receipt ledger for {log_rel}, that log's receipt home of record "
+    "(added 2026-11-21, plan "
+    "docs/history/plans/2026-11-21-rolling-log-prune-receipt-accumulation.md"
+    "): append-only, one receipt line per line, byte grammar identical to "
+    "the in-log receipt form pinned in the shared Standing rules block.\n"
+)
+
+
+def receipt_ledger_header(log_rel: str) -> str:
+    """The receipt ledger's fixed header line, byte-identical to each
+    seeded ledger file's first line; the repair's absence-create arm
+    writes it ahead of the restored receipt lines so a recreated ledger
+    carries the canonical shape."""
+    return RECEIPT_LEDGER_HEADER_TEMPLATE.format(log_rel=log_rel)
+
+
+def receipt_ledger_log_rel(ledger_rel: str) -> str:
+    """The naming convention's inverse: the receipt ledger's owning log
+    path (``<ledger-stem>.md``)."""
+    stem = ledger_rel[: -len(RECEIPT_LEDGER_SUFFIX)]
+    return stem + ".md"
+
+
+def combined_receipt_text(*texts: str) -> str:
+    """The sources' receipt lines as one text, in the given source order
+    (the log first, its sibling receipt ledger second), newline-joined so
+    the line-anchored receipt grammars scan every source's lines."""
+    joined = ""
+    for text in texts:
+        if not text:
+            continue
+        if joined and not joined.endswith("\n"):
+            joined += "\n"
+        joined += text
+    return joined
+
+
 # The ad-hoc-superseded removal class's receipt line (the pruning commit's
 # own message): the removed slug and the landing commit digest that
 # substitutes for the plans-root witness where no plan file exists.
@@ -1012,9 +1077,10 @@ def ledger_token_resolves(repo_root: Path, commit: str, token: str) -> bool:
 def newly_added_receipt_pairs(
     old_text: str, post_text: str
 ) -> list[tuple[str, str]]:
-    """(slug, token) pairs for the receipt ledger lines one commit newly
-    adds to one log: the per-log ``(slug, token)`` count delta between
-    the log's pre-image and post-image, walked in post-image order, so
+    """(slug, token) pairs for the receipt lines one commit newly adds
+    to one log's combined receipt sources: the ``(slug, token)`` count
+    delta between the pre-image and post-image of the log+receipt-ledger
+    combined text every caller passes, walked in post-image order, so
     only a newly added line qualifies and a pre-existing identical line
     never does."""
     pre = Counter(LEDGER_RECEIPT_LINE_RE.findall(old_text))
@@ -1027,22 +1093,6 @@ def newly_added_receipt_pairs(
     return added
 
 
-def missing_ledger_pairs(old_text: str, new_text: str) -> list[tuple[str, str]]:
-    """(slug, token) receipt-ledger pairs present in ``old_text`` but
-    missing from ``new_text``: the per-log ``(slug, token)`` count delta
-    walked in old-image order, so only a genuinely deleted line counts
-    and a pre-existing identical line never does. The mirror of
-    ``newly_added_receipt_pairs`` for the pending-removal warning."""
-    new = Counter(LEDGER_RECEIPT_LINE_RE.findall(new_text))
-    removed: list[tuple[str, str]] = []
-    for pair in LEDGER_RECEIPT_LINE_RE.findall(old_text):
-        if new.get(pair, 0):
-            new[pair] -= 1
-        else:
-            removed.append(pair)
-    return removed
-
-
 def _line_slug(line: str) -> str | None:
     """The receipt slug a ledger line carries, or None when the line is
     not a parseable ledger line."""
@@ -1053,8 +1103,8 @@ def _line_slug(line: str) -> str | None:
 def _line_removals(old_text: str, new_text: str) -> list[str]:
     """Exact receipt-ledger lines present in ``old_text`` but missing
     from ``new_text``, walked in old-image order with multiplicity: the
-    full-line mirror of ``missing_ledger_pairs``, so a genuinely deleted
-    line counts and a pre-existing identical line never does."""
+    full-line mirror of ``newly_added_receipt_pairs``, so a genuinely
+    deleted line counts and a pre-existing identical line never does."""
     new = Counter(RECEIPT_FULL_LINE_RE.findall(new_text))
     removed: list[str] = []
     for line in RECEIPT_FULL_LINE_RE.findall(old_text):
@@ -1107,6 +1157,38 @@ def _pending_layer_text(
         return ""
 
 
+def _sourced_line_removals(
+    sources_old: dict[str, str], sources_new: dict[str, str]
+) -> list[tuple[str, str]]:
+    """(line, source path) for the receipt lines the sources' combined
+    old image carries and the combined new image lacks, walked in
+    combined old-image order with multiplicity. The combined delta is
+    the loss test: a line moved between sources (the relocation shape,
+    out of the log into its receipt ledger) removes nothing. Each
+    removal's name is the old source carrying the line, the sibling
+    receipt ledger preferred when several old sources carry it (the
+    receipt home of record names the loss)."""
+    combined_old = combined_receipt_text(*sources_old.values())
+    combined_new = combined_receipt_text(*sources_new.values())
+    new_counts = Counter(RECEIPT_FULL_LINE_RE.findall(combined_new))
+    old_line_sets = {
+        rel: set(RECEIPT_FULL_LINE_RE.findall(text))
+        for rel, text in sources_old.items()
+    }
+    fallback = next(iter(sources_old))
+    removals: list[tuple[str, str]] = []
+    for line in RECEIPT_FULL_LINE_RE.findall(combined_old):
+        if new_counts.get(line, 0):
+            new_counts[line] -= 1
+            continue
+        source = next(
+            (rel for rel, lines in old_line_sets.items() if line in lines),
+            fallback,
+        )
+        removals.append((line, source))
+    return removals
+
+
 def pending_receipt_removal_warnings(
     repo_root: Path,
     log_rel: str,
@@ -1114,62 +1196,99 @@ def pending_receipt_removal_warnings(
     out: TextIO,
     head_commit: str = "HEAD",
 ) -> tuple[int, Counter]:
-    """Warning-only pending-receipt-removal scan for one rolling log:
-    compare the log's audited-tip image against the index (the ``index``
-    layer) and the index against the working tree (the ``worktree``
-    layer), and report each deleted receipt-ledger line with its slug,
-    log path, layer, and the audited tip identity. A log absent from an
-    image reads as empty there (a whole-file pending deletion still warns;
-    a log absent at the audited tip has no older image and cannot lose
-    receipts). Read failures emit one ``PENDING-SCAN-WARNING`` line and
-    never change the committed audit's exit or outcome — the tip image's
-    own NON-ABSENCE failure follows the same fail-open-with-a-warning
-    shape (a log absent at the tip is the benign no-older-image case and
-    stays silent). The absence probes match the git stderr shapes
-    "does not exist" / "not in the index" / "does not exist in"; an
-    unmatched localized message degrades to the same explicit warning.
-    Returns the warnings emitted."""
+    """Warning-only pending-receipt-removal scan for one rolling log and
+    its sibling receipt ledger: compare the combined receipt text (the
+    log's lines beside its receipt ledger's, per source image) of the
+    audited tip against the index (the ``index`` layer) and the index
+    against the working tree (the ``worktree`` layer), and report each
+    net deleted receipt line with its slug, the source path whose old
+    image carried it, the layer, and the audited tip identity. A source
+    absent from an image reads as empty there (a whole-file pending
+    deletion still warns; a source absent at the audited tip has no
+    older image and cannot lose receipts). Read failures emit one
+    ``PENDING-SCAN-WARNING`` line and never change the committed audit's
+    exit or outcome — the tip image's own NON-ABSENCE failure follows
+    the same fail-open-with-a-warning shape (a source absent at the tip
+    is the benign no-older-image case and stays silent). The absence
+    probes match the git stderr shapes "does not exist" / "not in the
+    index" / "does not exist in"; an unmatched localized message
+    degrades to the same explicit warning. Returns the warnings
+    emitted."""
     warnings = 0
     missing_index: Counter = Counter()
     missing_worktree: Counter = Counter()
+    # Ledger-first ordering: the receipt home of record names a loss
+    # when both old images carry the line.
+    source_rels = (sibling_receipt_ledger_rel(log_rel), log_rel)
     try:
-        index_text = _pending_layer_text(repo_root, log_rel, "index")
-        worktree_text = _pending_layer_text(repo_root, log_rel, "worktree")
-        head_proc = run_git(repo_root, "show", f"{head_commit}:{log_rel}")
+        index_images: dict[str, str] = {}
+        worktree_images: dict[str, str] = {}
+        head_images: dict[str, str] = {}
+        for source_rel in source_rels:
+            index_images[source_rel] = _pending_layer_text(
+                repo_root, source_rel, "index"
+            )
+            worktree_images[source_rel] = _pending_layer_text(
+                repo_root, source_rel, "worktree"
+            )
+            head_proc = run_git(repo_root, "show", f"{head_commit}:{source_rel}")
+            if head_proc.returncode != 0 and (
+                "does not exist" not in head_proc.stderr
+            ):
+                raise AuditToolError(
+                    f"git show {head_commit} failed: "
+                    f"{head_proc.stderr.strip()}"
+                )
+            # Benign absence: the source was never committed, so no
+            # older image exists and no receipts can be pending-deleted
+            # against it.
+            head_images[source_rel] = (
+                head_proc.stdout if head_proc.returncode == 0 else ""
+            )
     except (AuditToolError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError) as exc:
         out.write(f"PENDING-SCAN-WARNING: {log_rel}: {exc}\n")
         return 1, missing_index, missing_worktree
-    head_text = head_proc.stdout
-    if head_proc.returncode != 0:
-        if "does not exist" in head_proc.stderr:
-            # Benign absence: the log was never committed (a brand-new
-            # sibling), so no older image exists and no receipts can be
-            # pending-deleted against it.
-            head_text = ""
-        else:
-            out.write(
-                f"PENDING-SCAN-WARNING: {log_rel}: "
-                f"git show {head_commit} failed: {head_proc.stderr.strip()}\n"
-            )
-            warnings += 1
-            head_text = ""
-    for layer, old_text, new_text in (
-        ("index", head_text, index_text),
-        ("worktree", index_text, worktree_text),
-    ):
-        for slug, token in missing_ledger_pairs(old_text, new_text):
+    layer_removals = {
+        "index": _sourced_line_removals(head_images, index_images),
+        "worktree": _sourced_line_removals(index_images, worktree_images),
+    }
+    for layer, removals in layer_removals.items():
+        for line, source_rel in removals:
+            match = LEDGER_RECEIPT_LINE_RE.match(line + "\n")
+            if match is None:
+                continue
             warnings += 1
             out.write(
-                f"PENDING-RECEIPT-REMOVAL: {slug} -> {token} "
-                f"{log_rel} {layer} (HEAD {head_short})\n"
+                f"PENDING-RECEIPT-REMOVAL: {match.group(1)} -> "
+                f"{match.group(2)} {source_rel} {layer} "
+                f"(HEAD {head_short})\n"
             )
-    # The net missing lines (HEAD image minus the working-tree image,
+    # The net missing lines (HEAD images minus the pending images,
     # full-line identity with multiplicity): the repair path's restore
     # worklist for this log. Read failures above leave it empty, so an
     # unavailable image can never be guessed at.
-    missing_index = Counter(_line_removals(head_text, index_text))
-    missing_worktree = Counter(_line_removals(index_text, worktree_text))
+    missing_index = Counter(
+        line for line, _source in layer_removals["index"]
+    )
+    missing_worktree = Counter(
+        line for line, _source in layer_removals["worktree"]
+    )
     return warnings, missing_index, missing_worktree
+
+
+class LogImages(NamedTuple):
+    """One commit's per-log images: the entry-bearing log text (headings
+    parse from the log only) plus the combined receipt text (the log's
+    lines beside its sibling receipt ledger's lines, the two sources
+    every receipt surface consults for that log; the sibling log's
+    sources never enter)."""
+
+    removed: list[str]
+    added: list[str]
+    old_text: str
+    new_text: str
+    old_receipts: str
+    new_receipts: str
 
 
 def walk_audit_commits(
@@ -1202,8 +1321,9 @@ def walk_audit_commits(
     landing repair's restore worklist.
 
     Tip-recognition extensions (the prune-audit-standing-flags plan):
-    ``tip_texts`` maps each log to the audited tip's committed log image
-    (never working-tree bytes) and ``tip_commit`` is that tip's commit
+    ``tip_texts`` maps each log to the audited tip's committed receipt
+    text (the log image beside its sibling receipt ledger's image,
+    never working-tree bytes) and ``tip_commit`` is that tip's commit
     id. An otherwise-unwitnessed removal classifies
     ``PRUNE-OK: <slug> -> <token> (tip receipt)`` when the tip image
     carries a ledger line naming the slug with a token resolvable at
@@ -1239,7 +1359,7 @@ def walk_audit_commits(
         short, _, rest = meta.stdout.strip().partition("\x00")
         subject, _, body = rest.partition("\x00")
         receipts = RECEIPT_LINE_RE.findall(body)
-        per_log: list[tuple[list[str], list[str], str, str]] = []
+        per_log: list[LogImages] = []
         for log_rel in log_rels:
             patch = run_git(
                 repo_root,
@@ -1269,18 +1389,53 @@ def walk_audit_commits(
                 )
             old_text, new_text = diff_blob_texts(raw.stdout, repo_root)
             removed, added = parse_patch_removals(patch.stdout, old_text, new_text)
+            # The sibling receipt ledger rides the same commit as the
+            # log's second receipt source: its pre- and post-images come
+            # from the same diff-tree raw walk (an absent side reads
+            # empty, the ledger's benign never-committed shape).
+            ledger_rel = sibling_receipt_ledger_rel(log_rel)
+            ledger_raw = run_git(
+                repo_root,
+                "diff-tree",
+                "--root",
+                "-r",
+                "--no-commit-id",
+                sha,
+                "--",
+                ledger_rel,
+            )
+            if ledger_raw.returncode != 0:
+                raise AuditToolError(
+                    f"git diff-tree failed for {sha}: "
+                    f"{ledger_raw.stderr.strip()}"
+                )
+            ledger_old, ledger_new = diff_blob_texts(ledger_raw.stdout, repo_root)
             # The post-image stays materialized per touched log: a
-            # removal is witnessed only by a ledger line in its own
-            # log's post-image, never the sibling's.
-            per_log.append((removed, added, new_text, old_text))
+            # removal is witnessed only by a receipt line in its own
+            # log's post-image or that log's sibling receipt ledger's
+            # post-image, never the sibling log's.
+            per_log.append(
+                LogImages(
+                    removed=removed,
+                    added=added,
+                    old_text=old_text,
+                    new_text=new_text,
+                    old_receipts=combined_receipt_text(old_text, ledger_old),
+                    new_receipts=combined_receipt_text(new_text, ledger_new),
+                )
+            )
         # The receipt-without-removal warning class (warning-only, added
         # by the landing-conflict-intent-union plan): the shared per-log
         # receipt delta (newly_added_receipt_pairs) applied to each
-        # log's pre- and post-images, so a commit adding a receipt line
-        # while removing no entry from that same log becomes visible
-        # without changing any exit code.
-        for log_rel, (removed, _, post_text, old_text) in zip(log_rels, per_log):
-            if newly_added_receipt_pairs(old_text, post_text) and not removed:
+        # log's combined pre- and post-images (the log beside its
+        # sibling receipt ledger), so a commit adding a receipt line to
+        # either source while removing no entry from that same log
+        # becomes visible without changing any exit code.
+        for log_rel, images in zip(log_rels, per_log):
+            if (
+                newly_added_receipt_pairs(images.old_receipts, images.new_receipts)
+                and not images.removed
+            ):
                 warnings += 1
                 out.write(f"RECEIPT-WITHOUT-REMOVAL: {short} {log_rel}\n")
         # The headless-body warning class (warning-only, the 2026-11-15
@@ -1288,24 +1443,25 @@ def walk_audit_commits(
         # structural arms over each log's pre- and post-images (a
         # body-form line moved outside any entry region; a removed
         # heading whose section body survives), reported without
-        # changing any exit code.
-        for log_rel, (_removed, _added, post_text, old_text) in zip(
-            log_rels, per_log
-        ):
-            for message in headless_body_warnings(old_text, post_text):
+        # changing any exit code. Headings and bodies parse from the log
+        # image only; the collateral arm below consults the combined
+        # receipt text.
+        for log_rel, images in zip(log_rels, per_log):
+            for message in headless_body_warnings(images.old_text, images.new_text):
                 warnings += 1
                 out.write(f"{message} (commit {short} {log_rel})\n")
             for message in collateral_receipt_removal_warnings(
-                old_text, post_text
+                images.old_receipts, images.new_receipts
             ):
                 warnings += 1
                 out.write(f"{message} (commit {short} {log_rel})\n")
-        any_removed = any(removed for removed, _, _, _ in per_log)
+        any_removed = any(images.removed for images in per_log)
         candidates = witness_candidates(repo_root, sha) if any_removed else []
-        for log_rel, (removed, added, post_text, old_text) in zip(
-            log_rels, per_log
-        ):
-            added_receipts = newly_added_receipt_pairs(old_text, post_text)
+        for log_rel, images in zip(log_rels, per_log):
+            removed, added = images.removed, images.added
+            old_receipts = images.old_receipts
+            new_receipts = images.new_receipts
+            added_receipts = newly_added_receipt_pairs(old_receipts, new_receipts)
             for slug in removed:
                 removals += 1
                 if added:
@@ -1367,7 +1523,9 @@ def walk_audit_commits(
                 ledger = next(
                     (
                         token
-                        for rslug, token in LEDGER_RECEIPT_LINE_RE.findall(post_text)
+                        for rslug, token in LEDGER_RECEIPT_LINE_RE.findall(
+                            new_receipts
+                        )
                         if rslug == receipt_compare_slug(slug)
                         and ledger_token_resolves(repo_root, sha, token)
                     ),
@@ -1383,7 +1541,7 @@ def walk_audit_commits(
                 # pending-receipt-removal-audit-promotion plan): the
                 # exact removed lines draw from the pending re-add
                 # budget, one draw per occurrence by full-line identity.
-                removed_lines = _line_removals(old_text, post_text)
+                removed_lines = _line_removals(old_receipts, new_receipts)
                 budget = reconcile.get(log_rel) if reconcile else None
                 if budget is not None and removed_lines:
                     trial = {
@@ -1440,7 +1598,7 @@ def walk_audit_commits(
                     f"REMOVED-WITHOUT-WITNESS: {slug} (commit {short} {subject})\n"
                 )
                 if unwitnessed is not None:
-                    sourceable = bool(old_text) and len(set(removed_lines)) <= 1
+                    sourceable = bool(old_receipts) and len(set(removed_lines)) <= 1
                     unwitnessed.append(
                         {
                             "slug": slug,
@@ -1449,14 +1607,16 @@ def walk_audit_commits(
                             "sourceable": sourceable,
                         }
                     )
-            # Pure receipt-line deletions (the receipt's entry stays in the
-            # log): every receipt-ledger line removed by the commit whose
-            # slug matches no entry removed in the same commit is its own
-            # flagged audit class, reconciled only by an exact pending
-            # re-add one-for-one (the pending-receipt-removal-audit-promotion
-            # plan's committed-history detection layer).
+            # Pure receipt-line deletions (the receipt's entry stays in
+            # the log): every receipt-ledger line removed from either
+            # source (the log body or its sibling receipt ledger) by the
+            # commit whose slug matches no entry removed in the same
+            # commit is its own flagged audit class, reconciled only by
+            # an exact pending re-add one-for-one (the
+            # pending-receipt-removal-audit-promotion plan's
+            # committed-history detection layer).
             budget = reconcile.get(log_rel) if reconcile else None
-            for line in _line_removals(old_text, post_text):
+            for line in _line_removals(old_receipts, new_receipts):
                 line_slug = _line_slug(line)
                 if line_slug is None:
                     continue
@@ -1473,7 +1633,7 @@ def walk_audit_commits(
                     receipt_compare_slug(added_slug)
                     == receipt_compare_slug(line_slug)
                     for added_slug, _token in newly_added_receipt_pairs(
-                        old_text, post_text
+                        old_receipts, new_receipts
                     )
                 ):
                     continue
@@ -1510,7 +1670,7 @@ def walk_audit_commits(
                     # invent either variant.
                     variants = {
                         candidate
-                        for candidate in _line_removals(old_text, post_text)
+                        for candidate in _line_removals(old_receipts, new_receipts)
                         if _line_slug(candidate) == line_slug
                     }
                     unwitnessed.append(
@@ -1518,13 +1678,64 @@ def walk_audit_commits(
                             "slug": line_slug,
                             "log_rel": log_rel,
                             "lines": [line],
-                            "sourceable": bool(old_text)
+                            "sourceable": bool(old_receipts)
                             and len(variants) <= 1,
                         }
                     )
 
 
     return removals, ledger_receipts, flagged, warnings
+
+
+def _audit_window_rels(log_rels: list[str]) -> list[str]:
+    """The audit window's sources: each rolling log plus its sibling
+    receipt ledger, order-stable and deduplicated. The committed walk,
+    the tip images, and the committed-source worktree-presence probe all
+    enumerate this same set (one window covers both logs and both
+    ledgers)."""
+    window = list(log_rels)
+    for rel in log_rels:
+        ledger_rel = sibling_receipt_ledger_rel(rel)
+        if ledger_rel not in window:
+            window.append(ledger_rel)
+    return window
+
+
+def _committed_worktree_losses(repo_root: Path, rels: list[str]) -> list[str]:
+    """The window's sources committed at the working tree's HEAD but
+    absent from the working tree, in the given order: a whole-file loss
+    that the receipt reads' absence mapping would silently turn into
+    empty images. A never-committed source (the receipt ledger's benign
+    never-created shape) is not a loss; a present-but-unreadable source
+    is not named here either, its own read surfacing the failure."""
+    losses: list[str] = []
+    for rel in rels:
+        committed = run_git(repo_root, "cat-file", "-e", f"HEAD:{rel}")
+        if committed.returncode != 0:
+            continue
+        try:
+            (repo_root / rel).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            losses.append(rel)
+        except (OSError, UnicodeDecodeError):
+            # Present but unreadable or undecodable is not a worktree
+            # loss: the source exists, and its own read surfaces the
+            # failure through the mode's existing error arms.
+            continue
+    return losses
+
+
+def _write_worktree_loss_failure(out: TextIO, losses: list[str]) -> int:
+    """Name each committed-but-absent source and fail the mode: the
+    shared terminal shape both the audit and the repair reach when the
+    worktree-presence probe names a loss."""
+    for rel in losses:
+        out.write(
+            f"PENDING-SOURCE-WORKTREE-LOSS: {rel} committed but absent "
+            "from the working tree\n"
+        )
+    out.write("OUTCOME: fail\n")
+    return 1
 
 
 def prune_audit(
@@ -1539,7 +1750,11 @@ def prune_audit(
     witnesses at each removal commit; returns the exit code and writes
     the evidence plus the final OUTCOME line. ``head_ref`` defaults to
     ``HEAD``; an explicit pinned commit audits that exact upper endpoint
-    regardless of where the working tree's HEAD sits."""
+    regardless of where the working tree's HEAD sits. A window source
+    (either rolling log or either sibling receipt ledger) committed at
+    the working tree's HEAD but absent from the working tree fails the
+    mode (the committed-source worktree-presence probe), so a whole-file
+    loss can never audit as pass."""
     try:
         log_rel = log_path.resolve().relative_to(repo_root.resolve()).as_posix()
     except ValueError:
@@ -1562,17 +1777,21 @@ def prune_audit(
     head_commit = head_verified.stdout.strip()
     # The audit enumerates both rolling logs: the audited log plus its
     # sibling when the audited path names one (one window covers both).
+    # Each log's sibling receipt ledger joins the same window: a commit
+    # touching only the ledger (a ledger-home receipt deletion, or the
+    # relocation duty's ledger append) must ride the walked range.
     log_rels = [log_rel]
     sibling = SIBLING_LOG_RELS.get(log_rel)
     if sibling is not None and sibling != log_rel:
         log_rels.append(sibling)
+    window_rels = _audit_window_rels(log_rels)
     listing = run_git(
         repo_root,
         "rev-list",
         "--reverse",
         f"{base_commit}..{head_commit}",
         "--",
-        *log_rels,
+        *window_rels,
     )
     if listing.returncode != 0:
         return write_tool_error(out, f"git rev-list failed: {listing.stderr.strip()}")
@@ -1584,30 +1803,43 @@ def prune_audit(
     # matching committed deletion by line identity and multiplicity and
     # unmatched deletions stay flagged.
     reconcile: dict[str, Counter] = {}
-    # The audited tip's committed log image per log (the
-    # tip-recognition class): the same endpoint read the pending budget
+    # The audited tip's committed receipt text per log (the
+    # tip-recognition class): the log image beside its sibling receipt
+    # ledger's image, the same endpoint read the pending budget
     # consumes, pinned to ``head_commit`` so an explicit --head audits
-    # that exact tip's image and never the working-tree bytes.
+    # that exact tip's images and never the working-tree bytes.
     tip_texts: dict[str, str] = {}
     for rel in log_rels:
-        try:
-            endpoint_proc = run_git(repo_root, "show", f"{head_commit}:{rel}")
-            endpoint_text = (
-                endpoint_proc.stdout
-                if endpoint_proc.returncode == 0
-                else ""
-            )
-        except UnicodeDecodeError:
-            # An undecodable endpoint image contributes no budget; the
-            # committed walk reports the blob on its own terms.
-            endpoint_text = ""
-        tip_texts[rel] = endpoint_text
-        try:
-            worktree_text = (repo_root / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            worktree_text = ""
+        endpoint_parts: list[str] = []
+        worktree_parts: list[str] = []
+        for source_rel in (rel, sibling_receipt_ledger_rel(rel)):
+            try:
+                endpoint_proc = run_git(
+                    repo_root, "show", f"{head_commit}:{source_rel}"
+                )
+                endpoint_text = (
+                    endpoint_proc.stdout
+                    if endpoint_proc.returncode == 0
+                    else ""
+                )
+            except UnicodeDecodeError:
+                # An undecodable endpoint image contributes no budget;
+                # the committed walk reports the blob on its own terms.
+                endpoint_text = ""
+            endpoint_parts.append(endpoint_text)
+            try:
+                worktree_text = (repo_root / source_rel).read_text(
+                    encoding="utf-8"
+                )
+            except (OSError, UnicodeDecodeError):
+                worktree_text = ""
+            worktree_parts.append(worktree_text)
+        tip_texts[rel] = combined_receipt_text(*endpoint_parts)
         reconcile[rel] = Counter(
-            _line_additions(endpoint_text, worktree_text)
+            _line_additions(
+                tip_texts[rel],
+                combined_receipt_text(*worktree_parts),
+            )
         )
     try:
         removals, ledger_receipts, flagged, warnings = walk_audit_commits(
@@ -1627,7 +1859,8 @@ def prune_audit(
     # The pending-removal warning scan (warning-only, the
     # warn-pending-prompt-log-receipt-removals plan): receipt-ledger
     # lines deleted in the index or working tree but not yet committed
-    # are invisible to the committed walk above, so each rolling log is
+    # are invisible to the committed walk above, so each rolling log and
+    # its sibling receipt ledger are
     # scanned per layer after it. Findings ride the existing warning
     # count and never change the committed classifications, exit, or
     # OUTCOME; a pending-scan read failure emits its own warning line
@@ -1681,6 +1914,14 @@ def prune_audit(
     if flagged or pending_flags:
         out.write("OUTCOME: fail\n")
         return 1
+    # The committed-source worktree-presence probe (shared with the
+    # repair): a window source committed at HEAD but absent from the
+    # working tree is a whole-file loss the absence-mapped reads would
+    # otherwise paper over as empty images, so it fails the mode here
+    # where the audit would otherwise declare pass.
+    losses = _committed_worktree_losses(repo_root, window_rels)
+    if losses:
+        return _write_worktree_loss_failure(out, losses)
     out.write("OUTCOME: pass\n")
     return 0
 
@@ -1731,38 +1972,46 @@ def _append_lines(text: str, lines: list[str]) -> str:
 
 def _receipt_repair_apply(
     repo_root: Path,
-    log_rels: list[str],
+    target_rels: list[str],
     need: dict[str, Counter],
     out: TextIO,
 ) -> bool:
     """Restore the needed exact receipt lines into both pending images
-    (working tree and index) of each log, preserving every unrelated
-    byte of both images: the lines append after each image's current
-    content, and the index update stages a hash-object blob of the
-    index image plus the inserted lines, never the working-tree file.
-    Before writing, both images are re-read and must still match the
-    compose input; one mismatch retries the compose once, and a second
-    mismatch leaves everything untouched with a named conflict report.
-    If the paired write fails partway (the working-tree bytes landed
-    but the index update failed), the inserted working-tree bytes roll
-    back and both images are verified to retain their pre-repair
-    content. Returns True when every needed line is in place in both
-    images."""
-    for log_rel in log_rels:
-        wanted = need.get(log_rel)
+    (working tree and index) of each target path (the per-log receipt
+    ledger, the receipt home), preserving every unrelated byte of both
+    images: the lines append after each image's current content, and
+    the index update stages a hash-object blob of the index image plus
+    the inserted lines, never the working-tree file. Before writing,
+    both images are re-read and must still match the compose input; one
+    mismatch retries the compose once, and a second mismatch leaves
+    everything untouched with a named conflict report. If the paired
+    write fails partway (the working-tree bytes landed but the index
+    update failed), the inserted working-tree bytes roll back and both
+    images are verified to retain their pre-repair content. A target
+    whose working-tree file is absent has its recreated working-tree
+    image start with the fixed receipt-ledger header line ahead of the
+    restored lines; the index image keeps its exact bytes. Returns
+    True when every needed line is in place in both images."""
+    for target_rel in target_rels:
+        wanted = need.get(target_rel)
         if not wanted:
             continue
         index_lines = list(wanted[0].elements())
         worktree_lines = list(wanted[1].elements())
-        path = repo_root / log_rel
+        path = repo_root / target_rel
         applied = False
         for attempt in (1, 2):
-            index_text = _pending_layer_text(repo_root, log_rel, "index")
+            index_text = _pending_layer_text(repo_root, target_rel, "index")
             try:
+                # A target absent from the working tree (the receipt
+                # ledger's benign never-created shape) reads empty; other
+                # read failures stay conflicts.
                 worktree_text = _worktree_text(path)
+            except FileNotFoundError:
+                worktree_text = ""
             except (OSError, UnicodeDecodeError) as exc:
                 out.write(
-                    f"RECEIPT-REPAIR-CONFLICT: {log_rel}: the working-tree "
+                    f"RECEIPT-REPAIR-CONFLICT: {target_rel}: the working-tree "
                     f"image is unreadable: {exc}\n"
                 )
                 return False
@@ -1770,51 +2019,79 @@ def _receipt_repair_apply(
             # the images on disk at the write instant; a concurrent edit
             # between the compose and the write retries the compose once.
             try:
-                fresh_index = _pending_layer_text(repo_root, log_rel, "index")
+                fresh_index = _pending_layer_text(repo_root, target_rel, "index")
                 fresh_worktree = _worktree_text(path)
+            except FileNotFoundError:
+                fresh_worktree = ""
             except (OSError, UnicodeDecodeError) as exc:
                 out.write(
-                    f"RECEIPT-REPAIR-CONFLICT: {log_rel}: an image turned "
+                    f"RECEIPT-REPAIR-CONFLICT: {target_rel}: an image turned "
                     f"unreadable under the repair: {exc}\n"
                 )
                 return False
             if (fresh_index, fresh_worktree) != (index_text, worktree_text):
                 continue
-            new_worktree = _append_lines(worktree_text, worktree_lines)
+            target_absent = not path.exists()
+            # A target whose working-tree file is absent has its recreated
+            # working-tree image start with the fixed header line, ahead
+            # of the restored receipt lines, byte-identical to the seeded
+            # ledger files' first line; an existing file's bytes and the
+            # index image keep their exact bytes (header injection is
+            # absence-create only, and never touches the index).
+            create_header = target_absent
+            new_worktree = _append_lines(
+                (
+                    receipt_ledger_header(receipt_ledger_log_rel(target_rel))
+                    if create_header
+                    else ""
+                )
+                + worktree_text,
+                worktree_lines,
+            )
             new_index = _append_lines(index_text, index_lines)
             try:
                 path.write_text(new_worktree, encoding="utf-8")
             except OSError as exc:
                 out.write(
-                    f"RECEIPT-REPAIR-CONFLICT: {log_rel}: the working-tree "
+                    f"RECEIPT-REPAIR-CONFLICT: {target_rel}: the working-tree "
                     f"write failed: {exc}\n"
                 )
                 return False
             blob = _hash_object_bytes(repo_root, new_index)
-            if blob is None or not _stage_index_blob(repo_root, log_rel, blob):
+            if blob is None or not _stage_index_blob(repo_root, target_rel, blob):
                 # Partway failure: the working-tree insertion rolls back
                 # and both images are verified to hold their pre-repair
                 # content, including any concurrent unrelated edits the
                 # fresh read captured.
                 try:
-                    path.write_text(worktree_text, encoding="utf-8")
+                    if target_absent and worktree_text == "":
+                        # The target file did not pre-exist; the rollback
+                        # removes the created file instead of leaving an
+                        # empty one behind.
+                        path.unlink(missing_ok=True)
+                    else:
+                        path.write_text(worktree_text, encoding="utf-8")
                 except OSError as exc:
                     out.write(
-                        f"RECEIPT-REPAIR-CONFLICT: {log_rel}: the index "
+                        f"RECEIPT-REPAIR-CONFLICT: {target_rel}: the index "
                         f"update failed and the worktree rollback failed "
                         f"too: {exc}\n"
                     )
                     return False
-                rolled_index = _pending_layer_text(repo_root, log_rel, "index")
-                rolled_worktree = path.read_text(encoding="utf-8")
+                rolled_index = _pending_layer_text(repo_root, target_rel, "index")
+                rolled_worktree = (
+                    path.read_text(encoding="utf-8")
+                    if path.exists()
+                    else ""
+                )
                 if (rolled_index, rolled_worktree) != (index_text, worktree_text):
                     out.write(
-                        f"RECEIPT-REPAIR-CONFLICT: {log_rel}: the rollback "
+                        f"RECEIPT-REPAIR-CONFLICT: {target_rel}: the rollback "
                         "did not restore the pre-repair images\n"
                     )
                     return False
                 out.write(
-                    f"RECEIPT-REPAIR-CONFLICT: {log_rel}: the index update "
+                    f"RECEIPT-REPAIR-CONFLICT: {target_rel}: the index update "
                     "failed; the inserted worktree bytes rolled back\n"
                 )
                 return False
@@ -1822,9 +2099,9 @@ def _receipt_repair_apply(
             break
         if not applied:
             out.write(
-                f"RECEIPT-REPAIR-CONFLICT: {log_rel}: the log's images kept "
-                "changing between the compose and the write; the repair is "
-                "unapplied and both images are untouched\n"
+                f"RECEIPT-REPAIR-CONFLICT: {target_rel}: the target's images "
+                "kept changing between the compose and the write; the repair "
+                "is unapplied and both images are untouched\n"
             )
             return False
     return True
@@ -1843,6 +2120,18 @@ def _log_head_text(repo_root: Path, log_rel: str) -> str:
     return proc.stdout
 
 
+def _receipt_source_worktree_text(repo_root: Path, rel: str) -> str:
+    """A receipt source's working-tree image; a source absent from the
+    working tree (the receipt ledger's benign never-created shape
+    included) reads empty. Other read failures propagate. The compose
+    and fresh-read seam stays ``_worktree_text``; this reader is the
+    compose-adjacent budget and pending reads."""
+    try:
+        return (repo_root / rel).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+
+
 def prune_audit_repair(
     log_path: Path,
     repo_root: Path,
@@ -1853,13 +2142,16 @@ def prune_audit_repair(
     """The landing-only repair mode: run the audit, and when it flags
     restorable receipt-line deletions (pending missing lines, committed
     unwitnessed removals with uniquely sourced exact bytes), restore the
-    exact bytes into both pending images, reconcile each restoration
-    against its exact committed deletion on one rerun, and succeed only
-    when the rerun passes. An exact source that cannot be established,
-    a repair that cannot be safely applied after one fresh-read retry,
-    or a rerun that still fails names its specific condition and
-    returns the audit's failure. The default invocation's outcomes are
-    unchanged; this mode is only for landing closeout."""
+    exact bytes into both pending images of the removal's log's sibling
+    receipt ledger (the receipt home; never into the log), reconcile
+    each restoration against its exact committed deletion on one rerun,
+    and succeed only when the rerun passes. An exact source that cannot
+    be established, a repair that cannot be safely applied after one
+    fresh-read retry, a committed window source (a log or a receipt
+    ledger) whose whole working-tree file is gone, or a rerun that still
+    fails names its specific condition and returns the audit's failure.
+    The default invocation's outcomes are unchanged; this mode is only
+    for landing closeout."""
     log_rel = log_path.resolve().relative_to(repo_root.resolve()).as_posix()
     log_rels = [log_rel]
     sibling = SIBLING_LOG_RELS.get(log_rel)
@@ -1870,30 +2162,66 @@ def prune_audit_repair(
         log_path, repo_root, base_ref, out, head_ref, unwitnessed=unwitnessed
     )
     if code == 0:
+        # The committed-source worktree-presence probe (shared with the
+        # audit) guards the success early exit too: the reconciliation
+        # budget can satisfy a rerun's committed walk over a tree whose
+        # whole-file loss persists, so the probe must name it here
+        # before the mode may declare pass.
+        losses = _committed_worktree_losses(
+            repo_root, _audit_window_rels(log_rels)
+        )
+        if losses:
+            return _write_worktree_loss_failure(out, losses)
         return 0
+
+    def _combined_images(rel: str) -> tuple[str, str, str]:
+        """(head, index, worktree) combined receipt text for one log:
+        the log's images beside its sibling receipt ledger's, absent
+        sources reading empty."""
+        ledger_rel = sibling_receipt_ledger_rel(rel)
+        head_text = combined_receipt_text(
+            _log_head_text(repo_root, rel),
+            _log_head_text(repo_root, ledger_rel),
+        )
+        index_text = combined_receipt_text(
+            _pending_layer_text(repo_root, rel, "index"),
+            _pending_layer_text(repo_root, ledger_rel, "index"),
+        )
+        worktree_text = combined_receipt_text(
+            _receipt_source_worktree_text(repo_root, rel),
+            _receipt_source_worktree_text(repo_root, ledger_rel),
+        )
+        return head_text, index_text, worktree_text
+
     # The same one-for-one budget the audit's own reconciliation used,
     # consumed here while composing the restore need.
     pending_budget: dict[str, Counter] = {}
     for rel in log_rels:
         try:
-            endpoint_text = _log_head_text(repo_root, rel)
-            worktree_text = (repo_root / rel).read_text(encoding="utf-8")
+            head_text, _index_text, worktree_text = _combined_images(rel)
             pending_budget[rel] = Counter(
-                _line_additions(endpoint_text, worktree_text)
+                _line_additions(head_text, worktree_text)
             )
         except (AuditToolError, OSError, UnicodeDecodeError):
             pending_budget[rel] = Counter()
-    # The need is per image: the index must regain the head image's
-    # missing receipt lines, the working tree must regain the index
-    # image's missing lines on top of those, and each committed
-    # unwitnessed removal's exact lines ride both images so the landing
-    # commit carries the restoration.
+    # The need is per image, keyed on the restore target (the log's
+    # sibling receipt ledger, the receipt home): the ledger's index must
+    # regain the head images' missing receipt lines, the ledger's
+    # working tree must regain the index image's missing lines on top of
+    # those, and each committed unwitnessed removal's exact lines ride
+    # both images so the landing commit carries the restoration. The log
+    # itself is never a restore target.
     need: dict[str, tuple[Counter, Counter]] = {}
 
     def _need_for(rel: str) -> tuple[Counter, Counter]:
         return need.setdefault(rel, (Counter(), Counter()))
 
     restorable = False
+    # A committed log whose whole working-tree file is gone fails the
+    # mode even when every receipt need restores: receipt recovery and
+    # the fail-loud exit are orthogonal (the pre-ledger checker failed
+    # loud on this same condition).
+    whole_log_loss = False
     for record in unwitnessed:
         if not record["sourceable"]:
             out.write(
@@ -1904,7 +2232,8 @@ def prune_audit_repair(
             )
             continue
         restorable = True
-        index_need, worktree_need = _need_for(record["log_rel"])
+        ledger_rel = sibling_receipt_ledger_rel(record["log_rel"])
+        index_need, worktree_need = _need_for(ledger_rel)
         for line in record["lines"]:
             # A pending re-add already present for this exact line
             # reconciles one committed deletion one-for-one; the repair
@@ -1915,16 +2244,21 @@ def prune_audit_repair(
             index_need.update([line])
             worktree_need.update([line])
     for rel in log_rels:
+        ledger_rel = sibling_receipt_ledger_rel(rel)
         try:
-            head_text = _log_head_text(repo_root, rel)
-            index_text = _pending_layer_text(repo_root, rel, "index")
+            head_text, index_text, worktree_text = _combined_images(rel)
             try:
-                worktree_text = (repo_root / rel).read_text(encoding="utf-8")
+                (repo_root / rel).read_text(encoding="utf-8")
             except FileNotFoundError:
-                if head_text:
+                if _log_head_text(repo_root, rel):
                     # A committed log whose whole working-tree file is
                     # gone is a whole-file loss the receipt repair must
                     # never paper over with a receipt-lines-only file.
+                    # The ledger's own absence is benign: its receipts
+                    # restore into it, recreating the file. The loss
+                    # still fails the mode below, after any restorable
+                    # receipt need applies.
+                    whole_log_loss = True
                     out.write(
                         f"RECEIPT-REPAIR-UNRECOVERABLE: {rel}: the "
                         "working-tree image is absent while the log is "
@@ -1934,7 +2268,6 @@ def prune_audit_repair(
                     continue
                 # Benign absence: the log was never committed, so there
                 # is no older image and no receipts can be missing.
-                worktree_text = ""
         except (AuditToolError, OSError, UnicodeDecodeError) as exc:
             out.write(
                 f"RECEIPT-REPAIR-UNRECOVERABLE: {rel}: the pending "
@@ -1945,9 +2278,20 @@ def prune_audit_repair(
         missing_worktree = Counter(_line_removals(index_text, worktree_text))
         if missing_index or missing_worktree:
             restorable = True
-            index_need, worktree_need = _need_for(rel)
+            index_need, worktree_need = _need_for(ledger_rel)
             index_need.update(missing_index.elements())
-            worktree_need.update(missing_index.elements())
+            # The worktree need subtracts the exact lines the worktree
+            # image already holds, with the removals' multiplicity: a
+            # staged-index deletion with an up-to-date worktree must not
+            # append duplicates (the index image still regains the line
+            # through the staging blob).
+            worktree_present = Counter(
+                RECEIPT_FULL_LINE_RE.findall(worktree_text)
+            )
+            for line, count in missing_index.items():
+                remaining = count - worktree_present[line]
+                if remaining > 0:
+                    worktree_need.update([line] * remaining)
             worktree_need.update(missing_worktree.elements())
     if not restorable:
         # Nothing restorable: the flags stand and the report already
@@ -1955,7 +2299,19 @@ def prune_audit_repair(
         # with its own terminal outcome line.
         out.write("OUTCOME: fail\n")
         return code
-    if not _receipt_repair_apply(repo_root, log_rels, need, out):
+    if not _receipt_repair_apply(
+        repo_root,
+        [sibling_receipt_ledger_rel(rel) for rel in log_rels],
+        need,
+        out,
+    ):
+        out.write("OUTCOME: fail\n")
+        return 1
+    if whole_log_loss:
+        # The ledger receipts applied; the committed log's whole-file
+        # working-tree loss stands and fails the mode regardless (no
+        # rerun: the absence-mapped audit images would read PRUNE-OK
+        # over a log that is gone).
         out.write("OUTCOME: fail\n")
         return 1
     # The reconciliation budget: the repaired working tree's exact

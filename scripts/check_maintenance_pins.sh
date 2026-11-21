@@ -374,7 +374,7 @@ EXEC_PRUNE_RECEIPT_RE='^EXEC-PROMPTS-PRUNE: [[:alnum:]-]+ -> (landing in this co
 exec_prune_receipt_matches() { # $1 = complete EXEC-PROMPTS-PRUNE receipt line
   [[ "$1" =~ $EXEC_PRUNE_RECEIPT_RE ]]
 }
-exec_prune_receipt_file_matches() { # $1 = EXEC-PROMPTS.md path
+exec_prune_receipt_file_matches() { # $1 = EXEC-PROMPTS-receipts.md path (the receipt home; the log body carries no receipt lines since the 2026-11-21 ledger migration)
   local receipt
   receipt="$(awk '/^EXEC-PROMPTS-PRUNE:/ { receipt=$0 } END { print receipt }' "$1")"
   exec_prune_receipt_matches "$receipt"
@@ -3584,7 +3584,8 @@ for f in "$Z" $ZMODULES; do pin "removed span: only-operative-path declaration" 
 # a deleted span fails here.
 R="$repo/docs/history/backlog/PLAN-PROMPTS.md"
 X="$repo/docs/history/backlog/EXEC-PROMPTS.md"
-for f in "$R" "$X"; do
+XL="$repo/docs/history/backlog/EXEC-PROMPTS-receipts.md"
+for f in "$R" "$X" "$XL"; do
   [ -f "$f" ] || { echo "missing $f"; fail=1; }
 done
 [ "$fail" -eq 1 ] && { emit_outcome fail; exit 1; }
@@ -3610,9 +3611,10 @@ pin "PLAN-PROMPTS ad-hoc-superseded prune witness class" grep -qF 'ad-hoc-supers
 pin "PLAN-PROMPTS freeze reopen ad-hoc case" grep -qF 'a freeze recorded for an ad-hoc run claim clears' "$R"
 pin "EXEC-PROMPTS log exists" test -f "$X"
 # The newest EXEC-PROMPTS-PRUNE row is the live receipt witness. Accept each
-# receipt form already used by the log while rejecting unknown header shapes.
+# receipt form already used by the receipt ledger while rejecting unknown
+# header shapes.
 pin "EXEC-PROMPTS receipt grammar examples" exec_prune_receipt_selftest
-pin "EXEC-PROMPTS receipt delta named in the log header" exec_prune_receipt_file_matches "$X"
+pin "EXEC-PROMPTS receipt delta named in the receipt ledger" exec_prune_receipt_file_matches "$XL"
 pin "investigate work-type verdict span" grep -qF 'work-type verdict' "$I"
 pin "investigate stage 4 re-aimed self-check invocation" grep -qF 'check_investigate_entries.py --log' "$I"
 
@@ -4418,7 +4420,7 @@ prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'Full removal (the 
 prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'Ambiguous origin-to-scope pairing or missing, duplicate, or shared binding evidence (duplicate own-entry headings included) leaves that target byte-identical with the reason reported; other independent targets stay eligible, and the log stays unchanged when no target qualifies.'
 prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'a landing that removes only some of the entry'\''s origins keeps or clears the mark per the `Coverage and removal rule`'\''s freeze-retention clause'
 prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'acquires or reuses the primary done lock (the repository'\''s `scripts/done-lock.sh` done lock), before any staging or index write and before the final log read, holding it through the commit and failure recovery'
-prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'The runner refuses before staging when either rolling-log path already has a staged delta (the caller-side pre-staged-owned-path refusal is retired; the runner owns the two-path check), stages and commits only the declared owned paths through that transaction'
+prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'The runner refuses before staging when either rolling-log path or its sibling receipt ledger already has a staged delta (the caller-side pre-staged-owned-path refusal is retired; the runner owns the four-path check, the two rolling prompt logs and their sibling receipt ledgers), stages and commits only the declared owned paths through that transaction'
 prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'Done-lock acquisition failure does no work'
 prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'A session working from a worktree keys the primary done lock from primary-checkout context (the Phase 0 freeze included)'
 prune_range_pin "$repo/docs/history/backlog/PLAN-PROMPTS.md" 'worktree branch commits stay isolated under the existing merge-lock guard, and no new lock is added'
