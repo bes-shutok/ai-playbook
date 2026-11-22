@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Investigate rolling-log entry validator (investigate Stage 3/4 self-check).
+"""Investigate prompt-entry validator (investigate Stage 3/4 self-check).
 
-Checks the structural minimum of every entry in the tracked rolling prompt
-log of ready-to-dispatch plan-creation prompts (default
-``docs/history/backlog/PLAN-PROMPTS.md``):
+Checks the structural minimum of every prompt entry: one ``## <slug>`` file
+per entry under a prompt directory (default ``docs/history/prompts/plan``;
+``--log`` also accepts one entry file or a directory such as
+``docs/history/prompts/exec``):
 
 - the entry carries a ``Rejected alternatives:`` field with at least one
   list item (a missing field or an empty list is a violation), and
@@ -27,9 +28,8 @@ log of ready-to-dispatch plan-creation prompts (default
     operator correction).
 
 Parsing bounds: ``## `` sections are entries only OUTSIDE fenced code
-blocks (the log's fenced entry-template block is not an entry) and after
-the preamble (text before the first entry heading is the preamble and is
-never parsed as an entry). Disposition collection stops at the first line
+blocks and after any preamble (text before the first entry heading is never
+parsed as an entry). Disposition collection stops at the first line
 that is not a ``- `` list item: a blank line, a field heading, or the next
 ``## `` heading ends the list.
 
@@ -50,8 +50,7 @@ today, pinned as documented). The ``CITATION_TAIL_CHARS`` strip can
 remove a legitimate trailing character from an exotic filename; that is
 an accepted trade.
 
-Shaped after ``scripts/doc_registry_validator.py`` (argparse CLI,
-fail-loud exits, stdlib only). Repo-relative paths only; no PII.
+Argparse CLI, fail-loud exits, stdlib only. Repo-relative paths only; no PII.
 """
 
 from __future__ import annotations
@@ -63,7 +62,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_LOG = "docs/history/backlog/PLAN-PROMPTS.md"
+DEFAULT_LOG = "docs/history/prompts/plan"
 
 ENTRY_HEADING_PREFIX = "## "
 REJECTED_FIELD_PREFIX = "Rejected alternatives:"
@@ -212,13 +211,13 @@ def check_entries(entries: list[dict]) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="check_investigate_entries.py",
-        description="Check investigate rolling-log entries' structural"
+        description="Check investigate prompt entries' structural"
                     " minimum: non-empty rejected alternatives and"
                     " evidence-cited dispositions.",
     )
     parser.add_argument(
         "--log", default=DEFAULT_LOG, metavar="PATH",
-        help="rolling prompt log to check (default: %(default)s)")
+        help="prompt entry file or directory to check (default: %(default)s)")
     args = parser.parse_args(argv)
 
     top = subprocess.run(
@@ -234,7 +233,12 @@ def main(argv: list[str] | None = None) -> int:
 
     log_path = Path(args.log)
     try:
-        text = log_path.read_text(encoding="utf-8")
+        if log_path.is_dir():
+            text = "\n".join(
+                f.read_text(encoding="utf-8")
+                for f in sorted(log_path.glob("*.md")))
+        else:
+            text = log_path.read_text(encoding="utf-8")
     except OSError as exc:
         print("error: cannot read log %s: %s" % (log_path, exc),
               file=sys.stderr)

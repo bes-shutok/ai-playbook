@@ -19,7 +19,6 @@ SCRIPTS_DIR = ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import dispatch_admission
 import quota_window_probe
 import rearm_on_touch
 
@@ -28,6 +27,9 @@ MAINTENANCE = (ROOT / "agents/skills/maintenance/SKILL.md").read_text(encoding="
 DIRECTIVES = (ROOT / "docs/maintenance/operator-directives.md").read_text(encoding="utf-8")
 AUTHORING = (ROOT / "agents/skills/maintenance/template-authoring.md").read_text(encoding="utf-8")
 GUARDS = (ROOT / "agents/skills/maintenance/guards.md").read_text(encoding="utf-8")
+SURVEY_ARMS = (ROOT / "agents/skills/maintenance/survey-arms.md").read_text(encoding="utf-8")
+FAILURE_CAP = (ROOT / "agents/skills/maintenance/failure-cap.md").read_text(encoding="utf-8")
+TEMPLATE_EXECUTION = (ROOT / "agents/skills/maintenance/template-execution.md").read_text(encoding="utf-8")
 
 
 def heading_section(text: str, heading: str) -> str:
@@ -66,9 +68,10 @@ D17 = bullet(heading_section(DIRECTIVES, "## D-17: maintenance autopilot continu
 D6 = bullet(heading_section(DIRECTIVES, "## D-6: executing and authoring lanes continue unless the 5h limit is low"), "- directive:")
 D1_EXECUTE = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- `D1 (execute)`")
 D2_AUTHOR = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- `D2 (author)`")
-G1A_GUARD = paragraph(GUARDS, "- `G1a (authoring lane)`:")
-ADMISSION_CONTRACT = bullet(MAINTENANCE, "- The fleet caps the landing queue at one recorded run:")
 LOOP_LIVENESS = bullet(MAINTENANCE, "- User-directed maintenance payload duties")
+HELD_FILTER = bullet(SURVEY_ARMS, "- Held filter")
+NEEDS_OPERATOR_CARVE_OUT = bullet(FAILURE_CAP, "- Needs-operator carve-out")
+PRE_STEP = paragraph(TEMPLATE_EXECUTION, "PRE-STEP")
 STEP_ZERO = heading_section(MAINTENANCE, "### Step 0: context load")
 
 SITES = {
@@ -81,8 +84,10 @@ SITES = {
     "d6": D6,
     "d2_author": D2_AUTHOR,
     "authoring_child_rearm": AUTHORING,
-    "g1a_guard": G1A_GUARD,
-    "runtime_occupancy": paragraph(GUARDS, "Runtime scope for ordinary occupancy"),
+    "held_filter": HELD_FILTER,
+    "d1_execute": D1_EXECUTE,
+    "needs_operator_carve_out": NEEDS_OPERATOR_CARVE_OUT,
+    "pre_step": PRE_STEP,
 }
 
 # Each row states only the clauses that own that scenario; keys make the
@@ -140,21 +145,6 @@ SCENARIOS = {
         },
         "fixture": "usable quota; no automation listing or creation primitive; choose in-session D2; child dispatch still performs its FIRST ACTION re-arm",
     },
-    "unrelated_thread_without_guard_evidence": {
-        "expected_outcome": "eligible",
-        "sites": {
-            "g1a_guard": (
-                "active-thread presence alone does not establish an occupant or same-target claim",
-                "same-target claim or child holds across runtimes",
-                "ordinary occupants",
-            ),
-            "runtime_occupancy": (
-                "counts only when its valid `runtime_id` matches that runtime",
-                "shared unknown occupants",
-            ),
-        },
-        "fixture": "unrelated active thread only; no ordinary-occupancy evidence and no same-target claim; lane eligible; real occupant still consumes capacity and real same-target claim still collides",
-    },
     "explicit_stop_request": {
         "sites": {
             "cycle_gate": ("Explicit current stop requests", "still end the loop"),
@@ -167,6 +157,25 @@ SCENARIOS = {
             "blocker_recovery": ("A user-only decision", "stay blocking outside this consultation", "explicit operator stop"),
         },
         "fixture": "missing authority or explicit operator stop; remain held without self-heal bypass",
+    },
+    "held_work_stays_out_of_selection": {
+        "sites": {
+            "held_filter": (
+                "scripts/cause_check.py held",
+                "removes every listed path from the open-plan and open-backlog candidate sets",
+                "skip reason `held`",
+                "never counts it as a failure",
+                "certification run printed `needs-operator:` is held the same way",
+                "before the coverage arm and before any lane selection",
+                "exit 3 or no final `OUTCOME:` line is a tool error",
+                "other lean work stays autonomous",
+            ),
+            "d1_execute": ("held-filtered candidate set", "a held plan is never picked", "a plan with `Resolution: lean` is not held for that reason alone", "D1 dispatches"),
+            "d2_author": ("held-filtered candidate set",),
+            "needs_operator_carve_out": ("`outcome_reason` `needs-operator`", "`consecutive_failures` is not incremented", "no failure credit and no progress credit", "`not ready: needs-operator:`", "`stand-down` and `covered-stand-down` win"),
+            "pre_step": ("`not ready: needs-operator:`", "runs no review round"),
+        },
+        "fixture": "five turns; one lean-resolved plan, one plan held by an unanswered question file, one plan held only by a needs-operator refusal that no question file names; D1 never picks either held plan; consecutive_failures stays 0; the lean-resolved plan is dispatched",
     },
     "missing_parent_carrier_capability": {
         "sites": {
@@ -258,15 +267,27 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
             "empty_eligible_queue": {"continue_loop", "cycle_gate", "d17"},
             "primary_quota_pause": {"d17", "d6"},
             "in_session_authoring_without_child_automation": {"d2_author", "continue_loop", "authoring_child_rearm"},
-            "unrelated_thread_without_guard_evidence": {"g1a_guard", "runtime_occupancy"},
             "explicit_stop_request": {"cycle_gate", "d17"},
             "user_only_blocker": {"blocker_recovery"},
             "missing_parent_carrier_capability": {"step_zero", "blocker_recovery", "cycle_gate"},
+            "held_work_stays_out_of_selection": {"held_filter", "d1_execute", "d2_author", "needs_operator_carve_out", "pre_step"},
         }
         self.assertEqual({name: set(row["sites"]) for name, row in SCENARIOS.items()}, expected_sites)
         for name in SCENARIOS:
             with self.subTest(scenario=name):
                 self._assert_scenario(name)
+
+    def test_held_work_stays_out_of_selection_and_earns_no_failure_credit(self) -> None:
+        self._assert_scenario("held_work_stays_out_of_selection")
+        # an ask condition of the cause pass is a user-only decision (it is never defaulted)
+        self.assertIn("an ask condition from the cause pass", BLOCKER_RECOVERY)
+        # the held skip reason reaches D1's fall-through, so an all-held plan queue falls to D2
+        self.assertIn("or held by the Step 1 held filter", D1_EXECUTE)
+        # the held filter runs before the coverage arm, so held work never reaches lane selection
+        self.assertLess(SURVEY_ARMS.index("- Held filter"), SURVEY_ARMS.index("- Plan coverage:"))
+        # the certification arm sends a needs-operator refusal to held, not to needs-recert
+        certification = bullet(SURVEY_ARMS, "- Certification:")
+        self.assertIn("marks the plan held, not needs-recert", certification)
 
     def test_missing_parent_carrier_capability_recovers_into_independent_lane_decision(self) -> None:
         self.assertIn("turn-start carrier re-arm", STEP_ZERO)
@@ -303,22 +324,7 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
 
 
 class MaintenanceD17GuardCompositionTest(unittest.TestCase):
-    """Compose real quota, admission, and rearm verdicts as D-17 inputs."""
-
-    def test_unrelated_thread_without_occupancy_evidence_keeps_lane_free(self) -> None:
-        scenario = SCENARIOS["unrelated_thread_without_guard_evidence"]
-        self.assertEqual(scenario["expected_outcome"], "eligible")
-        self.assertIn("active thread", scenario["fixture"])
-        self.assertIn("no ordinary-occupancy evidence", scenario["fixture"])
-        self.assertIn("no same-target claim", scenario["fixture"])
-        self.assertIn("real occupant still consumes capacity", scenario["fixture"])
-        self.assertIn("real same-target claim still collides", scenario["fixture"])
-        self._assert_scenario_for_guard_composition()
-
-    def _assert_scenario_for_guard_composition(self) -> None:
-        for site, tokens in SCENARIOS["unrelated_thread_without_guard_evidence"]["sites"].items():
-            for token in tokens:
-                self.assertIn(token, SITES[site], f"unrelated_thread_without_guard_evidence: {token!r} missing from {site}")
+    """Compose real quota and rearm verdicts as D-17 inputs."""
 
     def test_quota_headroom_and_wall_verdicts_feed_the_d17_loop(self) -> None:
         now = 1_000
@@ -368,56 +374,6 @@ class MaintenanceD17GuardCompositionTest(unittest.TestCase):
 
         self.assertEqual(decision, "continue")
         self.assertEqual(reasons, [])
-
-    def test_admission_verdicts_bind_disjoint_and_intersecting_picks(self) -> None:
-        disjoint = dispatch_admission.check_admission(
-            dispatch_admission.Candidate("plan-disjoint", ["docs/next.md"]),
-            [dispatch_admission.OutstandingRun("run-active", ["scripts/owned.py"])],
-        )
-        self.assertTrue(disjoint.admitted, disjoint.reason)
-        self.assertIsNone(disjoint.blocking_run_id)
-        admission_clause_by_verdict = {
-            True: ("Step 2 guards pass in their fixed order", CONTINUE_LOOP),
-            False: (
-                "When any leg does not hold, the turn stops at that boundary",
-                CONTINUE_LOOP,
-            ),
-        }
-        self.assertIn(*admission_clause_by_verdict[disjoint.admitted])
-
-        intersecting = dispatch_admission.check_admission(
-            dispatch_admission.Candidate("plan-overlap", ["docs/next.md", "scripts/owned.py"]),
-            [dispatch_admission.OutstandingRun("run-active", ["scripts/owned.py"])],
-        )
-        self.assertFalse(intersecting.admitted, intersecting.reason)
-        self.assertEqual(intersecting.blocking_run_id, "run-active")
-        self.assertEqual(intersecting.intersecting_paths, ["scripts/owned.py"])
-        self.assertIn(*admission_clause_by_verdict[intersecting.admitted])
-
-        conservative = dispatch_admission.check_admission(
-            dispatch_admission.Candidate("plan-underivable", ["docs/next.md"]),
-            [dispatch_admission.OutstandingRun("run-without-manifest", None)],
-        )
-        self.assertIs(conservative.admitted, False)
-        self.assertEqual(conservative.blocking_run_id, "run-without-manifest")
-        self.assertEqual(
-            conservative.reason,
-            "outstanding run run-without-manifest carries no done-setup manifest "
-            "from which to derive owned paths; treated as intersecting "
-            "(conservative verdict)",
-        )
-        self.assertIn(*admission_clause_by_verdict[conservative.admitted])
-
-        self.assertIn("check_admission", ADMISSION_CONTRACT)
-        self.assertIn("must be disjoint from every outstanding run's recorded owned-path set", ADMISSION_CONTRACT)
-        self.assertIn(
-            "with an empty recorded set or a source-less run taking the conservative verdict",
-            ADMISSION_CONTRACT,
-        )
-        self.assertIn("conservative verdict (treated as intersecting", ADMISSION_CONTRACT)
-        self.assertIn("Step 2 guards pass in their fixed order", CONTINUE_LOOP)
-        self.assertIn("When any leg does not hold, the turn stops at that boundary and records the failing leg", CONTINUE_LOOP)
-        self.assertIn("the execution lane (`G1e`) is free, and an open plan exists", D1_EXECUTE)
 
     def assert_rearm_parent_ok_fixture_is_loop_liveness_input(self, tmp_path) -> None:
         repo_root = tmp_path / "fixture-repository"

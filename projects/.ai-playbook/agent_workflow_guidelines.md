@@ -682,6 +682,7 @@ Applies to plans, RFCs, PR descriptions, BFF/API docs, Confluence pages, Slack d
 | eagle view / eagle's view | **high-level overview**, **bird's-eye view** (calendar titles, Slack, Confluence) |
 | ingress / egress (API metaphor) | **request path that accepts …**, **response that returns …** (or define in Terms if kept) |
 | blast radius | **compromise scope**, **impact of one leaked key** |
+| let the fleet quiet down (and similar run-report idioms) | **wait until the concurrently running sessions finish** |
 
 45.3. **Code vs docs split:** "wire format" and similar transport vocabulary are fine in `project-guidelines.md`, OpenAPI descriptions, and Java transport comments where the team already uses them. Do not use them in plan **Gist & Examples**, PR summaries, or BFF docs when a plain equivalent exists.
 

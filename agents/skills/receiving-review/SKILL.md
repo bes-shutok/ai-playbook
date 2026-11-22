@@ -11,7 +11,7 @@ Use this skill for **passive review**: evaluating, triaging, implementing, and r
 
 Do not use this skill to produce a fresh review of a PR or diff. Use `doing-code-review` for active review. For GitHub PR operations such as fetching review threads, replying to threads, and resolving bot threads, use the shared primitives in `github-pr-workflow`.
 
-Review findings are evidence to assess, not authorization to broaden the change's scope; findings outside the accepted scope become backlog items (see Backlog capture below) unless the user explicitly expands scope.
+Review findings are evidence to assess, not authorization to broaden the change's scope; findings outside the accepted scope are captured per **Backlog capture below** (only valid not-related findings get backlog items) unless the user explicitly expands scope.
 
 ## Overview
 
@@ -158,7 +158,7 @@ When a finding or feedback item targets documentation or comments (outdated doc,
 3. **Outdated (contradicts current code).** Decide the disposition explicitly:
    - Remove as obsolete when nothing depends on it.
    - Move to frozen docs as historical context when it records past decisions worth keeping (Layer 3 history per `doc-hierarchy` for company repos; the docs branch for gitignored agent docs). Leave a pointer when readers may search for it.
-   - Immutable context: when the finding is located in a Completed history artifact (post-freeze document; vocabulary per `doc-hierarchy` "Document states"), the artifact is immutable context, never fix material. Do not edit the artifact body; land the fix in the Living SOT as a pointer or successor entry, or as a successor (`superseded_by`) registry row in the ownership registry. The corruption override (ADR-0001 procedure per `doc-hierarchy` "Document states") remains the sole exception.
+   - Immutable context: when the finding is located in a Completed history artifact (post-freeze document; vocabulary per `doc-hierarchy` "Document states"), the artifact is immutable context, never fix material. Do not edit the artifact body; land the fix in the Living SOT as a pointer or successor entry. The corruption override (ADR-0001 procedure per `doc-hierarchy` "Document states") remains the sole exception.
    - Do not rewrite active documentation to describe old behavior as current.
 4. Run the evaluation with the documentation agent's phase 2 gates (`review-agents/documentation.md`); they apply ad hoc to the documents and comments named by the feedback, not only to diff prose.
 5. Reply in the thread with the chosen disposition (kept with reason, removed, or frozen) so the decision is auditable.
@@ -182,7 +182,7 @@ FOR multi-item feedback:
 
 Address every review finding by default, including Low and optional ones, whether the file is in the active change set or a cross-cutting/new subsystem path. Do not ask for confirmation before implementing Low findings; just verify, implement, test, and report. In a regenerating review-fix loop this default is bounded by **Fix-risk triage when fixes regenerate findings** below.
 
-During execute-plan Phase 3, two classes are backlog-by-default instead of fixed-inline; this bound supersedes **Class-exhaustive fixes for recurring classes** for these two classes only. A sibling-doc restatement means the rule's canonical home already states it correctly; a peer on a shipped doc surface converts to a pointer on the canonical home in the same pass, preferring a pointer over deletion when readers may search the old location, and only a non-shipped or legacy peer defers as one pointer-cleanup backlog item. A duplicate unit witness means another test demonstrably pins the invariant, named with evidence it fails when the invariant is violated; defer as one family-completeness backlog item, recording a reproduced failure of the pinning test against a violated-invariant mutation as verify-fix evidence before the backlog item is accepted; a pin that cannot be reproduced disqualifies the duplicate-witness class and the finding reverts to the fix-everything default. A same-pass pointer conversion mutates the digest and follows the normal fresh-targeted-review rule; the round ends when the following review is clean. A finding in these classes that is `blocking: true` follows the blocking re-evaluation procedure of **Fix-risk triage when fixes regenerate findings** (the severity-calibration Blocking decision procedure against the current digest), regardless of whether that section's operational trigger has fired, and is never silently backlogged. Everything else keeps the fix-everything default, including cheap Low findings.
+During execute-plan Phase 3, two classes are backlog-by-default (when not related; dropped when related, per Backlog admission) instead of fixed-inline; this bound supersedes **Class-exhaustive fixes for recurring classes** for these two classes only. A sibling-doc restatement means the rule's canonical home already states it correctly; a peer on a shipped doc surface converts to a pointer on the canonical home in the same pass, preferring a pointer over deletion when readers may search the old location, and only a non-shipped or legacy peer defers as one pointer-cleanup backlog item. A duplicate unit witness means another test demonstrably pins the invariant, named with evidence it fails when the invariant is violated; defer as one family-completeness backlog item, recording a reproduced failure of the pinning test against a violated-invariant mutation as verify-fix evidence before the backlog item is accepted; a pin that cannot be reproduced disqualifies the duplicate-witness class and the finding reverts to the fix-everything default. A same-pass pointer conversion mutates the digest and follows the normal fresh-targeted-review rule; the round ends when the following review is clean. A finding in these classes that is `blocking: true` follows the blocking re-evaluation procedure of **Fix-risk triage when fixes regenerate findings** (the severity-calibration Blocking decision procedure against the current digest), regardless of whether that section's operational trigger has fired, and is never silently backlogged. Both classes still pass **Backlog capture** (Backlog admission): a class finding related to the plan is dropped with `not important now` instead of deferred to a backlog item. Everything else keeps the fix-everything default, including cheap Low findings.
 
 For a fan-out on one cross-cutting rule, keep the existing consolidation rule in **Documentation and Comment Findings** and apply it in Phase 3 order: fix the canonical home first, then convert peers to pointers in the same pass or backlog the remaining peers as pointer cleanup; do not rewrite the full rule into every peer. The staging side (one fan-out finding naming the canonical home) is owned by `review-agents/review-panel-selection.md`.
 
@@ -199,7 +199,7 @@ SKIP only when one of these conditions holds:
 
 Ordinary (non-blocking) findings are recorded in the staging record or captured as backlog; a review loop never launches additional rounds to chase them to zero.
 
-At a configured round cap, reaching the cap alone does not ask for or authorize closure. Close through the cap-closure terminal shape only after an explicit operator choice; the shape is generic across project types, and unresolved blocking findings still prevent closure.
+At the review round cap, run the one final pass defined by the calling loop. Unresolved blocking findings after that pass are reported in the exit report, not folded again.
 
 Do **not** drop a finding that asks to strengthen `## Validation Commands` solely because the skill or implementation prose already states the obligation. Skill correctness and validation-gate coverage are separate surfaces (see `development_lessons.md` #186).
 
@@ -209,7 +209,7 @@ The Triage Decision Rule below still gates design-decision findings (architectur
 
 The exception does not authorize scope expansion. After the changed alternative receives a fresh review, ask before another change or review if the same blockers remain.
 
-Findings excluded under a SKIP condition or deferred by the user remain valid work unless the exclusion reason is invalidity (YAGNI, technically incorrect, false positive); capture those as backlog items per **Backlog capture for valid findings not fixed in scope** below.
+Findings excluded under a SKIP condition or deferred by the user remain valid work unless the exclusion reason is invalidity (YAGNI, technically incorrect, false positive); route them per **Backlog capture for valid findings not fixed in scope** below (a related finding is dropped with `not important now`; only a not-related one becomes a backlog item).
 
 ## Triage class (real vs formal)
 
@@ -217,11 +217,11 @@ Classify each finding real or formal per guidelines rule 68 before severity rank
 
 **Shared-skill consumer defects:** a backlog or finding that fixes shared skills (`plans`, `execute-plan`, `review-agents`, `receiving-review`, and siblings) so **consumer projects** that run those skills stop failing is **real**, even when the item lives in the personal skills repo and the skills repo's priority profile would otherwise treat similar hygiene as `formal-hardening`. Witnessed consumer failure (false-green done, missed door, Phase 3 vs external bot gap) is enough; do not reclassify as formal because the skills repo itself is a pet/personal profile.
 
-Routing: a formal finding under a profile whose `deferred_classes` includes `formal-hardening` (including the default profile, per guidelines rule 68) routes to **Backlog capture** with its class and a one-line deferral reason per the existing deferral-line convention, never folded at exit. Shared-skill consumer defects (previous paragraph) are never routed through that formal-hardening deferral.
+Routing: a formal finding under a profile whose `deferred_classes` includes `formal-hardening` (including the default profile, per guidelines rule 68) routes per **Backlog capture** (a related finding is dropped with `not important now`; a not-related one becomes an item with its class and a one-line deferral reason per the existing deferral-line convention), never folded at exit. Shared-skill consumer defects (previous paragraph) are never routed through that formal-hardening deferral.
 
 This section bounds **Default: address all findings regardless of severity** the same way the existing execute-plan Phase 3 two-class bound does in the section above. A blocking formal finding is never silently backlogged: it follows the blocking re-evaluation procedure of **Fix-risk triage when fixes regenerate findings**.
 
-Consultation rule (cross-profile dispositions): deferring a security or correctness finding on a company-profile project, or folding one on a personal-profile project, is surfaced to the user instead of decided silently (the company and personal classes are the confirmed `project_type` mapping per guidelines section 68 and the maintenance Project-class guard: company to company, pet to personal, a missing, invalid, or unconfirmed type to undeclared, which triggers neither consultation). In a non-interactive run, record it returned-for-ask per review-staging's receiving-review consumer row.
+Consultation rule (cross-profile dispositions): deferring a security or correctness finding on a company-profile project, or folding one on a personal-profile project, is surfaced to the user instead of decided silently (the company and personal classes are the confirmed `project_type` mapping per guidelines section 68 and the maintenance Project-class guard: company to company, pet to personal, a missing, invalid, or unconfirmed type to undeclared, which triggers neither consultation). In a non-interactive run, record it returned-for-ask (held `pending` until the user decides).
 
 ## Triage Decision Rule
 
@@ -360,7 +360,7 @@ A misplaced reply to a top-level PR Conversation comment is different: the exist
 When addressing review findings (staging triage or ad-hoc partner feedback):
 
 1. If a finding was already `fixed` / `done` and a later change **restores the prior behavior**, or the partner asks to **soften / undo** that fix, do **not** silently leave triage as `fixed`.
-2. Mark the finding triage appropriately (`dropped` or `deferred` with reason) and append a row to `### Soften watchlist` in the current (or newest) staging doc with status `open`, writing the row into both halves of the record pair in the same pass: the Markdown section row and the matching row in the staging doc's sidecar `soften_watchlist` array (an unmirrored write is the defect the parity arm refuses, and the mechanical gate that re-runs the validator after a triage update passes only when both halves agree).
+2. Mark the finding triage appropriately (`dropped` or `deferred` with reason) and add the finding to the round record's regression watchlist line with status `open`.
 3. Tell the partner the item is on the soften watchlist so the next `review-loop` / `doing-code-review` round must reaffirm or restage it.
 4. Commit messages that undo a review fix should say so explicitly (for example `Soften rN F12: …`) so later rounds can discover the revert from git history if the watchlist was missed.
 
@@ -371,28 +371,36 @@ When triaging findings from a `doing-code-review` staging doc (execute-plan Phas
 An orchestrated run may hand the pass a finding subset plus its allowed files; per-finding Fix and Triage semantics are unchanged, the subset worker does not edit the staging doc (the orchestrator merges triage outcomes) and does not commit.
 
 1. Update each finding **Status** (`done`, `drop`, `pending`, `deferred`) and matching **Triage** field per `review-staging` (`fixed`, `dropped`, `pending`, `deferred`).
-2. Recompute `## Review Statistics` → **Triage outcomes** per agent (Staged, Fixed, Dropped, Deferred, Pending). Do not rewrite synthesis tables (Panel, Discarded, Severity calibration).
-3. Update the matching `.stats.json` sidecar when present (required artifact per `review-staging`).
-4. When an authorizing rule directs a Blocking re-evaluation, apply the review-staging **Triage presentation freeze** (Severity and ordering) procedure.
-5. When a soften/revert applies, update `### Soften watchlist` in the same pass (status `open` until a later review reaffirms or restages), mirroring the row into both halves of the record pair in the same pass: the Markdown section row and the matching sidecar `soften_watchlist` array row.
-6. **Mechanical gate (after the triage update):** re-run the review-staging validator on the staging path so a malformed triage update (broken Triage outcomes, drifted sidecar) cannot be handed back to the orchestrator:
-   ```bash
-   VALIDATOR="${REVIEW_STAGING_VALIDATOR:-$HOME/.ai-playbook/scripts/validate_review_staging.py}"
-   python3 "$VALIDATOR" --hard "$STAGING_PATH"
-   ```
+2. When an authorizing rule directs a Blocking re-evaluation, apply the `review-staging` rule that severity groups keep their order and a finding moves only when its severity changes.
+3. When a soften/revert applies, add one row to the round record's regression watchlist line (finding, anchor, one-line reason, status `open` until a later review reaffirms or restages).
 
 This gives downstream analysis a ground-truth signal for which agents produce fix-worthy findings.
 
 ## Backlog capture for valid findings not fixed in scope
 
-Review-fix cycles exit on zero unresolved **blocking** findings, not zero findings. Every finding assessed **valid (worth fixing)** that is not fixed in the current work must leave a durable backlog item with all known details before the cycle is reported complete. Gitignored staging docs and chat reports are never the only record. Exception: a finding held `pending` for the fix-risk user decision (**Fix-risk triage when fixes regenerate findings**) is recorded as returned-for-ask per review-staging's receiving-review consumer row, not backlogged; once the user decides, apply this section to it (backlog if deferred, fix if directed).
+Review-fix cycles exit on zero unresolved **blocking** findings, not zero findings.
+
+**Backlog admission (operator direction, 2026-11-22):** only a valid finding that is **not related** to the current feature becomes a backlog item. A finding is **related** when its subject is a file, behavior, contract, or record that the current plan or change creates or modifies, or a defect the change introduced. A related valid finding has exactly two outcomes:
+
+1. **Fix** it in the same execution or planning run.
+2. **Discard** it: triage `dropped` with the reason `not important now`, recorded in the review record only.
+
+A related finding never becomes a backlog item, whatever the reason it is not fixed (size, risk, round cap, a "Medium+ only" or "no Lows" instruction). If it matters, it will recur as a witnessed incident and enter the backlog then.
+
+A related finding with `blocking: true` is never dropped as `not important now`: fix it, or take the blocking re-evaluation in **Fix-risk triage when fixes regenerate findings**, or stop for the user. The drop outcome applies only to non-blocking findings.
+
+Tie-break: a defect that already existed in a file the change touches is related only when the change makes it worse or depends on it; otherwise it is not related. Drift in another skill or consumer caused by this change is related.
+
+A **not-related** valid finding that is not fixed must leave a durable backlog item with all known details before the cycle is reported complete. Gitignored staging docs and chat reports are never the only record for those. Exception: a finding held `pending` for the fix-risk user decision (**Fix-risk triage when fixes regenerate findings**) is recorded as returned-for-ask (held `pending` until the user decides), not backlogged; once the user decides, apply this section to it.
 
 Scope: review findings, recorded in the repository that owns the finding (ownership resolution below); this section's destinations apply to findings this repository owns, and a foreign-origin finding records in its owning repository, never here by fallback. learn's skill-usage-issue capture (learn Step 1.8) reuses this item shape for skills-corpus defects in the skills repo's backlog home; the two sources are disjoint and neither owns the other's path. execute-plan's Phase 4 follow-up conversion composes this item shape outside the review-findings scope for still-viable follow-up leads a run names (the same disjointness carve-out the learn Step 1.8 entry carries).
 
-Capture an item when a valid finding ends triage as:
+Capture an item only when a valid, not-related finding ends triage as:
 
-- `deferred`: any severity, any deferral reason (scope, size, risk, user instruction such as "Medium+ only" or "no Lows")
-- `dropped` for **scope**: wrong branch for the fix, unrelated to the reviewed change, or excluded from the current work (but not drops for invalidity: false positive, YAGNI, technically incorrect)
+- `dropped` for **scope**: unrelated to the reviewed change (a defect that already existed in a surface the current work does not touch), or the wrong branch for the fix (but not drops for invalidity: false positive, YAGNI, technically incorrect)
+- `deferred` for a not-related finding: size, risk, or a user instruction deferred the fix, and the finding stays valid, so it gets its durable item (a related finding never ends triage as `deferred`)
+
+A related finding never ends triage as `deferred`; it is fixed or dropped with `not important now`, and no item is captured for it.
 
 Partner-declined fixes and softened reverts stay on the soften watchlist; do not duplicate them as backlog items unless the partner asks for a durable record.
 
@@ -400,35 +408,38 @@ Resolve the finding's owning repository before destination 1: the owning reposit
 
 Resolve destination 1 before consulting any later destination; a failed resolution never falls through. A missing `{backlog_dir}` key or missing directory is a bootstrap trigger: run a `bootstrap-ai-playbook` recovery pass to resolve or create the backlog home, and if it still does not resolve, stop and ask the user before recording anywhere else. In a non-interactive run, return that ask to the orchestrator per **Fix-risk triage when fixes regenerate findings**; do not resolve it by choosing a later destination.
 
-The mechanical second line of defense is `scripts/check_backlog_inbox_location.py`, run by this skill's backlog capture step (the demotion program moved the filing duty here; the done landing roster no longer carries the gate), which rejects files matching backlog-inbox filename shapes outside the backlog home, over both the tracked tree and untracked files inside the named hot dirs (the 2026-08-30 incident file was untracked).
+The mechanical second line of defense is `scripts/check_backlog_inbox_location.py`, run by this skill's backlog capture step (the demotion program moved the filing duty here), which rejects files matching backlog-inbox filename shapes outside the backlog home, over both the tracked tree and untracked files inside the named hot dirs (the 2026-08-30 incident file was untracked).
 
 Destination, in order:
 
-1. The owning repository's `{backlog_dir}` pre-plan file (key from that repository's `.ai-playbook/facts.md`; promote via the `plans` skill when scheduled; on completion fold disposition into `{plans_completed_dir}` and delete the file per `doc-hierarchy` and `plans`; do not keep per-item archives under `backlog_completed_dir`)
+1. The owning repository's `{backlog_dir}` pre-plan file (key from that repository's `.ai-playbook/facts.md`; promote via the `plans` skill when scheduled; close the item by deleting its file, see below)
 2. Module high-level tasks doc on module-split repos (per `doing-code-review` Step 5.1), only when project guidelines name an existing doc for that module; never create a new doc to hold backlog items.
 3. Project issue tracker via its workflow skill (for example `jira-workflow`) when the project tracks backlog there; external write, so create tickets only on explicit user request or standing pre-authorization
 4. No destination resolves: ask the user where to record; never silently fall back to chat, the staging doc, `docs/tmp/` (ephemeral), or a newly invented location such as `docs/maintenance/` (Layer 2 living ops, not a backlog inbox).
 
-Required content per item (`{backlog_dir}/YYYY-MM-DD-<slug>.md`; keep the Status/Workflow header lines so `plans`-skill promotion applies):
+Item file (`{backlog_dir}/YYYY-MM-DD-<slug>.md`, one file per item) opens with front matter, then the body:
 
-Prefer **one file per shared root cause or work-type theme** when several deferred findings will share one plan (for example typed ports, harness hygiene). Do not create a new micro-file when an open consolidated SOT already covers that work type; append a row to that SOT instead. When consolidating existing micro-items into a theme SOT (same session or same branch), merge content and **delete** the absorbed files in the same change set. Never leave `Status: Superseded` stubs that only point at the SOT.
+```
+---
+worth: yes | later | no
+reason: <one line naming the deciding fact; for later, name the unknown that would settle it>
+where: <path[:line] or unknown>
+added: <YYYY-MM-DD>
+seen: <N>
+level: symptom | mechanism | cause
+plan: <path>   # optional
+---
+```
 
-Each new or updated item still carries:
-- Problem statement with evidence: what is wrong and the observed or realistic consequence
-- Exact location: file path with line or anchor, or contract/doc section
-- Suggested fix, or the options considered when the fix is a design choice
-- Severity and source reference: staging doc path, round, finding id, capture hygiene check verdict
-- Why not fixed now: the scope boundary or decision, and who made it
-- Driving force: the primary force tag from the Backlog driving-force taxonomy, plus a secondary force when one exists
-- `Class:` the incident class at filing time, `fix-class` or `fence-class`. fix-class: the system behaved correctly (failed closed, refused, stalled) but lacked a sanctioned exit, over-refused on a false positive, or forced a manual workaround; default shape add the sanctioned exit, remove the false positive, or simplify the flow; default driving force maps from the plans simplicity or efficiency force through the Backlog taxonomy's mapping rule; acceptance names the block that disappears; a fix-class origin must not add refusal paths unless no exit or false-positive removal is possible. fence-class: a wrong result, corrupted state, or lost evidence; default shape a new refusal, gate, or fence; default driving force reliability in the Backlog taxonomy, or maintainability when the driving force is the plans code-quality tag (the plans closed set has no reliability, so such a plan declares code-quality); the origin must cite the completed failure it would have prevented (state left wrong, evidence lost), never a saved manual step or a stoppable block. This line is distinct from the `Origin class:` provenance line and never replaces it.
-- `Dedup probe:` the keyword search run over the open backlog corpus (item filenames plus Problem bodies), the nearest item(s) found, and either the distinction from each or an explicit merge recommendation
-- When the item fixes shared skills used by other repos: `Priority: critical` (or high) plus a `Consumer urgency:` line stating that consumer projects that run the skill need the fix, and that the skills-repo personal priority profile must not park or defer it as formal-hardening for the skills repo alone
-- Origin class: exactly one provenance value on every newly captured item, from the closed set: `Origin class: self-serving` (the failure or improvement was witnessed on the skills repo's own runtime; no consumer project is involved), `Origin class: consumer-feedback (company)` (witnessed in a company project that consumes these skills), or `Origin class: consumer-feedback (pet)` (witnessed in the owner's personal pet projects that consume these skills). Ordering semantics, next to the Consumer urgency rule above: at equal priority, consumer-feedback outranks self-serving, and the company/pet tag names which project family's priority profile (guidelines rule 68) applies when a shared-skill fix trades one consumer family against the other. A consumer-feedback item that also meets the Consumer urgency conditions carries both lines; the two lines compose (provenance plus never-profile-deferred), neither replaces the other.
-- Deferred findings whose subject is feature behavior (a code-only cleanup with no deferred behavior is not one): the item names the missing behavior in feature-oriented terms, not task-key-oriented, and states the recovery boundary with evidence: what current code or tests already recover, what remains unrecovered when the caller does not retry, who owns the retry or recovery, and the condition that makes the gap relevant; the same item records the SOT disposition: when a feature-level implementer SOT exists, the item is linked from that SOT; when none exists, the item records the no-SOT route explicitly and creates no backlink task.
+`seen:` is the number that `cause_check.py seen --repo <repo that owns the backlog home> <where path without :line>` (the `root-cause` skill defines Seen) prints; add `--exclude <item path>` when re-counting an existing item. It is 0 when `where:` is `unknown` or names no repo path, and it is the count at capture or at the last Recurrence entry. `level:` is the Level of the fix the item suggests. `where:` stays in the header, because later Seen counts find the row through it.
 
-Record drafting (advisory; the scaffold lesson, corpus lesson 346 in `docs/maintenance/development_lessons.md`): a session composing a captured backlog item, or another structured review record, drafts the record from the validator's scaffold mode when one ships, filling every generated placeholder, rather than hand-building it from an exemplar.
+The body states the problem with evidence: what is wrong, the observed or realistic consequence, the suggested fix or the options when the fix is a design choice, the source reference (staging doc path, round, finding id, capture hygiene check verdict), and why it is not fixed now. The body also carries **Why it keeps happening**: the why chain of the `root-cause` skill (symptom, mechanism, why the mechanism produces this class of problem). One line is valid, and `none: mechanical change` is a valid chain. One file covers one root cause; when an existing item already covers the cause, add the evidence to that file. Do not create a micro-file for it.
 
-Capture sources: review-fix cycles and execute-plan Step 1.2b intermediate task reviews; both record the Driving force line on every captured item. learn Step 1.8 skill-usage captures in the skills repo follow the same Consumer urgency rule when the defect harms consumer runs. execute-plan's Phase 4 follow-up conversion is the third capture source and the first non-finding one: it composes this item shape for still-viable follow-up leads a run's own outputs name, provider-side by reference.
+**Recurrence rule:** when Seen is 3 or more for the item's `where:` path, do not file a new symptom row. Append a dated `## Recurrence (YYYY-MM-DD)` entry to the open row whose `where:` is that path and whose cause the finding shares, refreshing that row's `seen:` (and raising its `level:` only when the entry shows a deeper link). When no such open row exists, file one row at cause level (`level: cause`). The cause pass (`root-cause` skill) decides later whether the operator must be asked.
+
+An item is closed by deleting its file in the commit that fixes it or decides against it. There is no `Status:` line and no move to a `completed`, `rejected`, or `deferred` folder (those folders are frozen history). `scripts/backlog_list.py` lists the items and re-checks each `where` anchor; an item whose anchor no longer resolves is reported as stale, not as work.
+
+Capture sources: review-fix cycles and execute-plan Step 1.2b intermediate task reviews; learn Step 1.8 skill-usage captures use the same item shape. execute-plan's Phase 4 follow-up conversion is the third capture source and the first non-finding one: it composes this item shape for still-viable follow-up leads a run's own outputs name, provider-side by reference.
 
 Before capture, run the capture hygiene check on the uncommitted draft. Key visibility to its receiving repository (normally the finding's owner, but this repository for the record-here and step 5 sanitized-lesson arms). Resolve visibility from the destination's `.ai-playbook/facts.md` and documentation; if unclear, ask the user. Only a destination that is both private and the finding's owner skips scanning; `artifact_visibility = "private"` is case-insensitive, and company destinations may resolve as private from their own documentation. For a foreign-origin item sent to a shared repository, run the scan and apply step 5's scrub even if that repository is private. Record exactly `capture hygiene: scan not applicable (private owning repository)` only for an item recorded in its own private repository, keep its project-specific identifiers (ticket prefixes and package paths are actionable there), and never record a pass verdict. Public, shared, unrecognized, malformed, or unresolved destination visibility runs the scan branch as written:
 
@@ -440,13 +451,11 @@ Before capture, run the capture hygiene check on the uncommitted draft. Key visi
 
 Record the backlog item path on the finding (Analysis section or triage log) so later rounds and downstream analysis can find it.
 
-The capture write carries a same-turn commit duty (the investigate log's standing rule, generalized to all backlog captures): every backlog-file write is committed in the same turn that performs it, and a capture left uncommitted at turn end records a parked recovery note naming the file path, so nothing finished sits silently in a working tree. Witness: the 2026-09-29 app-restart kill stranded two finished, uncommitted backlog captures for 13 hours until a human landed them (ee0b2e15).
-
-The `Recurrence:` lifecycle note extends a captured row past capture time: when the incident class the row records is witnessed again, append one line per witnessed recurrence event to the row, with the line shape `Recurrence: <YYYY-MM-DD> <witness pointer>`, where the witness pointer names a durable record of the event (a session record, a stand-down report, or a memory entry path), never session chat text. The session that witnesses the recurrence writes the line as one targeted append under the same-turn commit duty above, and only while the covering plan header's `Executed:` field is not a literal `yes (<recorded tip>)` (the Executed-field dispatch input's field semantics: a missing field reads pending); a recurrence witnessed while that field reads the executed literal routes to a new backlog capture instead, never a row note. The note's reader is the execution pick's promotion input, the `D1` bullet's recurrence-note promotion in `agents/skills/maintenance/decisions.md`.
+The capture write carries a same-turn commit duty (the investigate log's standing rule, generalized to all backlog captures): every backlog-file write is committed in the same turn that performs it, on the capture run's own task branch in its own worktree (never in the primary checkout), and the branch lands with `land_squash.sh` (the done skill's Step 3). A capture left uncommitted at turn end records a parked recovery note naming the file path, so nothing finished sits silently in a working tree.
 
 ### Backlog driving-force taxonomy
 
-Every captured item declares its Driving force from this closed set.
+Plans map their driving force onto this closed set.
 
 - security: vulnerabilities, authorization or injection gaps
 - performance: run-time speed, latency, throughput
@@ -507,31 +516,29 @@ Classify each remaining finding and record the class next to it:
 Then decide fix vs backlog per finding:
 
 1. **Prefer additive fail-closed fixes.** A guard that rejects previously mishandled input has a near-zero regression surface. A structural rework of the same site has a larger one; do not choose it late in a regenerating loop.
-2. **Refuse further surgery on a regressing component family.** Once fixes to one component family have themselves regressed in consecutive rounds, do not attempt another structural change there in this run. Prefer the **Invariant closure** path above when the family needs a contract door; otherwise fix a live blocking defect only with the minimal additive change and backlog the rest with the regression chain recorded.
-3. **Fail-closed defects on rule-violating input are backlog material**, not fix material: when a validator or tool correctly rejects input that violates its documented contract, the residual defect is hardening, not a live bug.
+2. **Refuse further surgery on a regressing component family.** Once fixes to one component family have themselves regressed in consecutive rounds, do not attempt another structural change there in this run. Prefer the **Invariant closure** path above when the family needs a contract door; otherwise fix a live blocking defect only with the minimal additive change and drop the rest with `not important now`, recording the regression chain in the review record.
+3. **Fail-closed defects on rule-violating input are not fix material**: when a validator or tool correctly rejects input that violates its documented contract, the residual defect is hardening, not a live bug; drop it with `not important now`.
 4. **Flag the fix scope for the orchestrator's focused targeted review**: record which findings were fixed and which workers' domains the fixes touched, so the orchestrator can compose the focused round per `review-panel-selection.md` (Targeted follow-ups); the triage agent does not launch review rounds.
 
-Report the classification and the fix-vs-backlog decision per finding. Findings backlogged under rules 2-3 are valid unfixed work and get durable backlog items per **Backlog capture**.
+Report the classification and the fix-vs-drop decision per finding. A finding dropped under rules 2-3 gets no backlog item only when it is related to the current work under the admission tie-break above; a rules-2/3 drop of a not-related defect still leaves its durable backlog item (**Backlog capture**, Backlog admission).
 
-This section also bounds the **Triage Decision Rule**: a Critical, High, or Medium finding moved to backlog under rules 2-3 is presented to the user when the session is interactive; in a non-interactive run, a non-blocking finding held for the fix-risk ask is discharged by recording the fix-risk rationale and returned-for-ask marker per review-staging's receiving-review consumer row, after which the loop may continue and the recorded question is surfaced in the loop exit report (the authorized discharge per `execute-plan` Step 3.3 verification gate item 6 and `review-loop` orchestration rule 4; surfaced per `execute-plan` Step 3.5 and `review-loop` exit criteria), while a finding that must stay blocking is never discharged by recording and takes the stop-for-direction path stated later in this paragraph. Once the user decides on a surfaced returned-for-ask question after loop exit, the exit report's decision converts the finding through this section's normal rules (backlog item or fix). When the executing agent lacks direct user access, it does not perform the ask itself: it returns the presentation or stop-for-direction question to its orchestrator (a discharged non-blocking ask needs no return when the top-level run is non-interactive; in an interactive run, return the recorded question to the orchestrator so it can perform the fix-risk ask), or, when it is the top-level loop agent of a non-interactive run, it applies the stop for user direction stated later in this paragraph; until answered, the finding stays `pending` and is recorded as returned-for-ask per review-staging's receiving-review consumer row. When the answer arrives, the orchestrator applies **Staging doc triage outcomes** to the held finding before the next round. A finding with `blocking: true` that triage moves to backlog under rules 2-3 has blocking re-evaluated per review-staging **Severity and ordering** (Triage presentation freeze): apply the severity-calibration **Blocking decision procedure** to the current digest, and flip to `blocking: false` only when leaving the finding unresolved no longer creates concrete risk; a finding that still meets a blocking condition must stay blocking and takes the stop for user direction stated later in this paragraph. The Triage outcomes counts change only through the finding's disposition (deferred when backlogged), never through the blocking flag itself. A blocking finding that must stay blocking, including a rule-3 hardening defect, is fix material via the minimal additive change or a user decision, never silent backlog; with neither path available in a non-interactive run, the loop stops for user direction rather than exiting or silently backlogging.
+This section also bounds the **Triage Decision Rule**: a Critical, High, or Medium finding dropped under rules 2-3 is presented to the user when the session is interactive; a question returned for ask is relayed to the user when the loop stops (per `execute-plan` `phase-3-review.md` Step 3.5 and the `review-loop` exit report), while a finding that must stay blocking is never discharged by recording and takes the stop-for-direction path stated later in this paragraph. Once the user decides on a surfaced returned-for-ask question after loop exit, the exit report's decision converts the finding through this section's normal rules (fix, drop when related, or backlog item when not related). When the executing agent lacks direct user access, it does not perform the ask itself: it returns the presentation or stop-for-direction question to its orchestrator, or, when it is the top-level loop agent of a non-interactive run, it applies the stop for user direction stated later in this paragraph; until answered, the finding stays `pending` and is recorded as returned-for-ask. When the answer arrives, the orchestrator applies this section's normal rules to the held finding before the next round. A dropped finding with `blocking: true` has blocking re-evaluated against the current digest before the drop stands: flip to `blocking: false` only when leaving the finding unresolved no longer creates concrete risk; a finding that still meets a blocking condition must stay blocking and takes the stop for user direction stated later in this paragraph. A blocking finding that must stay blocking, including a rule-3 hardening defect, is fix material via the minimal additive change or a user decision, never a silent drop; with neither path available in a non-interactive run, the loop stops for user direction rather than exiting.
 
 ## Integration Points
 
 ### With `bootstrap-ai-playbook` skill
-Provider for `{plans_dir}` when saving grouped fix tasks and for `{backlog_dir}` / `{backlog_completed_dir}` during **Backlog capture**; the recovery rerun resolves or creates the backlog home when the keys are missing, in the owning repository when the ownership resolution selected a foreign home. Read path keys from `.ai-playbook/facts.md` (see `using-skills` Step 0).
+Provider for `{plans_dir}` when saving grouped fix tasks and for `{backlog_dir}` during **Backlog capture**; the recovery rerun resolves or creates the backlog home when the keys are missing, in the owning repository when the ownership resolution selected a foreign home. Read path keys from `.ai-playbook/facts.md` (see `using-skills` Step 0).
 
 ### With `review-staging` skill
-Triage updates **Triage outcomes** and finding **Triage** fields; preserves immutable synthesis statistics from the review pass. The triage update ends with a `--hard` validator gate (final step of **Staging doc triage outcomes**) before the staging doc is handed back to the orchestrator.
+Triage updates each finding's **Triage** field in the record.
 
 ### With `doc-hierarchy` + `plans` skills (backlog lifecycle)
-**Backlog capture** items written under `{backlog_dir}` use the `doc-hierarchy` pre-plan backlog format; promotion to a plan and completion disposal (fold into completed plan, then delete) follow those skills, not this one. When a decision rejects the work outright (a decision against doing it, not a deferral), route the item to the backlog `rejected/` archive through those same skills: record the decision inline as `Status: rejected (YYYY-MM-DD; reason)`, preserve the full body content, and append one ownership-registry row with `state: rejected`, the rejection date, and the reason.
-
-The Backlog capture `Class:` line is consumed directly by learn Step 1.8 filing and plans authoring, and read directly by review-plan's Declaration findings paragraph: the contradiction routing checks arm shaping against this line and the escalation cites this convention for fix-class; plans prices the declared Outcome line built from it.
+**Backlog capture** items written under `{backlog_dir}` use the `doc-hierarchy` pre-plan backlog format; promotion to a plan follows those skills, not this one. An item is closed by deleting its file, including when a decision rejects the work.
 
 ### With `execute-plan` skill
 Invoked as a sub-agent between review rounds. Input is the staging doc from `doing-code-review`. Triage is authoritative for exit: implement valid fixes, mark `drop` or `done`, and leave only validated unresolved issues at `pending`. The orchestrator counts unresolved findings with `blocking: true`, not severity alone. Accepted fixes identify every owning or affected worker for the targeted follow-up. Phase 3 Hard Gate 23 applies **Fix-risk triage when fixes regenerate findings** before further folding; the focused verification round's worker composition follows `review-panel-selection.md`.
 
-The Step 1.2b intermediate task review is a second consumer; execute-plan Step 1.2b defines the pass (changed context, worker selection, and record). This skill contributes **Backlog capture** and the Driving force line for off-plan findings; repository-file captured items ride the task boundary commit; an external or non-tracked destination records its exception on the task's `inter_review` line. execute-plan's Phase 4 follow-up conversion is a further consumer of **Backlog capture** (the third Capture sources entry, its first non-finding one), composing the item shape for follow-up leads by reference.
+The Step 1.2b intermediate task review is a second consumer; execute-plan Step 1.2b defines the pass (changed context, worker selection, and record). This skill contributes **Backlog capture** for off-plan findings; repository-file captured items ride the task boundary commit; an external or non-tracked destination records its exception on the task's `inter_review` line. execute-plan's Phase 4 follow-up conversion is a further consumer of **Backlog capture** (the third Capture sources entry, its first non-finding one), composing the item shape for follow-up leads by reference.
 
 ### With `done` skill
 Done is the gate consumer for the review-thread marker this skill writes: it gates its run on the closure state that marker records before reporting completion. Marker format, session identity, and the idempotent-reply duties above stay owned by this skill; the consuming step's mechanics are done's.
@@ -540,7 +547,7 @@ Done is the gate consumer for the review-thread marker this skill writes: it gat
 Orchestration rule 4 applies **Fix-risk triage when fixes regenerate findings** in a regenerating loop; the triage classes and fix-vs-backlog decisions feed its exit report and **Backlog capture** tally. The loop's triage step applies **Triage class (real vs formal)** before the fix-vs-defer decision.
 
 ### With `maintenance` skill
-The maintenance survey resolves each open backlog item's profile and class per **Triage class (real vs formal)** (profile per guidelines rule 68), records the class in its survey output, and groups plan families profile-aware. This skill owns the per-finding classification and the cross-profile consultation procedure. The Step 7 measurement-rider filing and the Step 1 audit consult's new-item duty follow **Backlog capture** required content, including the `Origin class:` line.
+The maintenance survey resolves each backlog item's profile and class per **Triage class (real vs formal)** (profile per guidelines rule 68), records the class in its survey output, and groups plan families profile-aware. This skill owns the per-finding classification and the cross-profile consultation procedure. The Step 7 measurement-rider filing and the Step 1 audit consult's new-item duty follow **Backlog capture**.
 
 ### With `review-reconciliation` skill
 Use reconciliation for recurring-root, contradictory-artifact, or evidence-ownership analysis. This skill retains fix-vs-backlog triage and does not treat reconciliation's artifact changes as independently reviewed; the original review orchestrator must run the next fresh round.

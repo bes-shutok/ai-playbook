@@ -99,8 +99,7 @@ LIVE_CHILD_HORIZON = timedelta(hours=6)
 
 # Recognition literals, mirrored from the pinned source of record:
 # agents/skills/maintenance/zcode.md ("Recurring automation recipe"). This
-# script mirrors, never edits, them; scripts/check_maintenance_pins.sh
-# freezes the originals.
+# script mirrors, never edits, them.
 RECOGNITION_TITLE = "Maintenance scheduler turn"
 RECOGNITION_PROMPT_OPENING = "You are the maintenance scheduler for the repository at"
 

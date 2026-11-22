@@ -24,9 +24,9 @@ Use exactly one primary tag per finding. Map checklist items below to these tags
 | `yagni:` | Abstraction with one implementation, config nobody sets, layer with one caller | Inline or defer until second use |
 | `shrink:` | Same behavior, fewer lines | Show the shorter form |
 
-### Canonical Pattern IDs (sidecar)
+### Canonical Pattern IDs
 
-The `tag:` prefixes above are presentation text in finding bodies, never Pattern IDs. Map each finding's body tag to its canonical sidecar Pattern ID (and Markdown `- **Pattern**:` bullet):
+The `tag:` prefixes above are presentation text in finding bodies, never Pattern IDs. Map each finding's body tag to its canonical Pattern ID (the Markdown `- **Pattern**:` bullet):
 
 | Body tag | Canonical Pattern ID |
 |----------|----------------------|

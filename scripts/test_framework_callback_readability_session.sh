@@ -65,8 +65,7 @@ validate_session_evidence() {
     projects/.ai-playbook/java_guidelines.md \
     projects/.ai-playbook/kotlin_guidelines.md \
     agents/skills/review-agents/quality.md \
-    agents/skills/review-agents/review-panel-selection.md \
-    scripts/machinery_registry.json
+    agents/skills/review-agents/review-panel-selection.md
   bash "$repo_root/scripts/check-no-em-dash.sh" file "$manifest" "$execution_log"
   printf '%s\n' 'session evidence checks: ok'
 }

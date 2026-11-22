@@ -94,7 +94,7 @@ Guards, in order:
    - `untagged` / `invalid-family`: the tagging/adoption workflow applies - classify the listed `UL#N` via learn/generalize, OR run `lessons.py adopt --tag-unclassified <user_corpus>` manually, then re-run `learn`.
    - `multiple-tags`: classify the lesson first, then remove the competing family tags so exactly one `**Principle:** Family X` line remains outside fenced blocks, then re-run the validator.
 
-**Block propagation (r4 Medium 4):** `learn` is invoked by `done` Step 1 as a SKILL (a sub-procedure, not a subprocess whose exit code `done` checks). "Step 6.6 blocks (exit 1)" therefore means the `learn` skill returns `blocked` to its caller; `done` Step 1 treats a blocked `learn` as a Step-1 failure (does NOT proceed to Step 2 commit) and falls through to `done`'s Step 6 lock-release. The operator fixes the user corpus out-of-band before the next `done`. A standalone `learn` (not under `done`) must NOT trigger `lessons.py adopt`.
+**Block propagation (r4 Medium 4):** `learn` is invoked by `done` Step 1 as a SKILL (a sub-procedure, not a subprocess whose exit code `done` checks). "Step 6.6 blocks (exit 1)" therefore means the `learn` skill returns `blocked` to its caller; `done` Step 1 treats a blocked `learn` as a Step-1 failure (does NOT proceed to Step 2 commit). The operator fixes the user corpus out-of-band before the next `done`. A standalone `learn` (not under `done`) must NOT trigger `lessons.py adopt`.
 
 **Strictness trade:** a `learn` in any project blocks on a user-corpus violation because the user chose strict user-level. The corpus is single-user-local, so a block means "fix the user corpus", not "fix this repo". This is intentional: one strict corpus enforces the tag invariant across every project's `learn` run.
 

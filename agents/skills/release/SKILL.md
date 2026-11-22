@@ -188,8 +188,7 @@ if [ -z "${RELEASE_GROUPS_FILE:-}" ]; then
   fi
   exit 1
 fi
-# Re-print the lock exports to the chat context exactly as done Step 0 item 2
-# does: the final shell call runs with a fresh environment and re-exports both
+# Re-print the lock exports to the chat context: the final shell call runs with a fresh environment and re-exports both
 # values from this output for the release step.
 printf 'export DONE_LOCK_DIR=%q\n' "$DONE_LOCK_DIR"
 printf 'export DONE_LOCK_TOKEN=%q\n' "$DONE_LOCK_TOKEN"
@@ -347,7 +346,7 @@ Then report the summary to the user, in this order:
 ## Integration Points
 
 ### With `done` skill
-The per-worktree done lock serializes a release run exactly as it serializes a done run: the authoring step acquires it (label `release-<date>`) and the final shell call releases it on every exit path, as done Steps 0 and 6 do. Commit ownership is one sentence: done (with learn's, docs-branch's, and release's own notes commit excepted) owns all other commit flows. A release run commits only its own CHANGELOG notes commit and performs its own publish; it never runs the done workflow, and a done run stays out of the checkout for the duration of the release.
+The per-worktree done lock serializes a release run exactly as it serializes a done run: the authoring step acquires it (label `release-<date>`) and the final shell call releases it on every exit path. Commit ownership is one sentence: done (with learn's, docs-branch's, and release's own notes commit excepted) owns all other commit flows. A release run commits only its own CHANGELOG notes commit and performs its own publish; it never runs the done workflow, and a done run stays out of the checkout for the duration of the release.
 
 ## Privacy gate
 

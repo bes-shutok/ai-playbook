@@ -5,7 +5,7 @@ description: "Author one implementation plan whose ordered tasks map to a linear
 
 # Plan Stack
 
-Use this skill when the user wants one plan to drive a linear series of pull requests, with each task independently reviewable and buildable alongside its ancestors. This skill defines the stack-specific plan shape; the `plans` skill owns requirements discovery, confirmation, review, authoring claims, validation, and archival.
+Use this skill when the user wants one plan to drive a linear series of pull requests, with each task independently reviewable and buildable alongside its ancestors. This skill defines the stack-specific plan shape; the `plans` skill owns requirements discovery, confirmation, review, the `plan/<slug>` branch claim, validation, and archival.
 
 ## Authoring contract
 

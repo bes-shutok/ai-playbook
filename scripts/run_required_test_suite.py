@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import asyncio
+import contextvars
 import copy
 import hashlib
 import importlib.util
@@ -18,6 +19,7 @@ import json
 import os
 import re
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -37,6 +39,116 @@ DEFAULT_CLEANUP_GRACE = 2.0
 MAX_WORKERS = 8
 PYTEST_BATCH_SIZE = 16
 SAFE_METHOD_BATCHES_PER_WORKER = 1
+
+
+# Spawn-time descendant registration. Suite code declares each detached
+# descendant at spawn time through the public helper below. Workers append
+# one JSONL line per registration to their own pid-named file under the
+# run-scoped registration directory, which the coordinator creates at suite
+# bootstrap and removes in its run-down finally; each cleanup path extends
+# its kill set from those recorded registrations only (the worker consult
+# runs before the snapshot-error early return; the coordinator consult runs
+# on every _cleanup_process branch). Under plain pytest the
+# directory is never advertised and the helper stays a recorded no-op.
+REGISTRATION_DIR_ENV = "AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR"
+_registration_dir_var: contextvars.ContextVar[Path | None] = contextvars.ContextVar(
+    "required_suite_registration_dir", default=None,
+)
+
+
+def _advertised_registration_path(worker_pid: int) -> Path | None:
+    """The worker-side registration file: the directory comes from the child environment."""
+    value = os.environ.get(REGISTRATION_DIR_ENV)
+    return Path(value) / f"{worker_pid}.jsonl" if value else None
+
+
+def _coordinator_registration_path(worker_pid: int) -> Path | None:
+    """The coordinator-side registration file: the directory comes from the owning suite."""
+    directory = _registration_dir_var.get()
+    return directory / f"{worker_pid}.jsonl" if directory is not None else None
+
+
+def _read_registered_groups(path: Path | None) -> set[int]:
+    """Registered descendant groups from one worker's JSONL file.
+
+    Blank, torn, or malformed lines left by a write interrupted by a kill are
+    skipped; dead groups pass through unchanged and are dropped by the
+    existing kill verification without error. A pgid since reused by an
+    unrelated live group is indistinguishable at pgid granularity and is
+    terminated like the pre-existing snapshot kill set (the priced residual,
+    see the revival decision record).
+    """
+    if path is None:
+        return set()
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    groups: set[int] = set()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            record = json.loads(stripped)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        group = record.get("pgid")
+        if isinstance(group, int) and not isinstance(group, bool) and group > 0:
+            groups.add(group)
+    return groups
+
+
+def register_spawned_descendant(pid: int) -> dict[str, Any]:
+    """Record one spawned detached descendant for runner-contained cleanup.
+
+    Suite code calls this once per detached spawn. Under the runner the child
+    environment advertises the run-scoped registration directory, and the call
+    appends one JSONL line recording the spawned pid and its resolved process
+    group to the caller's pid-named file there. Containment covers calls made
+    directly in a runner-spawned worker: only the worker's own pid-named file
+    is consulted at cleanup, so a call from any other process that inherited
+    the advertised directory returns a success receipt whose record no consult
+    reads (priced residual, see the revival decision record). Without the
+    advertised directory (plain pytest) the call is a recorded no-op; note the
+    environment itself is inherited, so plain children spawned under a worker
+    still see it. The call raises ValueError when the pid is not alive or
+    resolves to the caller's own process group; a live parent or sibling pid
+    is accepted and extends the kill set at cleanup, so only register pids of
+    your own detached spawns.
+    """
+    path = _advertised_registration_path(os.getpid())
+    if path is None:
+        return {"registered": False, "reason": "registration directory is not advertised"}
+    try:
+        group = os.getpgid(pid)
+    except ProcessLookupError:
+        raise ValueError(f"register_spawned_descendant: pid {pid} is not alive") from None
+    except OSError as exc:
+        raise ValueError(
+            f"register_spawned_descendant: cannot resolve the process group of pid {pid}: {exc}"
+        ) from exc
+    try:
+        own_group = os.getpgid(0)
+    except OSError:
+        own_group = None
+    if own_group is not None and group == own_group:
+        raise ValueError(
+            f"register_spawned_descendant: pid {pid} resolves to the caller's own process "
+            f"group {group}; only detached descendants in their own process group may be registered"
+        )
+    record = {"pid": pid, "pgid": group, "registered_at": time.time()}
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        payload = (json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        written = 0
+        while written < len(payload):
+            written += os.write(descriptor, payload[written:])
+    finally:
+        os.close(descriptor)
+    return {"registered": True, "pid": pid, "pgid": group, "file": str(path)}
 
 
 def _sha256(path: Path) -> str:
@@ -921,6 +1033,12 @@ def _cleanup_worker_descendants(grace: float) -> str | None:
         retry_budget = min(snapshot_budget, max(0.0, deadline - time.monotonic() - verify_reserve))
         if retry_budget > 0:
             groups, error = _worker_process_groups(os.getpid(), timeout=retry_budget)
+    # Spawn-time registrations join the kill set even when the tree snapshot
+    # finds nothing: a reparented registered descendant is invisible to the
+    # live parent chain. On a snapshot error this union is read but not killed
+    # here; the coordinator consult backstops it. Unregistered groups stay
+    # outside the kill set.
+    groups |= _read_registered_groups(_advertised_registration_path(os.getpid()))
     if error or not groups:
         return error
     for group in groups:
@@ -1237,6 +1355,13 @@ class RequiredTestSuiteRunner:
         env["PYTEST_ADDOPTS"] = ""
         env.pop("PYTEST_PLUGINS", None)
         env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+        # Advertise this suite's registration directory to the worker. The
+        # spawned pid is not known until after launch, so the child
+        # environment carries the run-scoped directory and the worker resolves
+        # its own pid-named registration file from it (register_spawned_descendant).
+        registration_directory = _registration_dir_var.get()
+        if registration_directory is not None:
+            env[REGISTRATION_DIR_ENV] = str(registration_directory)
         return env
 
     def _inventory(self) -> tuple[list[Path], str, dict[str, str]]:
@@ -1388,6 +1513,11 @@ class RequiredTestSuiteRunner:
                 )
             if snapshot_error:
                 cleanup_note = snapshot_error
+        # Registered descendants join the termination set on every cleanup
+        # branch: the worker's pid-named on-disk registration file under this
+        # run's registration directory survives even a SIGKilled worker, so
+        # its registered spawns are still contained here.
+        groups |= _read_registered_groups(_coordinator_registration_path(process.pid))
         for group in groups:
             try:
                 os.killpg(group, signal.SIGTERM)
@@ -1671,6 +1801,7 @@ class RequiredTestSuiteRunner:
             return self._cancelled_suite(path, queued_at, classification, evidence)
         started_at = time.monotonic()
         source_deadline = min(started_at + self.per_script_timeout, self.global_deadline - self.report_reserve)
+        registration_directory: Path | None = None
         suite: dict[str, Any] = {
             "source_suite": relative, "scheduling_class": classification,
             "scheduling_evidence": evidence, "source_sha256": _sha256(path),
@@ -1688,6 +1819,11 @@ class RequiredTestSuiteRunner:
             },
         }
         try:
+            # Bootstrap the per-run-unique registration directory before any
+            # worker of this suite can spawn; the run-down finally removes it
+            # after the semaphore and gate releases, in their existing order.
+            registration_directory = Path(tempfile.mkdtemp(prefix="required-suite-registrations-"))
+            _registration_dir_var.set(registration_directory)
             if self.cancelled.is_set():
                 suite["outcome"] = self.cancel_reason or "cancelled"
                 return suite
@@ -1861,6 +1997,8 @@ class RequiredTestSuiteRunner:
             suite["report_complete"] = True
             await self.gate.release(serial)
             self.suite_semaphore.release()
+            if registration_directory is not None:
+                shutil.rmtree(registration_directory, ignore_errors=True)
 
     def _cancelled_shard(self, path: Path, shard: dict[str, Any], classification: str,
                          evidence: dict[str, list[str]]) -> dict[str, Any]:

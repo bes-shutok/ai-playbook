@@ -59,7 +59,7 @@ Read path keys from the opening TOML block in `.ai-playbook/facts.md` (see `usin
 |-----|------|----------------------------------|
 | `{rfcs_dir}` | Canonical **Design RFC** files (history, flat) | `docs/history/feature-notes/` |
 | `{proposals_dir}` | Pre-canonical RFC **drafts** only (optional) | `docs/history/feature-notes/proposals/` or legacy `docs/proposals/` |
-| `{reviews_dir}` | RFC review staging docs and `.stats.json` sidecars | `.ai-playbook/reviews/` |
+| `{reviews_dir}` | RFC review records | `.ai-playbook/reviews/` |
 | `{tmp_dir}` | Session scratch (not review staging) | `docs/tmp/` |
 
 **Save location rules:**
@@ -157,7 +157,7 @@ Read `references/rfc-sections.md` for the full section template. Summary:
 
 **Edit mode (mandatory):** Before changing an existing RFC, read this skill and `references/rfc-sections.md`, then run the **writeability preflight** below, then run the **Editing checklist** in `rfc-sections.md` before presenting the update.
 
-**Writeability preflight (mandatory, before the editing checklist):** before changing an existing RFC, resolve the document's writeability by running the validator's read-only check-writes mode with a body-edit change letter for the path (or, when the validator is absent, by reading the registry row's state and audit note directly - the gate's own fail-open semantics). An editable living RFC proceeds to the editing checklist. A body frozen with a registered successor routes to that successor document (or the closure-transition rules) instead of a body edit. When project guidance names the document active while the validator blocks body writes, the session records the conflict and routes it through an explicit policy decision before any edit or content move, recording the conflict in the session log.
+**Writeability preflight (before the editing checklist):** before changing an existing RFC, check whether it is a frozen Completed history artifact per `doc-hierarchy` "Document states". An editable living RFC proceeds to the editing checklist. A frozen body routes to its successor document (or the closure-transition rules) instead of a body edit.
 
 **Diagrams:** if any edited §4 flow meets a complexity trigger (≥3 decision branches, concurrent actors racing on shared state, or a cross-trust-boundary handoff), ensure a fenced Mermaid diagram exists under that flow or the §3 N/A one-liner is present; do not leave a blanket "no diagrams" stance on a now-complex flow.
 
@@ -265,7 +265,7 @@ Rules:
 
 After Step 0 and Step 0.1 gates pass, draft all RFC sections in one pass per `references/rfc-sections.md`. Do not run Step 2 until the draft is complete (all sections present or marked "Not applicable for MVP").
 
-**Capability identity (create mode):** when drafting begins, assign a stable kebab-case capability identity and record it in the RFC Header (`### 1. Header`, `Capability identity:` bullet per `references/rfc-sections.md`). The identity keys the closure registry row (Step 4) and is independent of ticket, branch, or file path; ticket ids are provenance only, never the identity. When the RFC file is saved, prefer a filename consistent with the identity (see the Save location rules under Documentation paths).
+**Capability identity (create mode):** when drafting begins, assign a stable kebab-case capability identity and record it in the RFC Header (`### 1. Header`, `Capability identity:` bullet per `references/rfc-sections.md`). The identity keys the closure (Step 4) and is independent of ticket, branch, or file path; ticket ids are provenance only, never the identity. When the RFC file is saved, prefer a filename consistent with the identity (see the Save location rules under Documentation paths).
 
 ## Skill Ownership for RFC Lessons
 
@@ -293,12 +293,8 @@ User may request **Full** explicitly; do not default to Full without a signal.
 ### Hard gates
 
 1. **Launch the selected workers before revising the RFC.** Do not skip the pipeline because the draft "looks fine."
-2. **Write the staging review file** under `{reviews_dir}/YYYY-MM-DD-rfc-review-<rfc-slug>-<mode_or_round>.md` and the matching `.stats.json` sidecar before folding findings into the RFC. Include `## Review Statistics` per `review-staging`. Version-1 sidecars dated on or after `EXTENDED_SIDECAR_MIN_DATE` must carry the freshness fields `review_mode`, `risk_signals`, `prior_findings_filter`, and `last_fix_commit`; a version-1 sidecar dated on or after `RECORD_KIND_SIDECAR_MIN_DATE` declares `record_kind: canonical`; see `review-staging` for the contract and the min-date fences.
-3. **Mechanical gate (before folding findings into the RFC):** run the review-staging validator on the staging path; do not proceed to folding until the staging doc and its `.stats.json` sidecar both pass:
-   ```bash
-   VALIDATOR="${REVIEW_STAGING_VALIDATOR:-$HOME/.ai-playbook/scripts/validate_review_staging.py}"
-   python3 "$VALIDATOR" --hard "$STAGING_PATH"
-   ```
+2. **Write the review record** under `{reviews_dir}/YYYY-MM-DD-rfc-review-<rfc-slug>-<mode_or_round>.md` per `review-staging` before folding findings into the RFC. It is a plain Markdown file ending in `Verdict: ready=yes` or `Verdict: ready=no`.
+3. **Gate (before folding findings into the RFC):** read the record back and check that it has all four severity headings, each finding has Comment and Analysis, and the verdict line is present.
 4. **Fold findings into the RFC structure** (Step 3). Do not present a separate premortem or review report in chat; print only a short summary and the staging file path.
 5. **Partial review gate:** when any required worker fails after one relaunch, write staging but do not claim a full review.
 6. **Post-fold verification gate:** when the fold revised any section for a `blocking: true` finding, run Step 2.5 before Step 3. The fold is an unreviewed edit to the artifact under review; a pre-fold clean panel is not evidence that the folded text is correct.
@@ -317,7 +313,7 @@ User may request **Full** explicitly; do not default to Full without a signal.
 
 | Do | Do not |
 |----|--------|
-| Launch agents, wait, parse returns, dedup, write staging file with Review Statistics | Re-analyze the RFC inline while agents run |
+| Launch agents, wait, parse returns, dedup, write the review record | Re-analyze the RFC inline while agents run |
 | Fold accepted findings into RFC sections per severity map | Re-read source inputs to expand thin agent findings (relaunch the agent instead) |
 | Spot-check a claim only when evidence is missing or contradicts a quick grep | Author full analysis the agent should have returned |
 
@@ -380,7 +376,7 @@ See `review-agents/review-panel-selection.md` for canonical rules. Summary:
 
 Write under `{reviews_dir}/` using the universal `review-staging` hierarchy and shared severities.
 
-Minimum `## Review Statistics` content per `review-staging`: Panel (Solo/Echo columns), Counts, Deduplication groups, Discarded findings (with Pattern), Severity calibration, Triage placeholder. Each staged finding lists **Agents**, **Pattern**, and **Source** `[Prose]` / `[Premortem]` / `[Code]` when applicable.
+Each staged finding lists **Workers**, **Pattern**, and **Source** `[Prose]` / `[Premortem]` / `[Code]` when applicable.
 
 ```markdown
 # RFC Review: <title>
@@ -393,46 +389,8 @@ Minimum `## Review Statistics` content per `review-staging`: Panel (Solo/Echo co
 - Domains: concurrency, auth
 - Round: r1
 - Prior: `{reviews_dir}/<prior-rN>.md` *(omit on the first round)*
-- Source digest: <sha256 of the exact RFC bytes this round reviewed>
-- Review mode: fresh-adversarial | targeted | verification-only
-- Changed-risk signals: <comma list or none>
-- Prior findings supplied as filter: no
-- Last fix commit: <sha or none>
-- Witness ledger: <populated | N/A (no public mutators)>
-- Release-gate ledger: <rows or none>
 - Findings: <staged count>
 - Status: STAGED
-
-## Review Statistics
-
-### Panel
-| Worker | Lenses | Parent worker | Status | Raw | Solo | Echo | Relaunch |
-|--------|--------|---------------|--------|-----|------|------|----------|
-| correctness-completeness | quality, implementation | none | complete | 2 | 1 | 1 | no |
-
-### Counts
-- Workers launched: <N>
-- Workers skipped: <N>
-- Raw findings (all workers): <N>
-- Staged findings: <N>
-- Discarded during synthesis: <N>
-- Solo staged (unique agent origin): <N>
-- Echo staged (multi-agent dedup): <N>
-
-### Deduplication groups
-| Staged # | Workers | Lenses | Theme |
-|----------|---------|--------|-------|
-
-### Discarded findings
-| Worker | Worker severity | Pattern | Theme | Reason | Notes |
-|--------|-----------------|---------|-------|--------|-------|
-
-### Severity calibration
-| Staged # | Worker | Lens | Worker severity | Staged severity | Delta |
-|----------|--------|------|-----------------|-----------------|-------|
-
-### Triage outcomes
-Pending triage.
 
 ## Findings
 
@@ -524,19 +482,6 @@ The fold writes new normative text under time pressure and is the most likely so
 3. A rewritten flow acquires a lock, a remote call, or a transaction boundary that the original flow did not have.
 4. A fix applied at the first cited anchor while sibling instances of the same defect elsewhere in the RFC still carry the old wording.
 
-### Mechanical digest gate
-
-Each round's sidecar `source_digest` must be the SHA-256 of the exact RFC bytes **that round reviewed**, so a fold invalidates the previous round's digest by construction. Verify before reporting a round complete:
-
-```bash
-VALIDATOR="${REVIEW_STAGING_VALIDATOR:-$HOME/.ai-playbook/scripts/validate_review_staging.py}"
-STAGING_PATH="{reviews_dir}/YYYY-MM-DD-rfc-review-<slug>-r<N>.md"
-RFC_PATH="{rfcs_dir}/<rfc-file>.md"
-python3 "$VALIDATOR" --hard "$STAGING_PATH" --source-rfc "$RFC_PATH"
-```
-
-`--source-rfc` recomputes the RFC's SHA-256 and fails hard if it differs from the sidecar's `source_digest`, and type-checks the sidecar's `source_kind` is `rfc`. Pass the RFC path on every round, especially after folds: a readiness claim recorded against a pre-fold digest fails the gate and cannot be reported as round-complete. Do not report the round complete or proceed to Step 3 until the check passes. If the installed validator lacks `--source-rfc` (stale install), refresh it from `scripts/validate_review_staging.py` in the playbook repo first  -  do not fall back to a hand-rolled digest compare.
-
 ### Round bookkeeping
 
 Verification rounds use `-r<N>` in the staging filename (`...-<mode>-r2.md`, `-r3`, …) and set `Round:` plus `Prior:` in Metadata. Count a round only after its findings are triaged and every accepted blocking finding is folded. After three verification rounds with blocking findings still open, stop and hand the residuals to the user.
@@ -559,13 +504,11 @@ Verification rounds use `-r<N>` in the staging filename (`...-<mode>-r2.md`, `-r
 
 When the user declares an RFC **superseded** or **accepted**, prompt the freeze transition per `doc-hierarchy` "Document states":
 
-1. **Stable capability identity:** the closure row keys on a stable kebab-case capability identity, independent of ticket, branch, or file path; ticket ids are provenance only, never the identity. Prefer the identity recorded in the RFC Header (`Capability identity:` bullet, assigned at creation per Step 1). For an RFC without a Header identity (pre-existing files), derive it at closure the filename-derived way (filename minus leading date prefix, per the ownership-registry comment header) and confirm it with the user before freezing (if the file was renamed before closure, derive from the original creation-time filename, e.g. via git log --follow on the RFC path, and say so when proposing the identity; never silently derive from the current path, which the rename changed).
-2. **Prompt, do not infer:** freeze is agent-prompted and user-confirmed. When the user declares the outcome, propose the registry row; never freeze based on file age or staleness.
-3. **Accepted RFC:** the accepting document (implementation plan, architecture topic, or code docs) becomes the SOT owner. In the RFC's registry row, set `state: completed`; the `successor` column carries the accepting document identity (accepted-SOT relation); column order and required cells defer to the `doc-hierarchy` ownership registry spec.
-4. **Superseded RFC:** the successor column carries the superseding document identity; `state: superseded`; archive move per `doc-hierarchy` where applicable.
-5. **Body preserved:** the RFC body is a Completed history artifact after freeze. No body edits; corrections go to the successor. The only override is the corruption override (`audit` note) per the ADR-0001 procedure in the `doc-hierarchy` registry spec.
-
-Registry row columns and semantics: see the `doc-hierarchy` skill ownership registry spec.
+1. **Stable capability identity:** the closure keys on a stable kebab-case capability identity, independent of ticket, branch, or file path; ticket ids are provenance only, never the identity. Prefer the identity recorded in the RFC Header (`Capability identity:` bullet, assigned at creation per Step 1). For an RFC without a Header identity (pre-existing files), derive it at closure the filename-derived way (filename minus leading date prefix) and confirm it with the user before freezing (if the file was renamed before closure, derive from the original creation-time filename, e.g. via git log --follow on the RFC path, and say so when proposing the identity; never silently derive from the current path, which the rename changed).
+2. **Prompt, do not infer:** freeze is agent-prompted and user-confirmed. When the user declares the outcome, propose the freeze; never freeze based on file age or staleness.
+3. **Accepted RFC:** the accepting document (implementation plan, architecture topic, or code docs) becomes the SOT owner. Name the accepting document identity in the closure commit message.
+4. **Superseded RFC:** name the superseding document identity in the closure commit message; archive move per `doc-hierarchy` where applicable.
+5. **Body preserved:** the RFC body is a Completed history artifact after freeze. No body edits; corrections go to the successor. The only override is the corruption override per the ADR-0001 procedure in `doc-hierarchy` "Document states".
 
 ## Final Output Contract
 
@@ -585,7 +528,7 @@ Registry row columns and semantics: see the `doc-hierarchy` skill ownership regi
 Step 2 launches the five worker bundles from `review-panel-selection.md`; `contract-docs` includes the RFC consistency lens.
 
 ### With `review-staging` skill
-Consumes `review-staging` for path pattern `{reviews_dir}/YYYY-MM-DD-rfc-review-<slug>-<mode_or_round>.md`, required `## Review Statistics`, and matching `.stats.json` sidecar. Write staging before folding findings into the RFC; do not use `{tmp_dir}/rfc-review/`. A `--hard` validator gate runs over the staging path before findings are folded into the RFC. Each round records `source_kind: "rfc"` and a `source_digest` over the exact RFC bytes that round reviewed; Step 2.5 rechecks that digest against the file on disk so a pre-fold review cannot be reported as an exit round.
+Consumes `review-staging` for path pattern `{reviews_dir}/YYYY-MM-DD-rfc-review-<slug>-<mode_or_round>.md`. Write the record before folding findings into the RFC; do not use `{tmp_dir}/rfc-review/`. Step 2.5 reviews the RFC bytes on disk, so a pre-fold review is never reported as an exit round.
 
 ### With `premortem` skill
 The `risk` worker reads the premortem catalog when signals match and applies personas as internal reasoning sections without child launches.
@@ -609,7 +552,7 @@ After Step 3, when the user wants implementation work, offer the `plans` skill. 
 Use before drafting or after a first RFC draft when design choices need explicit user sign-off. Grilling resolves decisions one at a time; do not duplicate RFC body content in chat. Reference the saved RFC path once it exists.
 
 ### With `doc-hierarchy` skill (placement and closure)
-RFCs are **Layer 3** history (`{rfcs_dir}`, typically `docs/history/feature-notes/` flat). Do not file them under Layer 2 `docs/architecture/` or legacy `docs/rfcs/`. Read `doc-hierarchy` for layout rules; run **doc-hierarchy-upkeep** when the RFC changes user-visible behavior documented in Layer 1/2. Closure (Step 4) consumes the `doc-hierarchy` ownership registry spec (states, freeze transition, row columns) for accepted and superseded RFCs.
+RFCs are **Layer 3** history (`{rfcs_dir}`, typically `docs/history/feature-notes/` flat). Do not file them under Layer 2 `docs/architecture/` or legacy `docs/rfcs/`. Read `doc-hierarchy` for layout rules; run **doc-hierarchy-upkeep** when the RFC changes user-visible behavior documented in Layer 1/2. Closure (Step 4) follows the `doc-hierarchy` freeze transition for accepted and superseded RFCs.
 
 ### With `agents-best-practices` skill (reference)
 For harness-level questions (approval gates, tool permissions, eval strategy for RFC quality), read `agents-best-practices/references/evals.md` and `security-observability.md`. Regression cases for this harness live in `references/eval-cases.md`. This skill owns the RFC document contract; that skill owns general agent harness design.

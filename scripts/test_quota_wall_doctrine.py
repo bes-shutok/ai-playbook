@@ -71,14 +71,11 @@ LEDGER_LINE_FORMAT = (
 )
 LEDGER_CLASSES = ("launched", "transient", "usage-wall")
 PASS_NUMBERING_ANCHOR = "The orchestrator sets `<LOG_PASS_NUM>`"
-CLOCKED_ORDER_PLAN = (
-    "docs/history/plans/completed/2026-10-05-authoring-clocked-resume-order.md"
-)
 BLOCK_MARKER = "Quota-wall dispatch doctrine"
 
 # The classifier's witness vocabulary for the post-death resume record
 # (manifest free-text lines mandated by the doctrine block; no schema fields).
-RESUME_LINE_PREFIXES = ("timed_resume:", "clocked_order_parked:")
+RESUME_LINE_PREFIXES = ("timed_resume:",)
 
 RESET_TIME_RX = re.compile(
     r"reset(?:s)?\s+at\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}", re.IGNORECASE
@@ -182,10 +179,9 @@ class Episode:
         block = _doctrine_block()
         assert "one hardened probe" in block
         assert "timed resume" in block and "the recorded reset" in block
-        assert CLOCKED_ORDER_PLAN in block
         # the arm or the park lands the manifest free-text line the block
-        # mandates (`timed_resume:` / `clocked_order_parked:`)
-        assert "timed_resume:" in block and "clocked_order_parked:" in block
+        # mandates (`timed_resume:`)
+        assert "timed_resume:" in block
         self.pairs: list[int] = []
         self.wave_lines: list[tuple[int, tuple[int, str]]] = []
         self.resumes: list[str] = []
@@ -215,16 +211,14 @@ class Episode:
         if len(usage_deaths) >= 2 and not self.resumes:
             return (
                 "deviation",
-                "second usage-wall death with neither a timed resume nor a "
-                "parked order: the lane consumed the remaining bounded-retry "
+                "second usage-wall death with no timed resume: the lane consumed the remaining bounded-retry "
                 "budget instead of arming the timed resume at the recorded "
                 "reset",
             )
         if usage_deaths and not self.resumes:
             return (
                 "deviation",
-                "usage-wall probe death with neither a timed resume nor a "
-                "parked clocked order",
+                "usage-wall probe death with no timed resume",
             )
         return (
             "conformant",
@@ -285,10 +279,8 @@ def test_doctrine_block_carries_the_two_class_rule():
         "on the probe's death",
         "timed resume",
         "the recorded reset",
-        CLOCKED_ORDER_PLAN,
         "instead of consuming the remaining budget",
         "timed_resume:",
-        "clocked_order_parked:",
         "goes straight to the named escalation",
         "never a second probe",
         "rate_limited",

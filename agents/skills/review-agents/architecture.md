@@ -54,6 +54,13 @@ Pattern: `architecture#dual-surface-policy-parity`
 
 Pattern: `architecture#shared-surface-blast-radius`
 
+## Symptom versus cause
+
+- Trigger: a plan or diff that closes a backlog row, fixes a recurring defect, or has a trigger (T1 to T4) of the `root-cause` skill that is `yes`. With none of these inputs, skip the pattern.
+- Worker action: read the origin row, the investigate entry, the `seen` output, the cause evidence, and the question file when the plan has one; then answer: Is this the cause or a symptom? Was this fixed before? Does it add machinery to fix machinery? Does the cause evidence support the chain? Does the lean option really avoid growth? Which family (A to H, see `generalize`; name it in the finding when one fits)? Stage a finding when an answer shows a symptom fix, a repeat of an earlier fix, unsupported cause evidence, or growth that the lean claim denies. A symptom fix with a fired trigger, or cause evidence that does not support the chain, is blocking in a plan review; the other answers are ordinary findings.
+
+Pattern: `architecture#symptom-vs-cause`
+
 ## Collaborator Wiring
 
 - Trigger: a diff that adds or edits a collaborator in a container-managed layer (objects the dependency-injection container builds and wires), or a per-file framework attribute on such a type.

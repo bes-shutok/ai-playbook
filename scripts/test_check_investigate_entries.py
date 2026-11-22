@@ -12,7 +12,7 @@ SCRIPT = REPO / "scripts" / "check_investigate_entries.py"
 
 @pytest.fixture
 def log_fixture(tmp_path):
-    log = tmp_path / "PLAN-PROMPTS.md"
+    log = tmp_path / "entry.md"
     log.write_text(
         "## entry-one\n\n"
         "Rejected alternatives:\n"
@@ -43,3 +43,17 @@ def test_entry_validator_floor_repo_root_invocation_unchanged(tmp_path, log_fixt
     proc = _run(REPO, "--log", str(log_fixture))
     assert proc.returncode == 0, proc.stderr
     assert "0 violation(s)" in proc.stdout
+
+
+def test_entry_validator_accepts_a_prompt_directory(tmp_path):
+    """A directory of per-entry files is checked as one entry set."""
+    prompts = tmp_path / "prompts"
+    prompts.mkdir()
+    for name in ("a", "b"):
+        (prompts / ("2026-01-01-%s.md" % name)).write_text(
+            "## entry-%s\n\nRejected alternatives:\n"
+            "- Skip the check: rejected (agents/skills/investigate/SKILL.md)\n"
+            % name, encoding="utf-8")
+    proc = _run(REPO, "--log", str(prompts))
+    assert proc.returncode == 0, proc.stderr
+    assert "2 entry(ies)" in proc.stdout

@@ -224,11 +224,13 @@ def _forbid_credential_reads(credential: Path):
 sys.path.insert(0, str(ROOT / "agents/hooks/budget-guard"))
 import budget_guard_core  # noqa: E402
 
-# The canonical shared-guard-lock contract lives in the watcher module; the
+# The shared guard lock is defined by the hook core; the
 # replacement-interleaving witness below proves the probe writer, the hook
-# cleanup, and the watcher cleanup all serialize on the same lock file.
-sys.path.insert(0, str(ROOT / "scripts"))
-import execute_plan_resume_watcher as resume_watcher  # noqa: E402
+# and its cleanup all serialize on the same lock file.
+
+class guard_lock_helpers:  # the shared guard-lock helpers, as the hook core defines them
+    budget_guard_lock = staticmethod(lambda flag: budget_guard_core._shared_guard_lock(Path(flag)))
+    guard_lock_path = staticmethod(lambda flag: Path(flag).parent / budget_guard_core.GUARD_LOCK_NAME)
 
 
 class QuotaWindowProbeTest(unittest.TestCase):
@@ -1541,7 +1543,7 @@ class QuotaWindowProbeTest(unittest.TestCase):
                 # Not-armed arm: the guard lock held here fails the arm; the
                 # report names that instead of leaving armed assumed.
                 flag.unlink()
-                held = resume_watcher.budget_guard_lock(flag)
+                held = guard_lock_helpers.budget_guard_lock(flag)
                 with held as acquired:
                     self.assertTrue(acquired)
                     out = io.StringIO()
@@ -1586,7 +1588,7 @@ class QuotaWindowProbeTest(unittest.TestCase):
 
     def test_write_flag_expands_tilde_path(self) -> None:
         # r1 F16: a literal-tilde argv must arm the SAME host-global flag
-        # file the hooks and the watcher read (expanded), never a
+        # file the hooks read (expanded), never a
         # "./~/..." path that silently never arms and bypasses the shared
         # lock contract. The HOME env override keeps the case hermetic.
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1614,7 +1616,7 @@ class QuotaWindowProbeTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             flag = Path(tmpdir) / "budget-guard.flag"
             pausing = probe.make_limit("primary", 95.0, 1000 + 10 * 60, now=1000)
-            held = resume_watcher.budget_guard_lock(flag)
+            held = guard_lock_helpers.budget_guard_lock(flag)
             with held as acquired:
                 self.assertTrue(acquired)
                 outcome: dict = {}
@@ -1638,10 +1640,9 @@ class QuotaWindowProbeTest(unittest.TestCase):
     def test_guard_cleanup_does_not_remove_replaced_flag(self) -> None:
         # Shared guard-lock replacement interleaving: the hook's expired-window
         # cleanup and the probe writer's replacement both wait on the SAME
-        # lock file (budget-guard.lock next to the flag; the watcher's
-        # compare-and-delete holds it too), so a cleanup that decided on the
+        # lock file (budget-guard.lock next to the flag), so a cleanup that decided on the
         # old window can never unlink the newer window's replacement. The
-        # lock handle below comes from the watcher module to prove the
+        # lock handle below comes from the hook core to prove the
         # cross-module interlock on one file.
         with tempfile.TemporaryDirectory() as tmpdir:
             flag = Path(tmpdir) / "budget-guard.flag"
@@ -1653,7 +1654,7 @@ class QuotaWindowProbeTest(unittest.TestCase):
                 [probe.make_limit("primary", 95.0, expired_epoch, now=int(time.time()) - 120)],
                 "pause",
             ))
-            lock_path = resume_watcher.guard_lock_path(flag)
+            lock_path = guard_lock_helpers.guard_lock_path(flag)
             self.assertEqual(lock_path.name, "budget-guard.lock")
             self.assertEqual(lock_path.parent, flag.parent)
             out = io.StringIO()
@@ -1680,7 +1681,7 @@ class QuotaWindowProbeTest(unittest.TestCase):
                 )
 
             writer_started = threading.Event()
-            with resume_watcher.budget_guard_lock(flag) as held:
+            with guard_lock_helpers.budget_guard_lock(flag) as held:
                 self.assertTrue(held)
                 cleaner = threading.Thread(target=hook_cleanup)
                 cleaner.start()
@@ -1707,13 +1708,6 @@ class QuotaWindowProbeTest(unittest.TestCase):
             self.assertTrue(flag.exists())
             parsed = budget_guard_core.parse_flag(flag.read_text(encoding="utf-8"))
             self.assertEqual(parsed["reset_at_epoch"], newer_epoch)
-            # The watcher's own compare-and-delete with the stale decision
-            # refuses to remove the replaced flag as well.
-            result = resume_watcher.compare_and_delete_flag(flag, expired_epoch)
-            self.assertFalse(result["removed"])
-            self.assertTrue(result["refused"])
-            self.assertEqual(result["reason"], "newer-window")
-            self.assertTrue(flag.exists())
 
     def test_secondary_binding_reports_no_schedule(self) -> None:
         early_secondary = probe.make_limit("secondary", 95.0, 1000 + 10 * 60, now=1000)

@@ -13,9 +13,7 @@ Run from the repository root:
     "$HOME/.agents/venvs/ai-playbook-test/bin/python" -m pytest scripts/test_plan_shape.py -q
 """
 
-import contextlib
 import hashlib
-import io
 import json
 import os
 import tempfile
@@ -23,7 +21,6 @@ import unittest
 from pathlib import Path
 
 import plan_shape
-import validate_review_staging as vrs
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -230,10 +227,6 @@ class ManifestDigestOrderingAndBoundaryTest(unittest.TestCase):
                 )
             )
             self.assertEqual(shape.digest_payload, expected)
-            self.assertEqual(
-                vrs.compute_source_digest("plan", shape.digest_payload),
-                hashlib.sha256(expected).hexdigest(),
-            )
 
     def test_enumeration_order_never_changes_payload(self):
         charter = b"# Plan: reorder\n\n## Why\n\nCharter.\n"
@@ -331,72 +324,6 @@ class FileOperandPassthroughTest(unittest.TestCase):
         )
         self.assertEqual(shape.task_files, ())
         self.assertEqual(shape.slug, landed.stem)
-        self.assertEqual(
-            vrs.compute_source_digest("plan", shape.digest_payload),
-            vrs.compute_source_digest("plan", raw),
-        )
-
-
-class ValidatorSourcePlanDirectoryTest(unittest.TestCase):
-    """test_validator_source_plan_directory: --source-plan accepts directories."""
-
-    def _run_validator(self, argv):
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = vrs.main(argv)
-        return rc, out.getvalue(), err.getvalue()
-
-    def _staging_doc(self, root: Path, source_digest: str) -> Path:
-        payload = vrs._post_window_fixture_payload("plan")
-        payload["source_digest"] = source_digest
-        return vrs._write_staging(
-            root,
-            "2026-09-22-plan-review-dirplan-r1.md",
-            vrs._post_window_fixture_markdown("plan"),
-            payload,
-        )
-
-    def test_directory_operand_verifies_against_manifest_digest(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            plan_dir = _make_directory_plan(root / "plans").resolve()
-            shape = plan_shape.resolve_plan_operand(plan_dir)
-            manifest_digest = vrs.compute_source_digest(
-                "plan", shape.digest_payload
-            )
-            staging = self._staging_doc(root, manifest_digest)
-            rc, out, err = self._run_validator(
-                ["--hard", str(staging), "--source-plan", str(plan_dir)]
-            )
-            self.assertEqual(rc, 0, f"out={out!r} err={err!r}")
-            self.assertTrue(out.rstrip().endswith("OUTCOME: pass"))
-
-    def test_directory_operand_detects_stale_manifest_digest(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            plan_dir = _make_directory_plan(root / "plans").resolve()
-            staging = self._staging_doc(root, "abc123")
-            rc, out, err = self._run_validator(
-                ["--hard", str(staging), "--source-plan", str(plan_dir)]
-            )
-            self.assertEqual(rc, 1, f"out={out!r} err={err!r}")
-
-    def test_missing_operand_still_fails_as_tool_error(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            staging = self._staging_doc(
-                root, vrs._post_window_fixture_payload("plan")["source_digest"]
-            )
-            ghost = root / "no-such-plan.md"
-            rc, out, err = self._run_validator(
-                ["--hard", str(staging), "--source-plan", str(ghost)]
-            )
-            self.assertEqual(rc, 3)
-            self.assertIn(f"source file not found: {ghost.resolve()}", err)
-            # The non-json tool-error surface: ERROR on stderr, the
-            # OUTCOME line on stdout (mirroring the existing arm at the
-            # source routing region).
-            self.assertIn("OUTCOME: tool_error", out)
 
 
 if __name__ == "__main__":

@@ -52,6 +52,44 @@ No `session_status_command` is bound and no adapter exists. The provider query's
 
 No inference about why the original witnessed session stopped is made or implied; the evidence supports only the provider reachability verdict.
 
+## App-server status vocabulary mapping
+
+The observed `thread/read` status union maps to the provider contract as follows:
+
+| App-server status | Provider disposition today |
+|---|---|
+| `notLoaded` | `unresolved` |
+| `idle` | `unresolved` |
+| `systemError` | `unresolved` |
+| `active` | `unresolved` |
+
+Any future status outside this observed union defaults to `unresolved` until a re-evaluation protocol run maps it with corroborated evidence. No observed value currently proves `terminal`.
+
+### Independent corroboration required for `terminal`
+
+A first evidence leg must read an upstream status value or terminal event for the exact queried session ID. A second leg must independently corroborate that terminal claim through a separate upstream surface or event for that exact ID. Neither leg alone may be process absence, file presence or recency, or task completion; combining those classes does not make them terminal evidence.
+
+### Prohibited terminal inferences
+
+- A `task_complete` transcript event is task-level evidence, not a session-terminal marker.
+- `notLoaded` means the thread is not loaded; it does not distinguish terminal from paused or otherwise unavailable.
+- Thread unavailability does not establish whether the session ended or is temporarily inaccessible.
+- File presence or recency describes a file, not the session's terminal state.
+- Task completion does not establish that the session itself terminated.
+- Absence of a live process does not prove terminal state; the session may be paused or otherwise not running.
+
+## Re-evaluation protocol
+
+Run this protocol after an upstream Codex CLI change exposes new `thread/read` status values or terminal events, and on the standing review date 2027-02-19. Each run records its UTC probe timestamp, Codex CLI version, observed status union, corroboration evidence, and verdict in this record.
+
+1. Read `run_session_id` from the retained primary manifest at `docs/tmp/execute-plan/self-heal-explicit-user-override-and-directed-recovery/manifest.md` and use that exact value as the test session ID. Do not substitute the current execution manifest. If the retained manifest or field is unavailable or malformed, record the probe as indeterminate and keep the unsupported verdict and refusal posture.
+2. Record the Codex CLI version, then issue the read-only app-server `thread/read` request for that exact ID. Confirm that the response echoes the queried ID and record its raw status value and response evidence.
+3. Re-run the first corroboration leg by reading an upstream status value or terminal event for that exact ID; record the source and raw evidence.
+4. Re-run the second leg against a separate upstream surface or event for the same exact ID; record its source and raw evidence and confirm that it is independent of the first leg. Neither leg may rely solely on process absence, file presence or recency, or task completion.
+5. Compare the observed `thread/read` status union with the mapping above. If the union changed, rewrite the mapping table in this same record update; any newly observed value remains `unresolved` unless the two corroboration legs establish a contract-valid terminal disposition. Record the UTC probe timestamp, Codex CLI version, both corroboration legs, and the resulting verdict here.
+
+**Provider acceptance rule:** Accept a provider only when the exact-ID surface echoes the queried ID and emits a provider-contract status (`terminal`, `live`, `paused`, or `unresolved`) whose `terminal` value is independently corroborated by both recorded legs; every other result retains the unsupported verdict and the existing refusal posture.
+
 ## Task 3 unsupported-arm completion
 
 - Check timestamp (UTC): 2026-11-19T23:41:18Z

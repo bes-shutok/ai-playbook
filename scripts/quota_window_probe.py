@@ -397,7 +397,7 @@ def evaluate_pause(limits: Sequence[Mapping], binding: Optional[str],
     ``wait_minutes = minutes_remaining + 2`` (the floor's sub-minute
     remainder means the re-probe lands at least one whole minute past the
     flip): the gate stalls in-session, then re-probes on the fresh window.
-    Wait-for-reset writes no guard flag, no watcher, and no pause record.
+    Wait-for-reset writes no guard flag and no pause record.
     A non-imminent candidate with the protocol margin intact resolves
     ``pause`` - the only flag-arming and only exit-0 decision. Everything
     else continues.
@@ -1021,12 +1021,9 @@ def _shared_guard_lock(flag_path: os.PathLike | str,
     The lock file lives next to the guard flag (canonical:
     ``~/.ai-playbook/runtime/budget-guard.lock``) so the probe writer's
     ``os.replace``, both budget-guard hook adapters' cleanup, the standing
-    resume watcher's compare-and-delete, and fired-marker cleanup serialize
-    on one file. The canonical contract lives in
-    ``scripts/execute_plan_resume_watcher.py`` (``budget_guard_lock`` and
-    ``compare_and_delete_flag``); this module cannot import that script in
-    every deployment layout, so it holds the same file by the same name, and
-    the hermetic suites prove the interlock end to end.
+    and fired-marker cleanup serialize on one file. The hook core holds the
+    same file by the same name, and the hermetic suites prove the interlock
+    end to end.
 
     Yields True when the lock was acquired (``used with ... as acquired``).
     On lock-unavailability the writer caller skips the arming entirely (not
@@ -1079,7 +1076,7 @@ def write_flag_if_paused(flag_path: os.PathLike | str, runtime: str,
     fail-open direction (r1 F13). The tmp file is pid-unique so two
     writers never truncate each other's staged bytes, and the flag path is
     expanduser'd so a literal-tilde argv arms the same host-global file the
-    hooks and the watcher read (r1 F16).
+    hooks read (r1 F16).
     """
 
     if decision != "pause":

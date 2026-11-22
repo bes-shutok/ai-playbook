@@ -43,7 +43,7 @@ Lower bound over the scheduler state file's last-20 children[] retention window:
 - By kind: authoring-kind 9 (authoring 5, author 3, authoring-landing-drain 1), execute 6, untyped legacy entries 5; audit/retriage 0 in window.
 - Evidenced outcomes: complete (including complete-authoring-pending-landing and executed-landed-in-session) 10; progress 2; stood-down (evidenced stop) 1; pending 1 (this turn's in-session authoring entry).
 - Failure/park proxy: 0 failed entries in the window; standing state at report time: turn_error=interrupted-manifest-census-growth (drain alarm, 5 dispositions executed this turn), pending_dispatch=memory-index-audit (retained per D-5), pending_rearm null. Proxy decision: the state file keeps no per-turn error ledger, so the retention-window failure and park entries stand in for the manual-interventions measure.
-- Queue depth: ready prompt-log entries 15 (12 PLAN-PROMPTS + 3 EXEC-PROMPTS), plan-uncovered open backlog items 163, open top-level plans 1 (live reads, no retention bound).
+- Queue depth: ready prompt-log entries 15 (12 plan + 3 exec), plan-uncovered open backlog items 163, open top-level plans 1 (live reads, no retention bound).
 
 ## 20261020T121209 run (weekly rider)
 
@@ -62,7 +62,7 @@ Lower bound over the scheduler state file's children[] retention window (the doc
 - By kind: author 24, exec 14, authoring 1, adhoc 2, scheduler 1, untyped legacy status-only entries 4 (LANDED x3, HELD x1).
 - Evidenced outcomes: authoring completions 15 (14 evidenced by the certification oracle over landed plan bytes, 1 close-origins completion evidenced by its adjudication review ready=yes with no landed plan); execution completions 11 (target plan archived); legacy status-only LANDED entries 3; adhoc landing 1; scheduler restart sweep 1; unevidenced complete entries 4; evidenced stops (stood-down/superseded/retired) 5; failure 1; progress 1; pending/in-flight 2 (live peer entries at report time); empty entry 1; legacy HELD 1.
 - Failure and park entries: entries whose outcome records failed 1 (headless model-creation failure at fire; mandate discharged in-session by the operator); entries recording a parked recovery 3 (two gate-removal teardown parks standing on the series-token gap row, one ad-hoc run stood down before landing with its entry reopened); standing state at report time: turn_error null, pending_dispatch null, pending_rearm null, alert null, consecutive_failures 0. Proxy decision: the state file keeps no per-turn error ledger, so the retention-window failure and park entries stand in for the origin's manual-interventions measure.
-- Queue depth at report time: ready prompt-log entries 12 (7 PLAN-PROMPTS of 8 with 1 frozen + 5 EXEC-PROMPTS), plan-uncovered open backlog items 84 (90 open top-level, 6 covered by open plans), open top-level plans 13 (live counts, no retention bound).
+- Queue depth at report time: ready prompt-log entries 12 (7 plan of 8 with 1 frozen + 5 exec), plan-uncovered open backlog items 84 (90 open top-level, 6 covered by open plans), open top-level plans 13 (live counts, no retention bound).
 
 ## 2026-10-27 run 20261027T130729 (collected window 31 active day(s), host-wide; weekly rider)
 
@@ -84,7 +84,7 @@ Lower bound over the scheduler state file's last-20 `children[]` retention windo
 - By kind: author 10, exec 8, execute 1, untyped legacy 1.
 - Recorded landed outcomes: author 6, exec 3; `execute` 0. Other outcomes: progress 1, deferred 4, pending 2, stood-down 1, failed 1, in-progress 1.
 - Failure/park proxy: one failed child and four deferred children in the retained entries; standing `turn_error` is the prior interrupted-manifest witness refusal, `pending_dispatch` and `pending_rearm` are null, and `alert` is null. The state file keeps no per-turn error ledger, so retained outcomes are a proxy rather than a period total.
-- Queue depth at report time: ready prompt-log entries 89 (13 PLAN-PROMPTS, 76 EXEC-PROMPTS); plan-uncovered open backlog items 349; open top-level plans 7 (live counts, no retention bound).
+- Queue depth at report time: ready prompt-log entries 89 (13 plan, 76 exec); plan-uncovered open backlog items 349; open top-level plans 7 (live counts, no retention bound).
 
 
 ## Run 20261119T112309 (rider 2026-11-19)

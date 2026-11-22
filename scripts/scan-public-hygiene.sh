@@ -62,8 +62,6 @@ GLOB_BODIES=(
   'AGENTS.md'
   'CLAUDE.md'
   'scripts/scan-public-hygiene.sh'
-  'scripts/done_sweep_gates_lib.py'
-  'scripts/test_done_sweep_gates_lib.py'
   'scripts/check_review_agent_portability.py'
   'scripts/test_check_review_agent_portability.py'
   'docs/history/plans/completed/2026-08-19-confluence-split-and-create-documentation-removal.md'

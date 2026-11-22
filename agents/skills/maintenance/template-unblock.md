@@ -3,7 +3,7 @@
 Extracted module of the maintenance prompt-templates file (agents/skills/maintenance/prompt-templates.md); moved 2026-10-10 by plan docs/history/plans/2026-10-10-maintenance-skill-size-refactor.md Task 4; the dispatched child loads this file plus agents/skills/maintenance/duties-core.md, nothing else.
 ## Parked-dependency unblock child (execution-blueprint family)
 
-The deciding turn schedules this payload when Step 3 D1 selects the parked-dependency unblock dispatch (an actionable `parked_dependencies` entry). The dispatch target is `"<plan path> (unblock <blocked_on>)"`, so the execution-claim check's plan-slug keying resolves against the leading plan path before " (unblock". The payload carries the overlay-pinned execution markers, so the Step 2 widened arm classifies it as an execution payload. The done-lock, label, and gate literals are pinned and paraphrased here, never quoted. The fenced body:
+The deciding turn schedules this payload when Step 3 D1 selects the parked-dependency unblock dispatch (an actionable `parked_dependencies` entry). The dispatch target is `"<plan path> (unblock <blocked_on>)"`, so the branch-claim check's plan-slug keying resolves against the leading plan path before " (unblock". The payload carries the overlay-pinned execution markers, so the Step 2 widened arm classifies it as an execution payload. The done-lock, label, and gate literals are pinned and paraphrased here, never quoted. The fenced body:
 
 ```
 <prompt for the parked-dependency unblock session>
@@ -32,8 +32,8 @@ discipline; a failed create stands down writing nothing.
 
 WORK ORDER (the target plan is the serialized plan named by the live ledger entry; the
 blocked ref is <blocked_on>, the bare ref name from the entry's blocked_on field):
-1. Acquire the execution claim per the normal claim duty (the execution blueprint's
-   EXECUTION CLAIM paragraph); the plan slug every slug-keyed surface resolves is the
+1. Claim the task branch per the execution blueprint's EXECUTION CLAIM paragraph
+   (`git branch exec/<plan-slug>-t<N> main`); the plan slug every slug-keyed surface resolves is the
    target's leading plan path before " (unblock".
 2. Verify the <blocked_on> ref resolves (git rev-parse --verify against the local
    namespace first, then the remote namespace; fetch when only the remote form resolves).
@@ -49,33 +49,8 @@ blocked ref is <blocked_on>, the bare ref name from the entry's blocked_on field
 5. Run the branch's own validation gate set (the branch's own tests, checks, and the
    repository's hygiene gates; a dependency branch has no plan-owned gate list, so the
    branch's own gate set and the unblock child's own final gates below are the gate set).
-6. Land the branch under the merge landing lock applying the dependency-branch landing
-   discipline: verify the squash against the actual pre-landing main (the merge base
-   re-read from the default-branch ref at the commit moment, never the branch lineage);
-   when a parallel landing is detected between lock acquisition and commit (the
-   default-branch ref moved), the landing gate set re-runs against the moved main before
-   the landed-bytes verification: the PII and hygiene gates, the peer-byte guard with its
-   merge base recomputed from the moved default-branch ref, the gmail-author check, the
-   dirt regression gate against the new merge base, and the landed-commit test probing
-   the dependency-landing record identity below.
-   The landing itself (the full rebase, squash, gate-set, parentage-gate, and compare-and-swap
-   mechanics) runs per the Worktree arm of the
-   execution blueprint's final-merge paragraph in `agents/skills/maintenance/template-execution.md`
-   - that arm is the only landing arm, and a squash commit made in the checkout holding the
-   default branch is prohibited. The default-branch ref's value is captured immediately before
-   the squash commit inside the run worktree (the arm consumes it in its pre-swap parentage-gate
-   invocation and in the compare-and-swap's refusal-on-tip-movement), the arm's gate invocations
-   are routed per its spelled mechanics, and every refusal takes this recipe's deferred-landing
-   record path (the arm's four-outcome stops included).
-   Dependency-landing record identity (for any deferred-landing record this run writes
-   through the execution blueprint's deferred-landing record duty): landed_path must be
-   a path the dependency branch itself changes (a path absent from the default branch
-   until the landing lands); the record's plan field names the serialized plan path with
-   the unblock target recorded in the note; the read-back's content-equality arm compares
-   the branch tip's copy of landed_path; a record fill whose landed-commit plus
-   content-equality test can pass without the landing is forbidden, so teardown of the
-   recorded branch and worktree stays gated on a verified dependency-branch landing.
-7. On a verified landing: after the landing's critical section, reconcile live checkouts of the base branch per the post-landing reconciliation implementation in the Worktree-first standard (agents/skills/execute-plan/worktree-first.md) (fast-forward plus verified completion, named-block refusal, stale-witness restore-and-record), then record the landing's squash commit sha as the entry's
+6. Land the branch with `bash scripts/land_squash.sh land <blocked_on-branch> --test-cmd <the branch's own test command>`. The script rebases onto the default branch, runs the tests outside the merge lock, and fast-forwards under the merge lock (one retry). A stopped landing takes the gate-refusal deferral path below and the branch is reported to the operator, never forced.
+7. On a verified landing, record the landing's squash commit sha as the entry's
    "landed_as" in its own targeted edit FIRST (the sha must be durably observable before
    any clear), then clear the ledger entry in a second targeted edit, and queue-prepend the
    serialized plan to "execution_queue" (prepend only when it is not already queued),
@@ -93,7 +68,7 @@ entry update (deferred_until, refusal_count incremented, refused_tip set to the
 resolving-ref tip sha at the refusal) is the unblock child's own targeted entry edit.
 
 CLOSING PARK DISCHARGE DUTY, before ending: read the primary checkout's
-`.ai-playbook/scheduler-state.json` (explicit-rooted form per the claim duty's precedent; a
+`.ai-playbook/scheduler-state.json` (explicit-rooted form; a
 cwd-relative edit from the ad-hoc worktree would write a per-worktree gitignored file no
 reader reads); when pending_rearm or pending_dispatch is set and this session passes the able-session precheck,
 discharge the parked intents in this same session before ending, guard-bound, then clear

@@ -148,8 +148,8 @@ def record_invocation(
 
     Args:
       script: the invoking script's path; only its basename is recorded.
-      invocation_kind: the declared integration label (pins-suite,
-        review-validation, readiness-gate, or closeout-battery).
+      invocation_kind: the declared integration label (review-validation,
+        readiness-gate, or closeout-battery).
       wall_ms: the self-timed wall milliseconds (clamped at 0).
       lane_class: authoring, exec, review-carrier, or unknown (null).
       worker: dispatched-subagent flag (true), in-session (false), or

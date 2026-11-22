@@ -5,16 +5,14 @@ The done skill is one collapsed SKILL.md (the done target-state plan's Task 4
 flip dissolved the done-closeout-lock-span router split's module files). This
 suite pins the collapsed contract:
 
-1. Spine shape: the skill carries the three runner invocations verbatim
-   (``done_run.sh setup``, ``done_run.sh commit``, ``done_run.sh finalize``)
-   plus the sync reference (``docs_branch_sync.sh``), stays at or under the
+1. Spine shape: the skill names the landing invocation
+   (``land_squash.sh land`` with ``--test-cmd``), stays at or under the
    400-line budget, carries no inline lock ceremony or marker recipe, and no
    dispatchable module body survives beside it (no ``step-*.md`` /
    ``sweep-gates-*.md`` file under the done skill directory).
-2. Reference parity: every ``done Step N`` citation across agents/, scripts/,
+2. Reference parity: every ``done Step N`` citation across agents/,
    docs/maintenance/, and README.md resolves to a ``## Step N:`` heading in
-   SKILL.md, and the corpus's cited bold paragraph leads resolve to a bold
-   lead defined in SKILL.md. Stale gate-numbering citations fail here.
+   SKILL.md. Stale gate-numbering citations fail here.
 """
 
 from __future__ import annotations
@@ -29,10 +27,8 @@ SKILL = SKILL_DIR / "SKILL.md"
 
 #: The runner invocations and the sync reference the collapsed spine names.
 SPINE_INVOCATIONS = [
-    "done_run.sh setup",
-    "done_run.sh commit",
-    "done_run.sh finalize",
-    "docs_branch_sync.sh",
+    "land_squash.sh land",
+    "--test-cmd",
 ]
 
 #: The line budget the flip set for the collapsed operative text.
@@ -41,7 +37,6 @@ LINE_BUDGET = 400
 #: Citation surfaces the reference-parity sweep covers.
 CITATION_SURFACES = [
     ROOT / "agents",
-    ROOT / "scripts",
     ROOT / "docs/maintenance",
     ROOT / "README.md",
 ]
@@ -55,15 +50,6 @@ STEP_CITATION_RE = re.compile(
     r"(\d+(?:\.\d+)?(?:\s*(?:,|and|\.\.|\u2013|-|through|to)\s*\d+(?:\.\d+)?)*)"
 )
 STEP_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
-
-#: Bold paragraph leads other surfaces cite by name; each must resolve to a
-#: ``**<lead>`` definition in the collapsed skill.
-CITED_BOLD_LEADS = [
-    "Run placement",
-    "Review-candidate classification",
-    "Runner-owned merge-lock spans",
-    "Runner-refusal posture",
-]
 
 #: Recipe signatures that must stay in script behavior, never in the skill.
 FORBIDDEN_RECIPE_SIGNATURES = [
@@ -125,7 +111,7 @@ class CollapsedSpineTest(unittest.TestCase):
             "SKILL.md is the one body",
         )
 
-    def test_spine_names_the_three_invocations_and_the_sync(self):
+    def test_spine_names_the_land_invocation(self):
         text = _skill_text()
         for invocation in SPINE_INVOCATIONS:
             self.assertIn(invocation, text)
@@ -170,15 +156,6 @@ class ReferenceParityTest(unittest.TestCase):
             stale,
             "stale done Step citations resolve to no Step heading in the collapsed skill",
         )
-
-    def test_cited_bold_leads_resolve(self):
-        text = _skill_text()
-        for lead in CITED_BOLD_LEADS:
-            self.assertIn(
-                f"**{lead}",
-                text,
-                f"cited bold lead resolves to no definition in the collapsed skill: {lead}",
-            )
 
 
 if __name__ == "__main__":

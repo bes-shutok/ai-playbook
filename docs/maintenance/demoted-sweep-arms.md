@@ -11,9 +11,6 @@ discretion; neither ever gates a done run.
   tracked trees) and file or sweep findings per the survey's disposition
   ladder. Cadence: one pass per weekly survey cycle is sufficient.
 - **Backlog-inbox filing audit (periodic).** On survey, audit that findings
-  captured by receiving-review's capture step actually landed as backlog rows
+  captured by receiving-review's capture step actually landed as backlog items
   (the filing duty moved to that capture step when the per-run roster check
   was demoted); file the missing rows or record the gap.
-
-Ledger: each arm's evidence intake lands its own `gate_liveness_ledger.json`
-row update under `vim-swap-sweep` / `backlog-inbox` when it fires.

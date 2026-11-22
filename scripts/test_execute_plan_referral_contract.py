@@ -84,29 +84,8 @@ class ActivePlanReferralContractTest(unittest.TestCase):
         self.assertIn("leaves the referral pending", self.interruption)
         self.assertIn("without plan edits or a new claim", self.referral)
 
-    def test_phase0_binds_referral_to_exact_run_and_uses_lock_free_guard(self) -> None:
-        for witness in (
-            "recorded worktree and branch",
-            "primary checkout and branch",
-            "exact plan path",
-            "source_digest",
-            "session manifest",
-            "execution claim",
-            "lock-free pre-work guard",
-            "merge-status",
-            "nested done lock",
-        ):
-            with self.subTest(witness=witness):
-                self.assertTrue(witness in self.phase0, f"missing Phase 0 witness: {witness}")
-        self.assertIn("held finalization lock leaves the referral pending without a write or new task claim", self.phase0)
-        self.assertLess(
-            self.phase0.index("run the existing lock-free pre-work guard"),
-            self.phase0.index("with the checks clear, create or refresh"),
-        )
-
     def test_changed_plan_review_precedes_digest_refresh(self) -> None:
-        self.assertIn("any identity mismatch, digest drift", self.phase0)
-        self.assertIn("held finalization lock leaves the referral pending without a write or new task claim", self.phase0)
+        self.assertIn("any identity mismatch or digest drift", self.phase0)
         self.assertIn("unchanged plan bytes follow execute-plan's existing recovery behavior", self.phase0)
         self.assertLess(
             self.phase0.index("fresh plan review records `ready=yes`"),
@@ -163,16 +142,9 @@ class ActivePlanReferralContractTest(unittest.TestCase):
             self.referral.index("resumes at the first incomplete task"),
         )
 
-    def test_authoring_claim_lives_until_placement_matched_closeout(self) -> None:
-        self.assertIn("normal plans authoring claim", self.phase0)
-        self.assertIn("keep it through execute-plan completion", self.phase0)
-        self.assertIn("delete the claim only after execute-plan closeout verifies placement-matched completion-claims evidence", self.phase0)
-        self.assertIn("maintenance-template claim-deletion procedure", self.phase0)
-        self.assertIn("only after", self.phase0)
-
     def test_referral_reuses_run_without_new_placement_or_finalization(self) -> None:
         self.assertIn(
-            "do not create a second worktree or second branch, second execution run, closeout baseline, or acquire a nested done lock",
+            "do not create a second worktree or branch",
             self.phase0,
         )
         self.assertNotIn("wait-acquire", self.phase0)
@@ -189,38 +161,6 @@ class ActivePlanReferralContractTest(unittest.TestCase):
             self.referral,
         )
         self.assertIn("the covered-origin gate requires the matching entry and current session", self.referral)
-
-    def test_second_covering_plan_stands_down_even_with_matching_run(self) -> None:
-        for surface, gate in (("body", self.authoring_body_gate), ("payload", self.authoring_payload_gate)):
-            with self.subTest(surface=surface):
-                for matching_run_witness in (
-                    "covered: require this edit's matching active-plan referral",
-                    "manifest plan_path/run_session_id/backlog_origin/request/decision/next_action",
-                    "session_id=manifest.session_id",
-                    "claim(session/plan/branch)=manifest(session_id/plan_path/run_branch)",
-                    "placement(worktree/branch)=manifest(run_worktree/run_branch)",
-                ):
-                    self.assertIn(matching_run_witness, gate)
-                self.assertIn("no other open plan covers this origin; else covered stand-down", gate)
-
-    def test_covered_origin_claim_exception_is_exact_and_mirrored(self) -> None:
-        for surface, gate in (("body", self.authoring_body_gate), ("payload", self.authoring_payload_gate)):
-            with self.subTest(surface=surface):
-                for witness in (
-                    "top-level uncovered: preflight; no run manifest/claim",
-                    "covered: require this edit's matching active-plan referral",
-                    "manifest plan_path/run_session_id/backlog_origin/request/decision/next_action",
-                    "session_id=manifest.session_id",
-                    "claim(session/plan/branch)=manifest(session_id/plan_path/run_branch)",
-                    "placement(worktree/branch)=manifest(run_worktree/run_branch)",
-                    "no other open plan covers this origin; else covered stand-down",
-                ):
-                    self.assertIn(witness, gate)
-                ordinary = "top-level uncovered: preflight; no run manifest/claim"
-                covered = "covered: require this edit's matching active-plan referral"
-                self.assertLess(gate.index(ordinary), gate.index(covered))
-                self.assertLess(covered_index := gate.index(covered), gate.index("manifest plan_path/run_session_id/backlog_origin"))
-                self.assertLess(covered_index, gate.index("session_id=manifest.session_id"))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,7 @@
+# Backlog: Handle uppercase [X] checkbox markers in the handoff reconciler projection
+
+Status: rejected (2026-11-22; low priority, no witness, no recurrence for 3+ weeks; 2026-11-22 triage sweep under the Machinery admission protocol)
+
+Cluster: docs/history/backlog/2026-10-31-handoff-reconciler-cas-reread-window.md; docs/history/backlog/2026-10-31-handoff-reconciler-dead-drift-mappings.md; docs/history/backlog/2026-10-31-handoff-reconciler-env-hermeticity.md; docs/history/backlog/2026-10-31-handoff-reconciler-reread-contract-shape.md; docs/history/backlog/2026-10-31-handoff-reconciler-span-rule-docstring.md; docs/history/backlog/2026-11-02-handoff-reconciler-launch-digest-pinning.md; docs/history/backlog/2026-11-02-handoff-reconciler-outcome-contract-row.md; docs/history/backlog/2026-11-02-handoff-reconciler-reviews-dir-facts-resolution.md (shared reconcile_execute_plan_handoff.py implementation surface; each residual retains its own defect scope)
+
+Driving force: code-quality. `scripts/reconcile_execute_plan_handoff.py` checkbox regexes match only lowercase markers; a GFM-valid `- [X]` section reconciles successfully while storing a false projection (checkbox False, 0/0), satisfying the projection-incomplete gate with an empty projection. Normalize the marker class case-insensitively or refuse uppercase markers as an unsupported shape. Found by the Task 1 intermediate review (risk lens, 2026-10-31).

@@ -27,12 +27,12 @@ The runner uses the latest committer timestamp that changed each existing archiv
 
 ## Related
 
-- **`done`** invokes this skill through its commit run, after the one landing sweep gates the staged set. The runner holds the repository merge lock inside its own process for each mutation (the sync and the drift-witness append; the runner-owned span, released in an always-run finally before the runner returns), so no caller-side lock management exists.
+- **`done`** invokes this skill after its landing step. The runner holds the repository merge lock inside its own process for each mutation (the sync and the drift-witness append; the runner-owned span, released in an always-run finally before the runner returns), so no caller-side lock management exists.
 - **`plans`** owns plan lifetime and cleanup under `{tmp_dir}`; this skill does not discover or sweep local tmp files.
 
 ## When to Use
 
-- Called from the `done` skill's commit run after the landing sweep.
+- Called from the `done` skill after landing.
 - Run standalone to save recent review and metrics archives to the local `docs` branch.
 
 ## Step 2: Sync to the `docs` branch
@@ -49,7 +49,7 @@ The runner prints any pruned branch paths (including paths absent from the check
 
 ## Step 3: Lesson-Scope Drift Witness Append
 
-When the caller holds a lesson-scope-audit drift witness line (from done Step 3 item 4a) for a corpus whose path is gitignored, the docs-branch-only path has no `done` Step 3 corpus commit to carry the line, so this step lands it as the body of an append-only empty commit on the docs branch.
+When the caller holds a lesson-scope-audit drift witness line (from the done Step 2 lesson-scope audit) for a corpus whose path is gitignored, the docs-branch-only path has no `done` Step 3 corpus commit to carry the line, so this step lands it as the body of an append-only empty commit on the docs branch.
 
 Contract: the caller passes the exact witness line as the single argument; the line must start with lesson-scope-audit: (fail loud otherwise). The caller owns the witness line text (done owns the content, docs-branch the append mechanics, per the integration point below); this skill defines no canonical line. Invoke the append from the audited project repository root; the skill does not resolve or verify the root (the docs-branch refusal only guards the current repo).
 
@@ -105,7 +105,7 @@ This only works when an old `git stash push --all` run happened after the files 
 ## Integration Points
 
 ### With `done` and `plans` skills (docs/tmp sweep)
-The done landing sweep's `docs-tmp-sweep` gate and `plans` **Plan Lifecycle** own local `{tmp_dir}` cleanup. The docs-branch runner excludes tmp and leaves local tmp bytes untouched.
+The `plans` **Plan Lifecycle** own local `{tmp_dir}` cleanup. The docs-branch runner excludes tmp and leaves local tmp bytes untouched.
 
 ### With `done` (drift witness)
-done Step 3 items 4a and 6 invoke this step's witness append when the audited corpus is gitignored; docs-branch owns the append mechanics, done owns the witness line text.
+done Step 2 item 3 (the lesson-scope audit) invokes this step's witness append when the audited corpus is gitignored; docs-branch owns the append mechanics, done owns the witness line text.

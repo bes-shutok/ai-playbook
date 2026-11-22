@@ -43,14 +43,6 @@ class ExecutePlanRegistrationTest(unittest.TestCase):
             "evidence criterion exceeds UTF-8 item byte limit",
         )
 
-    def test_plans_authoring_watcher_operations_remain_reachable(self) -> None:
-        runtime_source = (ROOT / "scripts/execute_plan_runtime.py").read_text(encoding="utf-8")
-        watcher_source = (ROOT / "scripts/execute_plan_resume_watcher.py").read_text(encoding="utf-8")
-        for operation in ("plans-watcher-schedule", "plans-watcher-supersede", "plans-watcher-fire"):
-            self.assertIn(operation, runtime_source)
-        self.assertIn("class PlansAuthoringWatcherAdapter", watcher_source)
-        self.assertNotIn("class RuntimeResumeWatcherAdapter", watcher_source)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,11 @@
+---
+worth: yes
+reason: migrated, priority high
+where: agents/skills/slack-message/SKILL.md
+added: 2026-11-21
+---
 # slack-message: no stated path when the session has no Slack draft-save integration
 
-Status: open
-Priority: high
-Class: fix-class
-Origin class: session-observed skill-usage issue
 
 ## Skill and step
 - `agents/skills/slack-message/SKILL.md`, Core workflow step 5 and "Saving the draft (required delivery method)".

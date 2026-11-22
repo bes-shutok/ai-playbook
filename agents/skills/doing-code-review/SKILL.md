@@ -18,7 +18,7 @@ Do not use this skill for implementing, triaging, or replying to existing review
 
 **Doc/skill-only diffs.** When the review scope is Markdown, skills, or guidelines and the plan's Validation Commands are grep/hygiene (no production mutators), the `testing` worker uses those commands as primary evidence. Do not invent mutation trees, scratch validators, or throwaway harnesses under `{tmp_dir}/execute-plan/<PLAN_SLUG>/` or `{tmp_dir}/code-review/`.
 
-Review findings are evidence to assess, not authorization to broaden the reviewed change's scope; findings outside the accepted scope become backlog items (per receiving-review Backlog capture) unless the user explicitly expands scope.
+Review findings are evidence to assess, not authorization to broaden the reviewed change's scope; findings outside the accepted scope and not related to the reviewed change become backlog items (per receiving-review Backlog capture) unless the user explicitly expands scope; related ones are fixed or dropped.
 
 ## Modes
 
@@ -28,7 +28,7 @@ Review findings are evidence to assess, not authorization to broaden the reviewe
 | **Direct** | "review and post directly", "skip staging" | Post findings immediately to PR (legacy behavior), still write staging doc as record |
 | **Fix** | "review and fix", "fix mode" | Fix confirmed issues, commit, signal for re-review |
 
-**Always produce the staging doc**, regardless of mode. For local branch reviews (not GitHub PRs), use branch-based naming. The staging doc serves as both approval artifact (for PRs) and persistent record (for all reviews). Draft the staging record pair per `review-staging`'s Finding-construction recipe (scaffold before drafting; `validate_review_staging.py --scaffold`), never by imitating a recent record.
+**Always produce the staging doc**, regardless of mode. For local branch reviews (not GitHub PRs), use branch-based naming. The staging doc serves as both approval artifact (for PRs) and persistent record (for all reviews). Write the record per `review-staging`.
 
 ### Hard Gates (apply before and after every step)
 
@@ -62,10 +62,10 @@ This step inherits the `github-pr-workflow` scope gate: remote writes remain ope
 
 Before launching workers or creating a staging record:
 
-1. Capture `git status --short` and preserve every pre-existing change. Product source, configuration, tests, and ordinary project documentation are read-only during review. Review work may write only the resolved review staging Markdown/sidecar files and ephemeral files under `{tmp_dir}`. Applying code fixes is a separate, explicitly requested fix-mode task.
-2. Resolve `{reviews_dir}` from the repository instructions, then enumerate every existing record and sidecar for the same PR, including focused, risk, and suffixed filenames. Read their Metadata, statuses, findings, and sidecars before choosing a path.
+1. Capture `git status --short` and preserve every pre-existing change. Product source, configuration, tests, and ordinary project documentation are read-only during review. Review work may write only the resolved review staging Markdown file and ephemeral files under `{tmp_dir}`. Applying code fixes is a separate, explicitly requested fix-mode task.
+2. Resolve `{reviews_dir}` from the repository instructions, then enumerate every existing record for the same PR, including focused, risk, and suffixed filenames. Read their Metadata, statuses, and findings before choosing a path.
 3. Choose exactly one canonical staging record for the current review pass. Treat existing focused or partial records as input to merge or update, not as permission to create another primary record. If multiple records exist, record `Supersedes` and `Superseded by` links, mark non-canonical records `SUPERSEDED`, and post only from the canonical record.
-4. Create a new path only when no matching record exists, the user explicitly requests a new review round, or the previous record is final and this is genuinely a new round. The canonical path decision must happen before workers launch, and the same Markdown/sidecar pair must be used for synthesis, triage, and posting. Make the decision mechanical: run the record selection helper (`scripts/review_record_selection.py select`) before workers launch and write only the helper-emitted paths. On a refused selection (differing source digest, no explicit decision) never rewrite the prior record; on a `new-round` decision run the helper's `backup` subcommand first and record the printed backup path in the new record's Metadata (`Backup of prior record:`).
+4. Create a new path only when no matching record exists, the user explicitly requests a new review round, or the previous record is final and this is genuinely a new round. Decide the path before workers launch and use the same file for synthesis, triage, and posting. Never rewrite a prior round's file; a new round writes the next `-r<N>` file.
 5. Capture `git status --short` again after review staging and before any posting. If the review run produced a source, configuration, test, or ordinary documentation change, stop and report it; do not silently include or fix it as part of review.
 
 ### Resolve the comparison basis
@@ -91,7 +91,7 @@ After the second failed scope comparison, allocate a successor before recovery a
 
 Use `review-staging`'s selector, backup, and supersession sequence, binding each successor's source digest to the complete new reviewed scope. For an orphan, `recover-orphan` is the allocation step: use its emitted pair and `Orphan recovery:` receipt; do not select again or infer provenance. For a legacy record missing either OID, run `verify-digest` with explicit current base and head over the reviewed-scope filter. A matching digest proves current bytes only; never fill historical OIDs or post the legacy record. Allocate a full successor with the current pair before workers, and post only after the normal pre-post check.
 
-For a delta successor, preserve prior findings and triage statuses, give every prior finding a `keep`, `revise`, or `drop` disposition, carry findings outside the delta unchanged, and adjudicate delta-anchored findings against new bytes. Link unchanged-scope coverage to the prior artifact and sidecar, and add fresh delta coverage. A full re-review covers the complete new scope and carries no prior findings or coverage. The final check is read-only; the interval before posting is bounded and not atomic.
+For a delta successor, preserve prior findings and triage statuses, give every prior finding a `keep`, `revise`, or `drop` disposition, carry findings outside the delta unchanged, and adjudicate delta-anchored findings against new bytes. Link unchanged-scope coverage to the prior artifact, and add fresh delta coverage. A full re-review covers the complete new scope and carries no prior findings or coverage. The final check is read-only; the interval before posting is bounded and not atomic.
 Before assessment, scan existing PR review comments for author-documented scope decisions (intentional MVP limits, deferred routes, "for now" behavior). Use them in Step 4.2 assumption checks and dedup; do not treat seed-data or domain-model roles as in-scope requirements when the PR description, tests, and author threads say otherwise.
 
 For PR reviews, use `github-pr-workflow`'s **Capture and recheck PR scope** procedure. Do not checkout or pull PR branches. This skill owns review mode, findings, and staging-record updates; the shared procedure owns ref refresh and scope checks.
@@ -206,13 +206,13 @@ Record in staging Metadata under the `Guideline pack:` field (the field name `re
 
 ## Step 3: Launch Sub-Agents in Parallel
 
-Select the full or focused panel per `review-agents/review-panel-selection.md`, recording its rationale and Domains. Before launch, mint usage per `review-staging`'s **Usage capture (production write path)** and carry its identity through the round; when the round runs from a linked worktree and the capture prints nothing, capture from the primary checkout and merge the JSON into the sidecar from a temp file (the capture's stderr note names the anchor it used).
+Select the full or focused panel per `review-agents/review-panel-selection.md`, recording its rationale and Domains.
 
 **Soften watchlist (multi-round / review-loop):** Before launching workers, read `### Soften watchlist` from the previous staging doc for this branch (and git log subjects matching `Soften r` when the section is missing). Pass every `open` row into each relevant worker prompt. Workers must either restage the issue or return an explicit reaffirmation; the orchestrator records the outcome in the new staging doc. Do not discard with `prior-review` alone when the prior outcome was a soften/revert.
 
 Launch all selected review worker agents **in parallel** using your agent's sub-agent execution capability (parallel launches when supported). Wait for all to complete before proceeding.
 
-**Persist worker returns on arrival:** as each worker returns, before any synthesis or dedup work, write that return verbatim to a per-worker payload file under the round's session dir (`{tmp_dir}/code-review/<slug>/` for a standalone review; `{tmp_dir}/execute-plan/<PLAN_SLUG>/` when the execute-plan parent orchestrates the round) named `review-<round>-worker-<name>-payload.md` (round `1` for a standalone review), and cite those payload files as the staging record's input with a `Worker payloads:` line in the staging record's `## Metadata`. A return must never live only in the orchestrator conversation: a context compaction between arrival and synthesis voids the round's per-worker attribution (the Panel Solo/Echo counts) with no recovery path from any durable surface, and a round whose attribution is unrecoverable cannot be staged honestly.
+**Persist worker returns on arrival:** as each worker returns, before any synthesis or dedup work, write that return verbatim to a per-worker payload file under the round's session dir (`{tmp_dir}/code-review/<slug>/` for a standalone review; `{tmp_dir}/execute-plan/<PLAN_SLUG>/` when the execute-plan parent orchestrates the round) named `review-<round>-worker-<name>-payload.md` (round `1` for a standalone review), and cite those payload files as the staging record's input with a `Worker payloads:` line in the staging record's `## Metadata`. A return must never live only in the orchestrator conversation: a context compaction between arrival and synthesis voids the round's per-worker attribution (which worker reported which finding) with no recovery path from any durable surface, and a round whose attribution is unrecoverable cannot be staged honestly.
 
 Each worker receives:
 1. **`severity-calibration.md`** (always; tier definitions and decision procedure)
@@ -262,7 +262,9 @@ Each worker returns a JSON array plus `descendant_launches`. Fully expanded find
 ]
 ```
 
-**Stats sidecar:** write `{reviews_dir}/<same-basename>.stats.json` per `review-staging` in the same pass as the staging doc; every canonical record carries all four `## Findings` severity headings (`None` when empty), zero-finding rounds included. Version-1 sidecars dated on or after `EXTENDED_SIDECAR_MIN_DATE` must carry the freshness fields `review_mode`, `risk_signals`, `prior_findings_filter`, and `last_fix_commit`; a version-1 sidecar dated on or after `RECORD_KIND_SIDECAR_MIN_DATE` declares `record_kind: canonical`; the clean-verdict rules, the min-date fences (`EXTENDED_SIDECAR_MIN_DATE`, `RECORD_KIND_SIDECAR_MIN_DATE`), and the validator-copy refresh recovery live in `review-staging`; field types and the descriptor-bound values live in the validator's schema descriptor, whose structural shapes `--scaffold` renders; the remaining allowed values (the findings-row enums, the discard codes, the panel statuses) stay documented in `review-staging`.
+**Verdict line:** end `## Summary` with `Verdict: ready=yes` or `Verdict: ready=no` per `review-staging`. Every record carries all four `## Findings` severity headings (`None` when empty), zero-finding rounds included.
+
+**Cause inputs:** when the diff closes a backlog row or executes a plan, give the `design-simplicity` worker the origin row, the investigate entry, the `cause_check.py seen` output for the changed paths (`--until` the diff's first commit date) and, when the diff executes a plan, its `Cause evidence:` and question file; a focused panel keeps `design-simplicity` in the set for such a diff. The worker applies `architecture#symptom-vs-cause`.
 
 **Conditional lenses:** load premortem and concurrency inside `risk` per `review-panel-selection.md`.
 
@@ -278,13 +280,13 @@ The orchestrator **coordinates** sub-agents; it does **not** re-do their analysi
 |----|--------|
 | Launch agents, wait, parse JSON returns | Re-analyze the diff inline while agents run |
 | Dedup, tone-check, verify line numbers, drop invalid findings | Re-read sources to expand thin `body` text (relaunch the agent instead) |
-| Record Review Statistics per `review-staging` while deduping (Panel with Solo/Echo, Deduplication groups, Discarded with Pattern, Severity calibration, Triage placeholder) | Re-derive full contract-vs-code analysis the agent should have returned |
+| Dedupe findings and keep a short list of discarded raw findings with one reason each, per `review-staging` | Re-derive full contract-vs-code analysis the agent should have returned |
 | Spot-check a claim only when the agent's stated evidence is missing or contradicts a quick grep | Copy full agent JSON into orchestrator chat when paths/counts suffice |
 | Write staging doc from agent payloads + §4.12 polish | |
 
 **Insufficient sub-agent output:** relaunch the responsible agent with a focused prompt ("expand finding N to §4.12 depth with quoted contract and code behavior"). Treat orchestrator expansion as recovery only, not the normal path.
 
-**Noncanonical Pattern ID gate (before staging):** before writing the staging doc, check every collected finding's `pattern`. A pattern that is not `<lens>#<kebab-slug>` with an owner from the declared shared set (item 13 in Step 3), including a colon body tag (`shrink:`), a legacy-only owner (`prose-clarity`), or a missing pattern, must not be staged as-is: relaunch the responsible worker to re-tag the finding canonically (or map it to `unknown#<slug>` when no catalog pattern fits). Version-1 sidecars reject noncanonical pattern IDs, so normalizing here keeps the validator gate green.
+**Noncanonical Pattern ID gate (before staging):** before writing the staging doc, check every collected finding's `pattern`. A pattern that is not `<lens>#<kebab-slug>` with an owner from the declared shared set (item 13 in Step 3), including a colon body tag (`shrink:`), a legacy-only owner (`prose-clarity`), or a missing pattern, must not be staged as-is: relaunch the responsible worker to re-tag the finding canonically (or map it to `unknown#<slug>` when no catalog pattern fits).
 
 ## Step 4: Assessment Pass
 
@@ -547,7 +549,7 @@ After dedup in §4.5, for every finding (all severities):
 
 **Self-check before marking staging doc complete:** For each finding with an actionable fix, ask: "Could the author apply this without a follow-up chat?" If no, the Comment is missing a §4.9.0 snippet or sufficient detail; relaunch or expand. For Medium+ findings, also confirm §4.12 section depth.
 
-**Mechanical gate:** run `python3 "${REVIEW_STAGING_VALIDATOR:-$HOME/.ai-playbook/scripts/validate_review_staging.py}" --hard "<staging-path>" --source-code-repo <repo-root> --source-code-plan "<sidecar-path>"` before reporting findings to the user; the code-source context is what lets the validator read the certification seal from disk, compare the sidecar's recorded certified range against it, regenerate the reviewed diff, and grade a declared corrections chain, so a round claiming a comment-only corrections re-bind is verifiable only when the invocation passes it (a missing or erroring classifier surfaced through the graded context takes the re-review default with the execute-plan copy remedy, and a hand-composed verdict never serves as evidence). The sidecar must carry `source_kind: "code"`: the code-source context type-checks the sidecar's declared source kind, and a sidecar without it hard-fails the gate as a tool error rather than degrading. Fix validation errors before the round is complete.
+**Gate:** do not report findings to the user until the record is written with all four severity headings, a Summary, and a verdict line.
 
 **Contract section gate:** Before using **What the contract says**, name the normative source and confirm it is in the PR diff (for example `app/api/openapi.yaml` response text, a README section the PR edits, a schema or test the PR adds). If the normative source is company engineering guidelines, use **As per company guidelines** with a verified public company-playbook URL and rule number (see §4.9.1), not **What the contract or docs say**. If the rule cannot be verified at a public URL, use suggestion tone and common best practices instead of a guideline citation. If the only source is a gitignored instruction file or private guideline without a public mirror, drop the finding or reframe the opening section as **What this PR establishes** (in-PR design, tests, or persistence the change itself introduces). Do not suggest relaxing or rewriting that source as the fix when the cited "contract" was never PR-visible.
 
@@ -581,7 +583,7 @@ Read `openapi.yaml` line 261, `ExternalConsentUpdateOrchestrator.java`, api-refe
 
 ## Step 5: Output
 
-**ALWAYS write the staging document**, regardless of mode. The staging doc is the primary deliverable and serves as both approval artifact (for PRs) and persistent record (for all reviews). Include `## Review Statistics` on every review (including zero-finding rounds) per `review-staging`.
+**ALWAYS write the staging document**, regardless of mode. The staging doc is the primary deliverable and serves as both approval artifact (for PRs) and persistent record (for all reviews).
 
 ### Step 5.1: High-level tasks follow-up (module-split repos)
 
@@ -610,66 +612,18 @@ Branch names are sanitized: slashes replaced with dashes, max 30 chars. No prefi
 
 Write all findings to the staging document instead of posting directly. This allows the reviewer to inspect, edit, or drop findings before they reach the PR author.
 
-**Document format** (hierarchy, `## Review Statistics`, and the finding closed values per `review-staging`'s `Closed enums` line; code-review severities and optional `Status` below):
+**Document format** (per `review-staging`; code-review severities and optional `Status` below):
 
 ```markdown
 # Code Review: <PR #<number>; <title> OR Branch <head> → <base>>
 
 ## Metadata
 - Type: PR Review / Branch Review
-- Record kind: canonical
 - Date: YYYY-MM-DD
 - PR: <url> (if PR review)
 - Branch: <head> → <base> (if branch review, include plan reference if applicable)
 - Findings: <staged count>
 - Status: STAGED (not yet posted)
-
-## Review Statistics
-
-### Panel
-| Worker | Lenses | Parent worker | Status | Raw | Solo | Echo | Relaunch |
-|--------|--------|---------------|--------|-----|------|------|----------|
-| correctness-completeness | quality, implementation | none | complete | 2 | 1 | 1 | no |
-| risk | security | none | complete | 0 | 0 | 0 | no |
-
-### Counts
-- Workers launched: 5
-- Workers skipped: 0
-- Raw findings (all workers): 5
-- Staged findings: 3
-- Discarded during synthesis: 2
-- Solo staged (unique agent origin): 1
-- Echo staged (multi-agent dedup): 2
-
-### Deduplication groups
-| Staged # | Workers | Lenses | Theme |
-|----------|---------|--------|-------|
-| 1 | correctness-completeness | quality, implementation | Null guard missing on batch path |
-
-When none: `None (each staged finding had a single agent origin).`
-
-### Discarded findings
-| Worker | Worker severity | Pattern | Theme | Reason | Notes |
-|--------|-----------------|---------|-------|--------|-------|
-| documentation | Low | documentation#prose-verbose-comment | Rename variable | noise | Optional cleanup only |
-
-When none: `None.`
-
-### Severity calibration
-| Staged # | Worker | Lens | Worker severity | Staged severity | Delta |
-|----------|--------|------|-----------------|-----------------|-------|
-| 2 | correctness-completeness | quality | Low | Medium | upgraded |
-
-When none: `None (agent severities matched staged severities).`
-
-### Triage outcomes
-| Worker | Staged | Fixed | Dropped | Deferred | Pending |
-|--------|--------|-------|---------|----------|---------|
-| correctness-completeness | 2 | 0 | 0 | 0 | 2 |
-
-Before triage: Pending = Staged for each agent; Fixed/Dropped/Deferred = 0. After `receiving-review`: recompute from finding **Triage** fields.
-
-For each deferred or downgraded finding, retain its durable consequence (including any applicable invariant consequence) and explicit reopen condition in **Analysis**; compare related findings against that record.
 
 ## Findings
 
@@ -712,14 +666,14 @@ None.
 
 None.
 
-### Overflow manifest
-| Worker | Pattern | Anchor | Severity | Confidence | Consequence |
-|--------|---------|--------|----------|------------|-------------|
+## Summary
+<what was reviewed, what blocks, what was dropped>
+
+Verdict: ready=no
 ```
 
 Do not include `Side` in staging documents; it is always `RIGHT` for GitHub inline comments and adds noise for branch-only reviews. When posting approved findings to a PR, set `side: RIGHT` in the API payload only (not in the markdown staging file).
 
-The `- Record kind: canonical` template value stays bare: copy it verbatim, because the validator's enum gate reads the value after the colon and an annotation in the value slot fails the gate. The line is required when the staging filename's leading `YYYY-MM-DD` date is on or after `RECORD_KIND_SIDECAR_MIN_DATE` per `review-staging`; the non-canonical kinds are covered in that skill's Record kinds section.
 
 **Status values** (user or triage skill edits these):
 - `pending`: not yet triaged or still open after triage
@@ -731,7 +685,7 @@ The `- Record kind: canonical` template value stays bare: copy it verbatim, beca
 
 **Staging record header Status transitions (posting):** the header value `STAGED (not yet posted)` moves to `POSTED` only when every intended finding is live on the pull request and `github-pr-workflow` reports `current`. When the shared procedure reports `stale`, set `STALE (scope moved after submission; successor required)` and keep all findings `pending`, even when comments landed; stop retries and allocate successor recovery immediately. This stale disposition takes precedence over partial-comment recovery. When scope remains current but findings remain unlanded after the bounded recovery pass, use `INCOMPLETE (posting incomplete; unlanded findings remain pending)` and keep unlanded findings `pending`; a later posting pass re-runs verification. The submission call's success response alone is never evidence of `POSTED`. After a current post, landed findings carry per-finding Status `posted`; the list's `post` value records pre-posting approval.
 
-After triage, update `## Review Statistics` → **Triage outcomes** and each finding's **Triage** per `review-staging`. For each deferred or downgraded finding, record its durable consequence (including any applicable invariant consequence) and reopen condition so related findings can be compared with that record. Update the required `.stats.json` sidecar alongside the staging doc.
+After triage, update each finding's **Triage** per `review-staging`. For each deferred or downgraded finding, record its durable consequence (including any applicable invariant consequence) and reopen condition so related findings can be compared with that record.
 
 **Triage presentation freeze** (see `review-agents/severity-calibration.md` § Ordering): do not reshuffle Findings by blocking, blast radius, reachability, or confidence during triage. Keep ascending finding-ID order within each severity section. When a finding's severity changes, move only that block into the matching `###` section.
 
@@ -750,7 +704,7 @@ When the user says "post comments", "post the review", or "post approved":
 2. Collect all findings with `status: post` or `status: edit` (or `pending` when the user explicitly approves posting all pending)
 3. For each finding, read the `#### Comment` block verbatim; verify `File`/`Line` are in diff hunks (§4.9); complete `github-pr-workflow`'s PR scope recheck against the captured baseline and the staged Metadata; post via `github-pr-workflow` as inline comments only when both still match
 4. **Post-submission landing verification (mandatory; never skipped, even when the submission call reports success):** build the intended set: one entry per posted finding with its `File`, `Line`, and a distinctive body fragment of its `#### Comment` text (for example the first sentence). Fetch the live pull-request review comments with the `github-pr-workflow` "Fetch existing review comments before active review" primitive. When the posting used one review submission that returned a review id and this is the first verification run, first narrow to the comments whose `pull_request_review_id` matches that id; in any later verification run after individual re-posts, match against all review comments, because individually posted comments do not carry the batch submission's review id; when the posting returned no review id, match against all review comments. The same all-comments match applies when findings were posted across multiple review submissions. A finding has landed only when the live collection contains a comment with the same path, line, and distinctive body fragment. The staging Status header is the durable freshness disposition; the Landing receipt records comment delivery only. This verification applies to GitHub PR postings only; branch reviews have no remote landing to verify. After the fetch-and-compare, write the `## Landing receipt` section into the staging document: one `landing:` line per intended finding with `file=`, `line=`, `fragment=`, `comment=`, `landed=yes|no`, plus the `intended=<n> landed=<m>` summary line; the receipt is the recorded output of this verification, never a substitute for it.
-5. When every intended finding has landed and the shared procedure reports `current`, set the intended findings' Status to `posted` and the header to `POSTED`, then run `python3 scripts/check_review_landing_receipt.py <staging-doc>`. On exit 1, revert the header to the incomplete status, reset affected findings to `pending`, and report the receipt defects; proceed only after exit 0. Keep dropped findings as `drop`, report posted and dropped findings, and cite the checker pass. Apply the shared Status transitions above whenever the procedure reports `stale` or findings remain unlanded.
+5. When every intended finding has landed and the shared procedure reports `current`, set the intended findings' Status to `posted` and the header to `POSTED`, and re-read the posted comments once to confirm each landed. Keep dropped findings as `drop` and report posted and dropped findings. Apply the shared Status transitions above whenever the procedure reports `stale` or findings remain unlanded.
 6. When any finding did not land and the shared procedure reports `current`, use one bounded recovery pass: before each individual retry, recheck the captured scope through `github-pr-workflow`; post the missing finding against the captured `headRefOid`, then recheck scope before another retry. If any check reports `stale`, stop retries and apply the stale transition above. Only while scope remains current, re-run step 4 over the full intended set after the recovery pass. When findings remain unlanded, use the incomplete status above; mark landed findings `posted` only after current scope and the landing-receipt checker pass. Never retry a finding against a newer head as part of the old review.
 
 ### Direct Mode (skip staging)
@@ -809,13 +763,13 @@ Staging doc fields (author-facing quality is in **Comment**, not a terse summary
 ## Integration Points
 
 ### With `review-staging` skill
-Staging doc hierarchy and `## Review Statistics` are defined in `review-staging` (Panel with Solo/Echo, Pattern tags, Severity calibration, Triage outcomes). Populate synthesis stats during orchestrator dedup; update Triage outcomes after triage without rewriting synthesis tables.
+The record layout is defined in `review-staging`. Update each finding's Triage after triage.
 
 ### With `bootstrap-ai-playbook` skill
 Writes and refreshes `.ai-playbook/facts.md` when Terms triggers fire (`using-skills` Step 0). This skill reads `{reviews_dir}` and other doc paths from that file before writing staging docs under `{reviews_dir}/`.
 
 ### With `execute-plan` skill
-Phase 3: the execute-plan **parent** runs this skill as the review orchestrator and launches lens workers (default). Nested "Code Review" sub-agent only when the parent cannot fan out. Exits after one fresh review of the current digest has zero unresolved blocking findings, except a re-bind through verified comment-only corrections rows: `scripts/code_delta_classifier.py` proves the comment-only class over the certified range's committed before and after heads, the CLI-produced row on the review record re-binds the digest with zero rounds, and a missing or erroring classifier at that boundary takes the fresh-review default with the execute-plan copy remedy (the same exception as review-loop's exit criteria; the graded owner text is execute-plan's Phase 3 accepted-fix rule). Post-fix reviews use blind correctness plus every distinct owning or affected worker.
+Phase 3: the execute-plan **parent** runs this skill as the review orchestrator and launches lens workers (default). Nested "Code Review" sub-agent only when the parent cannot fan out. Phase 3 owns the round cap, the early exit, and the final pass. Post-fix reviews use blind correctness plus every distinct owning or affected worker.
 
 ### With `execute-plan-stack` skill
 The execute-plan-stack skill's stack-final fresh review consumes this skill as a review executor, with the full stack diff from the stack base commit through the stack tip as the review range, the consumer naming the base explicitly.

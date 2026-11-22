@@ -140,6 +140,8 @@
     "agents/skills/maintenance/codex.md": 13624,
     "agents/skills/plan-stack/SKILL.md": 11770,
     "agents/skills/self-heal/SKILL.md": 21461,
-    "agents/skills/unit-test-runner/maven.md": 13178
+    "agents/skills/unit-test-runner/maven.md": 13178,
+    "agents/skills/root-cause/SKILL.md": 17643,
+    "agents/skills/root-cause/question-standard.md": 11027
   }
 }

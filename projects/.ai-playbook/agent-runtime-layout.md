@@ -111,11 +111,7 @@ the rule.
   identities and holds the targeted origin or plan open before any setup or
   authoring work, never dispatching it to another runtime; Task 2 of
   `docs/history/plans/2026-10-27-agent-type-affinity-before-plan-work.md`
-  promoted it from warning-only after this check's first true catch was
-  recorded in `scripts/gate_liveness_ledger.json` (guard
-  `agent-type-affinity-check`), and the blocker is admitted as
-  `protocol:agent-type-affinity-check` in `scripts/machinery_registry.json`
-  (review by 2027-01-27). The catch evidence is the witnessed origin
+  promoted it from warning-only after this check's first true catch. The catch evidence is the witnessed origin
   `docs/history/backlog/2026-10-26-session-channel-zcode-runtime-derivation-empty.md`
   (labeled `Required agent type: zcode`) against the 2026-10-27 Codex session
   that selected it; the hold-and-report outcomes for an unrecognized target
@@ -146,7 +142,7 @@ the rule.
 - `execute-plan-stack` (`agents/skills/execute-plan-stack/SKILL.md`): owns stack branch ordering, evidence verification, draft pull request creation, and run records; consumes the task-only execution boundary from `execute-plan`.
 
 ### Maintenance scheduler (`agents/skills/maintenance/`)
-- `maintenance`: unattended scheduler turn (surveys backlog, plans, and quota); its monitor step prunes and authors the top ready entry of docs/history/backlog/PLAN-PROMPTS.md in-session when the authoring lane is free.
+- `maintenance`: unattended scheduler turn (surveys backlog, plans, and quota); its monitor step prunes and authors a ready entry from docs/history/prompts/plan/ in-session when the authoring lane is free.
 
 ### Agent harness design (`agents/skills/agents-best-practices/`)
 - `agents-best-practices`: vendored from [DenisSergeevitch/agents-best-practices](https://github.com/DenisSergeevitch/agents-best-practices) (MIT; upstream `metadata.version` in `SKILL.md` frontmatter, currently `1.2.0`).
@@ -289,7 +285,7 @@ python3 -c "import os; assert os.path.realpath(os.path.expanduser('~/.gemini/con
 
 - **`facts.md`:** identity, workspace roots, `shared_docs_dir`, skill keys, brag paths, entrypoints, MCP auth **path keys** (never commit).
 - **`credentials/`:** local OAuth backups for Slack/Atlassian MCP (`mcp-cursor.json`, `mcp-atlassian-mcp-remote/`). Mode `700`/`600`. Never commit.
-- **`scripts/`:** runtime copies of tracked scripts. Phase 1 deploys and byte-checks `validate_review_staging.py` against the repository source; durable symlink or installer management is a later telemetry phase.
+- **`scripts/`:** runtime copies of tracked scripts. durable symlink or installer management is a later telemetry phase.
 - **`README.md`:** overview of facts + guideline symlink layout (never commit).
 
 ## Shared project guidelines (`projects/.ai-playbook/`)

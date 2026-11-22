@@ -2,7 +2,7 @@
 
 ## Run 1 (2026-11-01, cold start, rotation_cursor 0 -> 46)
 
-- Combined corpus: 50 skill directories + 19 maintenance Markdown files + 205 open backlog rows = 274 units; batch size ceil(274/6) = 46; cursor range 0-45; the batch is the 46 skill directories agents-best-practices through tdd-guide (lexicographic, vendored `synced/` excluded from the rotation).
+- Combined corpus: 50 skill directories + 19 maintenance Markdown files + 205 open backlog items = 274 units; batch size ceil(274/6) = 46; cursor range 0-45; the batch is the 46 skill directories agents-best-practices through tdd-guide (lexicographic, vendored `synced/` excluded from the rotation).
 - Reviewers: 2 read-only sub-agents (cap respected); token budget recorded at the state record (350000); findings advisory.
 
 ### Diagnostic summaries (read-only, data, never failures)

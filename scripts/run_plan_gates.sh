@@ -27,14 +27,7 @@ Runs the standing plan gate set as one bundle, from the repository root
 gate fails; the bundle then exits 1 naming the first failing gate.
 
 Gates, in order:
-  python3 scripts/test_corrections_record.py
-  python3 scripts/test_plan_delta_classifier.py
-  python3 scripts/test_code_delta_classifier.py
-  python3 scripts/test_fix_plan_em_dashes.py
-  python3 scripts/validate_review_staging.py --selftest
   python3 scripts/test_plan_readiness.py
-  python3 scripts/plan_readiness.py --selftest
-  bash scripts/check_maintenance_pins.sh
   python3 scripts/test_check_no_em_dash.py
 
 Deliberately not in the bundle: the machine-specific hygiene scan
@@ -45,8 +38,7 @@ manually before commit, not a bundled gate.
 Per gate the bundle prints the gate command, its exit code, and its final
 `OUTCOME:` line. A gate whose selftest reports no OUTCOME line of its own
 reports `none`; its verdict rides the exit code. That none-class is the
-unittest suites, and the staging validator selftest (its printed `OUTCOME:`
-lines belong to the sub-runs it exercises, not to the selftest run itself).
+unittest suites.
 Full gate output is appended to one temporary log file: removed when every
 gate is green, kept and its path printed on failure.
 
@@ -99,14 +91,7 @@ if [[ -n "${RUN_PLAN_GATES_OVERRIDE:-}" ]]; then
   fi
 else
   gates=(
-    "python3 scripts/test_corrections_record.py"
-    "python3 scripts/test_plan_delta_classifier.py"
-    "python3 scripts/test_code_delta_classifier.py"
-    "python3 scripts/test_fix_plan_em_dashes.py"
-    "python3 scripts/validate_review_staging.py --selftest"
     "python3 scripts/test_plan_readiness.py"
-    "python3 scripts/plan_readiness.py --selftest"
-    "bash scripts/check_maintenance_pins.sh"
     "python3 scripts/test_check_no_em_dash.py"
   )
 fi

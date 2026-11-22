@@ -9195,3 +9195,15 @@ the same run-report discipline family).
 **Why:** witnessed 2026-11-21 (playbook repo, a review panel's empirical mutation probe over a new memory-supervisor suite): the trap pin's pinned child was a single process, so a pid-only kill (`kill -9 "$child"` in place of the group kill) passed every assertion; the folded fix spawned a marked grandchild, and the same mutation then left the grandchild holding the inherited pipe and the pin red. The pin's green runs had never been tested against the failure class it was written for.
 
 **See also:** #571 (the supervisor whose trap pin needed the discriminator), #286 (read what actually happened; the same verify-first posture applied to liveness).
+
+## 574. A Deleted Test Leg Leaves the Suite Green and Blind: Re-derive Surviving Fixtures Against Landed Validators in the Same Change
+
+**Principle:** Family H (verify the real thing: deleting a test's active leg removes the only witness of the contract it exercised; the remaining suite's green says nothing about that contract and cannot catch fixture rot against validators that changed in the same landing).
+
+**Shape trigger:** a simplification or cleanup landing that deletes test legs or guts a test class to its negative control while also tightening or rewriting validators the fixtures feed (a readiness gate cut to a new required shape, a recipe reduced to comment-only steps).
+
+**Rule:** when a landing deletes a test's active leg, re-derive every surviving fixture and helper against the landed validators in the same change, or leave a stub leg that keeps the contract's fixture shape load-bearing. A negative-control-only suite stays green through any validator change and proves nothing about the deleted contract; the next author to restore the leg inherits the stale fixture and the changed gate together, and misattributes the failure to the restore.
+
+**Why:** witnessed 2026-11-23 (playbook repo, a plan-review panel over a restored worktree-bootstrap test): a simplification landing had gutted the suite to its negative control while cutting the readiness gate to a Task-heading form and the bootstrap fence to comment-only variable resolution; the suite stayed green through all of it. The restored positive leg then failed twice before any production edit: the fixture plan lacked the gate's required Task heading (verified by running the gate over the fixture bytes), and verbatim fence execution in a sanitized environment created no directories (verified by running the fence). Execution caught both; the green baseline had hidden them.
+
+**See also:** #573 (the pin-discriminator rule; the same verify-first posture applied to pin strength rather than deletion hygiene), #502 (a peer landing superseding an in-flight run's procedure; the same landing-class hazard from the procedure side).

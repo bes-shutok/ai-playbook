@@ -3,8 +3,8 @@
 
 The execute-plan implementation route is host-native and sequential. This
 module no longer owns worker manifests, claims, launch lifecycle, or recovery.
-It keeps independently used authoring watcher, clocked-order, and Codex quota
-wake CLI operations plus small compatibility helpers used by repository tooling.
+It keeps the precondition and carrier-liveness CLI operations plus small
+compatibility helpers used by repository tooling.
 """
 
 from __future__ import annotations
@@ -326,25 +326,6 @@ def verify_preconditions(repo_root: Path | str, document: Mapping[str, Any]) -> 
     return _outcome("success", "completed", evidence or ["no predecessors declared"], "repository-read", "precondition:verify", 0, "continue-parent", predecessors=per_predecessor)
 
 
-_PLANS_WATCHER_OPERATIONS = (
-    "plans-watcher-schedule", "plans-watcher-supersede", "plans-watcher-fire",
-    "plans-resume-marker", "plans-progress", "plans-interrupt", "plans-terminal",
-    "budget-carrier-discharge",
-)
-_CLOCKED_ORDER_OPERATIONS = (
-    "clocked-order-schedule", "clocked-order-cancel", "clocked-order-due", "clocked-order-discharge-on-fire",
-    "clocked-order-begin-fire", "clocked-order-clear-fire", "clocked-order-migrate-carrier",
-    "clocked-order-verify-successor",
-)
-# The distinct nonzero exit for a blocked clocked-order-begin-fire result
-# (clocked-order-handoff-lease-live, clocked-order-terminal-state,
-# clocked-order-refused-early-fire, clocked-order-unknown-order): the
-# generated fire command chains the begin-fire leg to the ZCode launch with
-# ``&&``, so only a nonzero exit stops the launch - a refused lease must
-# start no session. Success still exits 0, and every other operation keeps
-# its 0-or-1 contract (its consumer reads the printed JSON and decides).
-CLOCKED_ORDER_BEGIN_FIRE_REFUSED_EXIT = 4
-_CENSUS_OPERATION = "budget-carrier-census"
 _CARRIER_LIVENESS_OPERATION = "carrier-liveness"
 # The missed-fire grace window (plan
 # 2026-11-12-maintenance-indefinite-operation-stop-gaps Task 4): a recorded
@@ -352,238 +333,6 @@ _CARRIER_LIVENESS_OPERATION = "carrier-liveness"
 # that just happened may still be inside its survey turn and its store row
 # may still lag the fire. Bounded default: two hours.
 CARRIER_LIVENESS_GRACE_WINDOW_SECONDS = 2 * 60 * 60
-_CODEX_QUOTA_WAKE_OPERATIONS = ("codex-quota-wake-schedule", "codex-quota-wake-fire", "codex-quota-wake-reconcile")
-
-
-def _plans_watcher_operation(operation: str, payload: Mapping[str, Any], repo_root: Path | str) -> dict[str, Any]:
-    import execute_plan_resume_watcher as watcher
-    state_path = str(payload.get("state_path") or "").strip()
-    if not state_path:
-        raise ValueError(f"{operation} requires payload state_path (the authoring machine-state JSON)")
-    adapter = watcher.PlansAuthoringWatcherAdapter(state_path, repo_root=str(repo_root))
-    kind = (
-        "carrier-discharge"
-        if operation == "budget-carrier-discharge"
-        else operation.removeprefix("plans-").removeprefix("watcher-")
-    )
-    if kind == "resume-marker":
-        return adapter.record_resume([str(item) for item in (payload.get("evidence") or ())])
-    if kind == "progress":
-        return adapter.record_progress([str(item) for item in (payload.get("evidence") or ())])
-    if kind == "interrupt":
-        return adapter.record_interrupt(payload.get("user_interrupt"))
-    if kind == "terminal":
-        return adapter.record_terminal(str(payload.get("kind") or ""))
-    if kind == "carrier-discharge":
-        return watcher.budget_carrier_discharge_for_state(
-            state_path,
-            launchd_root=payload.get("launchd_root"),
-            runtime_root=payload.get("runtime_root"),
-        )
-    return watcher.run_cli_watcher_operation(
-        kind, payload, adapter=adapter, supersede=adapter.compare_and_swap_supersede,
-        outcome_factory=_outcome, identity_prefix="plans-watcher",
-        plan_slug=str(payload.get("plan_slug") or ""), repo_root=str(repo_root),
-    )
-
-
-def _clocked_order_operation(
-    operation: str,
-    payload: Mapping[str, Any],
-    repo_root: Path | str,
-    session_id: str | None = None,
-    launcher_exit_code: int | None = None,
-) -> dict[str, Any]:
-    import execute_plan_resume_watcher as watcher
-    root = Path(repo_root or Path.cwd()).resolve()
-    ledger_path = payload.get("ledger_path")
-    payload_home = payload.get("payload_home")
-    if not ledger_path or not payload_home:
-        state_dir = _resolved_facts_dir(root, "maintenance_state_dir") or root / ".ai-playbook" / "maintenance"
-        ledger_path = ledger_path or state_dir / "clocked-orders.json"
-        payload_home = payload_home or state_dir / "clocked-order-payloads"
-    merged_payload = dict(payload)
-    if session_id is not None:
-        # The explicit runtime-context identity input: the headless session
-        # passes its own id here (the launchd shell never discharges an
-        # order); the flag outranks any payload-carried value.
-        merged_payload["session_id"] = str(session_id)
-    if launcher_exit_code is not None:
-        # The explicit launcher exit code operand (the fire wrapper's clear
-        # leg): merged per the --session-id precedent; absent, the payload
-        # carries no key and the clear records no launch-failed event.
-        merged_payload["launcher_exit_code"] = int(launcher_exit_code)
-    ledger = watcher.ClockedOrderLedger(ledger_path, payload_home, repo_root=str(root))
-    return watcher.run_clocked_order_operation(
-        operation.removeprefix("clocked-order-"), merged_payload, repo_root=str(root), ledger=ledger
-    )
-
-
-def _codex_quota_wake_operation(payload: Mapping[str, Any], repo_root: Path | str) -> dict[str, Any]:
-    import execute_plan_resume_watcher as watcher
-
-    root = Path(repo_root or Path.cwd()).expanduser().resolve()
-    state_dir = _resolved_facts_dir(root, "maintenance_state_dir") or root / ".ai-playbook" / "maintenance"
-    return watcher.CodexQuotaWakeScheduler(
-        state_dir=state_dir,
-        repo_root=root,
-        schedule_guard=lambda wake: _codex_quota_wake_schedule_guard(root, wake),
-    ).schedule(payload)
-
-
-def _codex_quota_wake_state_guard(root: Path, wake: Mapping[str, Any]) -> Mapping[str, Any]:
-    state_path = root / ".ai-playbook" / "scheduler-state.json"
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        return {"ready": False, "reason": "state-unreadable", "detail": str(exc)}
-    if not isinstance(state, Mapping):
-        return {"ready": False, "reason": "state-unreadable"}
-    cycle_gate = state.get("authoring_cycle_gate")
-    if isinstance(cycle_gate, Mapping) and cycle_gate.get("gate"):
-        return {"ready": False, "reason": "stop"}
-    if state.get("survey_only"):
-        return {"ready": False, "reason": "survey-only-stop"}
-    if state.get("alert") is not None:
-        return {"ready": False, "reason": "safety-hold"}
-    target = str(wake.get("target") or "")
-    kind = str(wake.get("kind") or "")
-    pending = state.get("pending_dispatch")
-    if not isinstance(pending, Mapping):
-        return {"ready": False, "reason": "empty-queue"}
-    if pending.get("target") != target or pending.get("kind") != kind:
-        return {"ready": False, "reason": "target-changed", "target": target}
-    relative = Path(target)
-    if relative.is_absolute() or ".." in relative.parts or any(part == "completed" for part in relative.parts):
-        return {"ready": False, "reason": "target-changed", "target": target}
-    target_path = (root / relative).resolve()
-    try:
-        target_path.relative_to(root.resolve())
-    except ValueError:
-        return {"ready": False, "reason": "target-changed", "target": target}
-    if not target_path.is_file():
-        return {"ready": False, "reason": "target-changed", "target": target}
-    return {"ready": True, "target": target, "kind": kind}
-
-
-def _codex_quota_wake_quota_report(root: Path, wake: Mapping[str, Any]) -> Mapping[str, Any]:
-    probe = root / "scripts" / "quota_window_probe.py"
-    env = dict(os.environ)
-    env["CODEX_HOME"] = str(wake.get("codex_home") or "")
-    codex_executable = Path(str(wake.get("codex_executable") or ""))
-    if not codex_executable.is_absolute() or not codex_executable.is_file():
-        raise ValueError("captured Codex executable is unavailable")
-    path_entries = [str(codex_executable.parent)]
-    interpreter = str(wake.get("codex_interpreter") or "").strip()
-    if interpreter:
-        interpreter_path = Path(interpreter)
-        if interpreter_path.is_absolute():
-            path_entries.append(str(interpreter_path.parent))
-    path_entries.extend([os.defpath, env.get("PATH", "")])
-    env["PATH"] = os.pathsep.join(entry for entry in path_entries if entry)
-    result = subprocess.run(
-        [sys.executable, str(probe), "--runtime", "codex"], cwd=root, env=env,
-        capture_output=True, text=True, timeout=60, check=False,
-    )
-    # The probe deliberately returns 1 for every non-pause report, including
-    # a valid continue report; other exit codes are failures.
-    if result.returncode not in (0, 1):
-        raise ValueError(f"quota probe exited {result.returncode}")
-    report = json.loads(result.stdout)
-    if (
-        not isinstance(report, Mapping)
-        or report.get("runtime") != "codex"
-        or report.get("status") != "ok"
-        or not isinstance(report.get("limits"), list)
-    ):
-        raise ValueError("quota state is unusable")
-    return report
-
-
-def _codex_quota_wake_schedule_guard(root: Path, wake: Mapping[str, Any]) -> Mapping[str, Any]:
-    before = _codex_quota_wake_state_guard(root, wake)
-    if not before.get("ready"):
-        return before
-    try:
-        report = _codex_quota_wake_quota_report(root, wake)
-    except (OSError, ValueError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-        return {"ready": False, "reason": "quota-state-unusable", "detail": str(exc)}
-    primary = next((row for row in report["limits"] if isinstance(row, Mapping) and row.get("kind") == "primary"), None)
-    reset = primary.get("reset_at_epoch") if isinstance(primary, Mapping) else None
-    if report.get("binding") != "primary" or report.get("pause_decision") != "pause":
-        return {"ready": False, "reason": "primary-pause-not-current", "target": wake.get("target")}
-    if isinstance(reset, bool) or not isinstance(reset, (int, float)) or int(reset) != int(wake.get("reset_at_epoch") or 0):
-        return {"ready": False, "reason": "primary-reset-changed", "reset_at_epoch": reset, "target": wake.get("target")}
-    after = _codex_quota_wake_state_guard(root, wake)
-    if not after.get("ready"):
-        return after
-    return {"ready": True, "target": wake["target"], "kind": wake["kind"], "quota_report": report}
-
-
-def _codex_quota_wake_fire_guard(root: Path, wake: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Re-read the maintenance target and primary quota immediately before queueing."""
-    before = _codex_quota_wake_state_guard(root, wake)
-    if not before.get("ready"):
-        return before
-    target = str(wake.get("target") or "")
-    try:
-        report = _codex_quota_wake_quota_report(root, wake)
-    except (OSError, ValueError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-        reason = "quota-state-unusable" if "quota state is unusable" in str(exc) else "quota-probe-unavailable"
-        return {"ready": False, "reason": reason, "detail": str(exc)}
-    primary = next((row for row in report["limits"] if isinstance(row, Mapping) and row.get("kind") == "primary"), None)
-    reset = primary.get("reset_at_epoch") if isinstance(primary, Mapping) else None
-    if isinstance(reset, bool) or not isinstance(reset, (int, float)) or reset <= 0:
-        return {"ready": False, "reason": "quota-state-unusable"}
-    if report.get("binding") != "primary":
-        return {"ready": False, "reason": "secondary-quota-binding", "reset_at_epoch": int(reset), "target": target}
-    decision = report.get("pause_decision")
-    if decision == "pause":
-        reason = "primary-quota-paused"
-        if int(reset) != int(wake.get("reset_at_epoch") or 0):
-            reason = "primary-reset-changed"
-        return {"ready": False, "reason": reason, "reset_at_epoch": int(reset), "target": target}
-    if decision == "wait-for-reset" and report.get("status") == "ok":
-        after = _codex_quota_wake_state_guard(root, wake)
-        if not after.get("ready"):
-            return after
-        return {
-            "ready": False,
-            "reason": "primary-quota-wait-for-reset",
-            "reset_at_epoch": int(reset),
-            "target": target,
-        }
-    if decision != "continue":
-        return {"ready": False, "reason": "quota-state-unusable", "reset_at_epoch": int(reset), "target": target}
-    after = _codex_quota_wake_state_guard(root, wake)
-    if not after.get("ready"):
-        return after
-    return {"ready": True, "target": target, "reset_at_epoch": int(reset), "quota_report": report}
-
-
-def _codex_quota_wake_fire_operation(payload: Mapping[str, Any], repo_root: Path | str) -> dict[str, Any]:
-    import execute_plan_resume_watcher as watcher
-
-    root = Path(repo_root or Path.cwd()).expanduser().resolve()
-    state_dir = _resolved_facts_dir(root, "maintenance_state_dir") or root / ".ai-playbook" / "maintenance"
-
-    scheduler = watcher.CodexQuotaWakeScheduler(
-        state_dir=state_dir,
-        repo_root=root,
-        fire_guard=lambda wake: _codex_quota_wake_fire_guard(root, wake),
-        pre_queue_guard=lambda wake: _codex_quota_wake_fire_guard(root, wake),
-    )
-    return scheduler.fire(payload)
-
-
-def _codex_quota_wake_reconcile_operation(payload: Mapping[str, Any]) -> dict[str, Any]:
-    import execute_plan_resume_watcher as watcher
-
-    return watcher.reconcile_codex_quota_wake_delivery(
-        str(payload.get("receipt_path") or ""),
-        str(payload.get("continuation") or ""),
-        str(os.environ.get("CODEX_THREAD_ID") or ""),
-    )
 
 
 def _carrier_liveness_verdict(status: str, reason: str, **extra: Any) -> dict[str, Any]:
@@ -1026,39 +775,15 @@ def _carrier_liveness_core(payload: Mapping[str, Any], root: Path, now_epoch: fl
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--operation", choices=("precondition", *_PLANS_WATCHER_OPERATIONS, *_CLOCKED_ORDER_OPERATIONS, _CENSUS_OPERATION, _CARRIER_LIVENESS_OPERATION, *_CODEX_QUOTA_WAKE_OPERATIONS), required=True)
+    parser.add_argument("--operation", choices=("precondition", _CARRIER_LIVENESS_OPERATION), required=True)
     parser.add_argument("--predecessors-file", type=Path)
     parser.add_argument(
         "--input",
         help="inline JSON object passed as one argument (never a file path or per-key flags); "
-        "for --operation clocked-order-schedule the object keys are requested_at_iso, payload_slug, "
-        "and payload_path (or payload_text); requested_at_iso must be minute precision (seconds and "
-        "microseconds zero; a sub-minute value refuses at schedule time); a pickup re-record under a derived id also passes order_id, "
-        "and a retry order passes retry_for_order naming the unresolved original order; "
-        "for clocked-order-discharge-on-fire the object keys are order_id, ledger_path, payload_slug, "
-        "and repo_root; "
-        "for clocked-order-due the object keys may add scheduler_state_path naming the scheduler state "
-        "whose children[] projection the restart reconciliation repairs; "
-        f"for clocked-order-begin-fire the object keys are order_id, ledger_path, payload_slug, and "
-        f"repo_root; a blocked refusal (live lease, terminal state, early fire, unknown order) exits "
-        f"{CLOCKED_ORDER_BEGIN_FIRE_REFUSED_EXIT} so a refused lease starts no session - success exits 0; "
-        "for codex-quota-wake-schedule: thread_id, target, kind, phase, reset_at_epoch, repo_root; "
-        "for codex-quota-wake-reconcile: receipt_path, continuation; "
         "for carrier-liveness the object keys are all optional: state_path "
         "(default <repo-root>/.ai-playbook/scheduler-state.json), db_path "
         "(default the task-index store maintenance_fire_outcomes resolves), "
         "and now_epoch (epoch seconds; default the current time)",
-    )
-    parser.add_argument(
-        "--session-id",
-        help="explicit executor session id (the ZCode runtime-context identity) merged into the "
-        "clocked-order operation payload; the discharge refuses without one",
-    )
-    parser.add_argument(
-        "--launcher-exit-code",
-        type=int,
-        help="explicit launcher exit status merged into the clocked-order-clear-fire payload; "
-        "the fire wrapper's brace group passes the captured launch exit status here",
     )
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
@@ -1085,18 +810,6 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 result = verify_preconditions(args.repo_root, predecessors_document)
-        elif args.operation == _CENSUS_OPERATION:
-            # The census dispatch branch (plan
-            # 2026-11-06-budget-resume-carrier-gc Task 1): requires no
-            # state_path and builds no authoring adapter; the roots are
-            # optional payload keys so tests can inject temporary roots.
-            import execute_plan_resume_watcher as watcher
-            if not isinstance(payload, Mapping):
-                raise ValueError("census input must be a JSON object")
-            result = watcher.budget_carrier_census(
-                job_dir=payload.get("job_dir"),
-                runtime_root=payload.get("runtime_root"),
-            )
         elif args.operation == _CARRIER_LIVENESS_OPERATION:
             # The carrier-liveness dispatch branch (plan
             # 2026-11-12-maintenance-indefinite-operation-stop-gaps Task 4):
@@ -1108,37 +821,10 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(payload, Mapping):
                 raise ValueError("carrier-liveness input must be a JSON object")
             result = _carrier_liveness_operation(payload, args.repo_root)
-        elif args.operation == "codex-quota-wake-schedule":
-            if not isinstance(payload, Mapping):
-                raise ValueError("Codex quota wake input must be a JSON object")
-            result = _codex_quota_wake_operation(payload, args.repo_root)
-        elif args.operation == "codex-quota-wake-fire":
-            if not isinstance(payload, Mapping):
-                raise ValueError("Codex quota wake fire input must be a JSON object")
-            result = _codex_quota_wake_fire_operation(payload, args.repo_root)
-        elif args.operation == "codex-quota-wake-reconcile":
-            if not isinstance(payload, Mapping):
-                raise ValueError("Codex quota wake reconcile input must be a JSON object")
-            result = _codex_quota_wake_reconcile_operation(payload)
-        elif args.operation in _PLANS_WATCHER_OPERATIONS:
-            if not isinstance(payload, Mapping):
-                raise ValueError("plans watcher input must be a JSON object")
-            result = _plans_watcher_operation(args.operation, payload, args.repo_root)
-        else:
-            if not isinstance(payload, Mapping):
-                raise ValueError("clocked order input must be a JSON object")
-            result = _clocked_order_operation(
-                args.operation, payload, args.repo_root, session_id=args.session_id, launcher_exit_code=args.launcher_exit_code
-            )
         print(json.dumps(result, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         print(f"execute-plan runtime operation failed: {exc}", file=sys.stderr)
         return 1
-    if args.operation == "clocked-order-begin-fire" and result.get("status") == "blocked":
-        # The fire wrapper's && chain: a refused begin-fire stops the launch
-        # here, before ``zcode --prompt``, with the distinct refusal exit; no
-        # clear-fire runs (it lives behind the launch it guards).
-        return CLOCKED_ORDER_BEGIN_FIRE_REFUSED_EXIT
     return 0
 
 

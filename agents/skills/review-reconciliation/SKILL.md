@@ -27,7 +27,7 @@ When auditing a measured churn-trigger firing, rounds that are not comparable un
 The caller supplies, or this skill discovers from the current workspace:
 
 1. The artifact under review and its current source digest when one exists.
-2. Every relevant prior review artifact, sidecar, triage record, fix log, and user decision for the affected rounds.
+2. Every relevant prior review record, triage record, fix log, and user decision for the affected rounds.
 3. The caller's review type, round counter, configured cap, unresolved findings, and mutation scope.
 4. The applicable review-staging rules and any project or user instructions that define ownership or evidence.
 
@@ -59,7 +59,7 @@ Classify each recurring group as exactly one primary disposition, with secondary
 - **Real residual**: the current artifact still permits the reported failure.
 - **Sibling residual**: the fix covered one member of a broader class; enumerate and close the class.
 - **Verification gap**: behavior is correct or likely correct, but the stated witness cannot prove it.
-- **Artifact contradiction**: plan, review, sidecar, source digest, or triage state describes different realities.
+- **Artifact contradiction**: plan, review, or triage state describes different realities.
 - **Ownership or scope error**: the finding belongs to another artifact or an external decision.
 - **Review-catalog gap**: the panel lacked a lens or prompt that could detect the issue reliably.
 - **Evidence blocked**: the required environment, owner, or decision is unavailable.
@@ -73,7 +73,7 @@ Do not downgrade a real residual to a verification gap merely because a test is 
 When mutation is authorized, make the smallest coherent change at the owning layer:
 
 - revise the plan, RFC, or review artifact when the design or closure contract is incomplete;
-- revise the review staging or sidecar when the recorded review state is stale or contradictory;
+- revise the review record when the recorded review state is stale or contradictory;
 - revise the responsible review catalog or orchestrator rule when the panel missed a reusable defect class;
 - record a decision gate when closure depends on a material architecture, scope, rollout, or external-owner choice.
 
@@ -83,13 +83,13 @@ This skill does not implement production code, commit, push, post review comment
 
 ### 4. Return control to the original orchestrator
 
-After any artifact, catalog, or rule change, the original caller must launch a fresh review with its normal worker selection, staging, digest gate, and exit criteria.
+After any artifact, catalog, or rule change, the original caller must launch a fresh review with its normal worker selection, staging, and exit criteria.
 
 Reset the recurrence counter only after that review completes; if it reopens the same root group, retain the recurrence chain and require fresh user direction before another review, never looping silently. A separate teardown refusal (review records missing from the primary reviews home) delays worktree removal, not an explicitly authorized review in the retained worktree; removal awaits migration and a passing gate.
 
 ## Output contract
 
-Return a concise result with these sections, and write the durable artifact when the caller's review workflow requires staging. The durable staged artifact declares `record_kind: reconciliation` (mirroring the authoritative four-value enum in `review-staging`), stages the six output-contract sections below as Markdown section headings per `review-staging` (each numbered label is the required heading text), and is never eligible to certify a clean exit:
+Return a concise result with these sections, and write the durable artifact when the caller's review workflow requires staging. The durable record is a plain Markdown file per `review-staging` that stages the six output-contract sections below as headings (each numbered label is the required heading text). It never counts as a clean round:
 
 1. **Trigger**: the exact non-convergence condition and affected rounds.
 2. **Recurrence map**: one row per root issue, including disposition, owner, and current status.
@@ -135,7 +135,7 @@ The review-plan Step 5 fold discipline's accounting-surface re-derivation runs i
 
 ### With review-staging
 
-Use the resolved `{reviews_dir}` and the existing staging hierarchy. Reconciliation supplements review artifacts with a recurrence and closure ledger; it does not replace the original round's immutable findings or sidecar statistics.
+Use the resolved `{reviews_dir}` and the existing staging hierarchy. Reconciliation supplements review artifacts with a recurrence and closure ledger; it does not replace the original round's immutable findings.
 
 ### With receiving-review
 

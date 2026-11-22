@@ -18,7 +18,7 @@ Every `quota-policy.md` arm (pause, stop-before-exhaustion, wait-for-reset, mid-
 
 - Carrier: a scheduled task made with the scheduled-tasks connector `create_scheduled_task`, one-shot `fireAt` (verified by a live create, list, delete round trip on 2026-11-20 with `jitterSeconds` 0). It runs while the Claude app is open, or at next launch. `CronCreate` is session-only and expires in 7 days, so it is not a carrier.
 - Recognition: title `Maintenance loop successor (<repository directory name>)`; prompt opening line `Run the maintenance successor turn for this repository: <resolved repository root>`. Title, opening line, and repository root in the prompt form the recognition rule.
-- Payload: self-contained. Name the bound mode; tell the successor to re-derive state from disk (operator directives, the scheduler state file, plan and claim state); repeat the standing authorization and the local-only rules; tell it to probe quota first and, if the decision is still pause or wait-for-reset, re-arm at the new reset.
+- Payload: self-contained. Name the bound mode; tell the successor to re-derive state from disk (operator directives, the scheduler state file, plan and branch state); repeat the standing authorization and the local-only rules; tell it to probe quota first and, if the decision is still pause or wait-for-reset, re-arm at the new reset.
 - Fire time: reset epoch plus the standing 10-minute margin, as an ISO timestamp with offset.
 - Record the task id through the existing carrier fields of `state-file.md`: `parent_automation_id` with `parent_automation_form` `one-shot`, and the fire time in `next_turn_at`.
 - The closing report's `loop-liveness:` line names the task id and fire time and says the carrier needs the app open: a wake can be late or lost while the app is closed.
@@ -36,7 +36,7 @@ A matching enabled task whose fire time lies inside the existing coverage window
 
 ## Standing authorization
 
-A manual invocation `/maintenance <mode>` with a mode word is standing authorization, the same as a recurring run: decide within the guards and ask the operator no question when the guards pass. A guard refusal, the company-class or undeclared-project survey-only guard and its confirmation, an explicit stop, and the `survey_only` flag stand unchanged with their tokens.
+A manual invocation `/maintenance <mode>` with a mode word is standing authorization, the same as a recurring run: decide within the guards and ask the operator no question when the guards pass (an ask condition of the `root-cause` skill is not a guard and is never defaulted: write its question file and skip the item). A guard refusal, the company-class or undeclared-project survey-only guard and its confirmation, an explicit stop, and the `survey_only` flag stand unchanged with their tokens.
 
 ## Worktree notes
 

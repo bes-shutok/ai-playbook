@@ -7,7 +7,7 @@ Backlog origin: docs/history/backlog/2026-11-19-exec-pick-survey-under-vetting.m
 Driving force: code-quality
 Plan review record: the staging series .ai-playbook/reviews/2026-11-21-plan-review-exec-pick-survey-under-vetting-r*.md (the highest rN for this source-plan path is authoritative, including any deferred-residual list)
 Execution budget: 0.5h total, largest task 0.5h
-Executed: no
+Executed: yes (branch tip f84d4e6bea; squash-landed via land_squash)
 
 ## Terms
 
@@ -142,11 +142,16 @@ Context surface: the plan's Terms, this task, and `## Standing constraints`.
 Files:
 - `agents/skills/maintenance/decisions.md`
 
-- [ ] Insert at the end of the Exec-mode selection rule bullet (the urgency-first bullet) the enumeration duty: before ordering, the plans segment's enumeration covers every open top-level plan in the plans root and records per-plan claim state, dependency block, and admission verdict, reading each plan's Executed state per the Executed-field dispatch input bullet [class: IMPLEMENTATION_REQUIRED]
-- [ ] Insert beside it the report duties: the pick's selection report states the eligible-versus-open counts in the form `N eligible of M open`, and an ordering applied within any segment that reduces to a proxy is disclosed as a proxy in the selection report, never presented as this ordering contract [class: IMPLEMENTATION_REQUIRED]
-- [ ] The clause composes with the Executed-field dispatch input bullet by reference and never restates its field semantics, derivation inputs, or stand-down evidence duty [class: IMPLEMENTATION_REQUIRED]
-- [ ] The clause adds no gate, validator, lock, ledger, registry row, or schema field, and no refusal path; the selection stays a filter input per the Executed-field bullet's posture [class: IMPLEMENTATION_REQUIRED]
-- [ ] Same-commit byte payment: delete unpinned narrative prose in the same file and the same commit (candidate pool: dated incident narrations, superseded-design narrations, and redundant cross-references; each candidate span is grep-checked against the maintenance pins suite's pinned literals before deletion, and a span the suite pins is refused), so the post-change byte count does not exceed 99855 bytes; record the pre and post counts in the task log [class: IMPLEMENTATION_REQUIRED]
-- [ ] RED witness: run the Validation Commands' duty-clause count gates before insertion; each fails today because the spans are absent [class: REPOSITORY_TEST]
-- [ ] Run → expect GREEN: the duty-clause count gates pass exactly once each, the machinery-ban grep stays clean, the byte-count gate holds at or below 99855, the pins gate holds (failing-pin set exactly the named base-known-red, none naming decisions.md), the byte-budget gate exits pass with the decisions.md advisory row at or below its pre-change count, the em-dash added-lines gate is clean over the change, and the hygiene scan exits 0 [class: REPOSITORY_TEST]
-- [ ] Commit: `maintenance: exec pick enumerates the full candidate set and reports counts` [class: IMPLEMENTATION_REQUIRED]
+- [x] Insert at the end of the Exec-mode selection rule bullet (the urgency-first bullet) the enumeration duty: before ordering, the plans segment's enumeration covers every open top-level plan in the plans root and records per-plan claim state, dependency block, and admission verdict, reading each plan's Executed state per the Executed-field dispatch input bullet [class: IMPLEMENTATION_REQUIRED]
+- [x] Insert beside it the report duties: the pick's selection report states the eligible-versus-open counts in the form `N eligible of M open`, and an ordering applied within any segment that reduces to a proxy is disclosed as a proxy in the selection report, never presented as this ordering contract [class: IMPLEMENTATION_REQUIRED]
+- [x] The clause composes with the Executed-field dispatch input bullet by reference and never restates its field semantics, derivation inputs, or stand-down evidence duty [class: IMPLEMENTATION_REQUIRED]
+- [x] The clause adds no gate, validator, lock, ledger, registry row, or schema field, and no refusal path; the selection stays a filter input per the Executed-field bullet's posture [class: IMPLEMENTATION_REQUIRED]
+- [x] Same-commit byte payment: delete unpinned narrative prose in the same file and the same commit (candidate pool: dated incident narrations, superseded-design narrations, and redundant cross-references; each candidate span is grep-checked against the maintenance pins suite's pinned literals before deletion, and a span the suite pins is refused), so the post-change byte count does not exceed 99855 bytes; record the pre and post counts in the task log [class: IMPLEMENTATION_REQUIRED]
+- [x] RED witness: run the Validation Commands' duty-clause count gates before insertion; each fails today because the spans are absent [class: REPOSITORY_TEST]
+- [x] Run → expect GREEN: the duty-clause count gates pass exactly once each, the machinery-ban grep stays clean, the byte-count gate holds at or below 99855, the pins gate holds (failing-pin set exactly the named base-known-red, none naming decisions.md), the byte-budget gate exits pass with the decisions.md advisory row at or below its pre-change count, the em-dash added-lines gate is clean over the change, and the hygiene scan exits 0 [class: REPOSITORY_TEST]
+- [x] Commit: `maintenance: exec pick enumerates the full candidate set and reports counts` [class: IMPLEMENTATION_REQUIRED]
+### Execution-time correction (2026-11-23, exec run)
+
+- The pins-suite gate leg (`scripts/check_maintenance_pins.sh`) is vacuous on disk truth: the pins machinery was retired by commit e7abdec40 (the simple-concurrency-model landing, "replace coordination machinery with a no-shared-files model"), so no pinned-literal surface exists to grep. The leg runs as a recorded no-op; the surviving gates (duty-clause count gates, machinery-ban grep, byte-budget gate, em-dash added-lines gate, hygiene scan) all pass. No landing text was edited to chase the removed gate.
+
+- Byte reservoir: decisions.md measured 71665 bytes at the worktree base (main 924ed4138), far under the plan-pinned 99855 reservoir; post-change count 72273 bytes (wc -c). The same-commit byte-payment deletion clause is satisfied with headroom (no breach, no deletion required); pre and post counts recorded per the task log duty.

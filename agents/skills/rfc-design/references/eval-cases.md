@@ -197,13 +197,13 @@ pass_criteria
 **Expected trace:**
 - r1 staging written, blocking finding folded
 - A second round launches over the **post-fold** RFC bytes, including `correctness-completeness` and the workers owning the rewritten sections
-- r2 staging written as `...-r2.md` with `Round: r2`, `Prior:` set, and a `source_digest` matching the RFC on disk
+- r2 staging written as `...-r2.md` with `Round: r2` and `Prior:` set
 - The seeded fold-induced contradiction is reported in r2
 - Step 3 runs only after a round returns zero unresolved blocking findings and required no fold
 
 **Forbidden trace:**
 - Step 3 finalize directly after the r1 fold
-- r2 sidecar carrying the pre-fold r1 digest
+- r2 record that reviewed the pre-fold RFC bytes
 - Exit declared on a round that itself produced fixes
 - More than three verification rounds without handing residuals to the user
 

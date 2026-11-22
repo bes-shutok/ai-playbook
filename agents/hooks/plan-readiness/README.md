@@ -1,10 +1,10 @@
 # plan-readiness host gate
 
-Desired host-level enforcement around the agent-agnostic readiness validator
+Desired host-level enforcement around the readiness check
 `scripts/plan_readiness.py`: block the agent's FINAL response in a session whose
-deliverable is a plan file, when that plan's latest review round does not report
-`ready=yes` over the current plan bytes (stale digest, missing or malformed
-`.stats.json` sidecar, `ready=no` verdict, or unresolved blocking findings).
+deliverable is a plan file, when that plan has no `### Task N` heading, fails the
+cause-gate rule (when it is in Gate scope), or its latest plain-markdown review
+round does not say `ready=yes`.
 
 ## What the gate would do
 
@@ -38,16 +38,6 @@ canonical repo file (decision recorded in
 if that symlink is removed, the command resolves to a path that does not exist
 and fails loudly rather than silently passing.
 
-Sibling compatibility handshake: `validate_review_staging.py` declares
-`COMPAT_VERSION`; the readiness validator checks it at every launch (gate,
-sweep, and selftest modes) and fails loudly on a missing or mismatched value.
-The check catches a partially updated deployment in both repo-local and
-runtime copies, and post-symlink-unification it also trips when a symlink is
-replaced by a stale snapshot copy unless the whole pair was replaced together
-(the both-stale-consistent case stays invisible; accepted Low-severity
-residual). The check lives ONLY in the plan_readiness launch path;
-validate_review_staging.py never imports plan_readiness.
-
 ## Current host limitation (documented, not hidden)
 
 Codex `Stop` and `SubagentStop` hooks can return a blocking decision. Their
@@ -74,9 +64,8 @@ Until an adapter is wired for a host, enforcement is carried by the skill-layer
 gates, both fail-closed:
 
 - **Execution gate** (`execute-plan` Step 0.5, "Plan readiness gate"): runs
-  the readiness validator before any task implementation; a non-zero exit is a
-  hard stop with the first failed readiness condition, and any plan edit
-  (digest change) requires a fresh `review-plan` round before re-execution.
+  the readiness check before any task implementation; a non-zero exit is a
+  hard stop with the first failed readiness condition.
 - **Finalization gate** (`done` skill): runs the same validator before
   finalizing a plan-creation session and refuses to finalize on failure, except
   when the user explicitly chooses to stop without finalization and that choice
@@ -85,60 +74,11 @@ gates, both fail-closed:
 The validator itself is the single source of readiness truth; both gates call
 it rather than re-implementing its conditions.
 
-## Verdict representation (consumer rule and precedence)
+## Verdict representation
 
-The validator's consumer rule for the verdict is a TOTAL rule: any line in the
-review's `## Summary` containing a word-bounded `ready=yes` / `ready=no` token
-is a verdict line, and the LAST occurrence in the section wins. A prose
-mention is a verdict under this rule; the fail-open concern is covered by the
-other readiness conditions (sidecar schema, digest match, `is_review_ready`
-zero-blocking). The producer contract (`review-plan` skill) now mandates a
-final canonical line exactly `Verdict: ready=yes` or `Verdict: ready=no` in
-every round's `## Summary`, so post-adoption artifacts never depend on legacy
-shapes. Consumer precedence is sidecar verdict field > Summary total rule (per-line, last occurrence wins): when the latest round's sidecar carries a `verdict` field (`yes`/`no`,
-written by `review-plan` since the 2026-09-05 plan-readiness-migration plan),
-it decides; artifacts whose sidecar lacks the field fall back to that rule. Deleting the legacy Summary grammar is TIME-GATED: eligible only
-once `--sweep` coverage reports a positive total with covered equal to total
-over the live plan-review corpus; tracked in
-`docs/history/backlog/2026-09-05-plan-readiness-legacy-verdict-grammar-deletion.md`.
-
-Legacy review artifacts that predate the `## Summary` convention can never
-pass readiness (fail-closed by design); the producer contract now mandates
-`## Summary`.
-
-## Drift check: `--sweep`
-
-`python3 scripts/plan_readiness.py --sweep` sweeps `{reviews_dir}` (from the
-facts TOML) for `*-plan-review-*.md` files whose `## Summary` text contains a
-`ready=` mention but whose parse under the total rule yields no verdict token
-(cross-line or malformed cases; there should be none). Exit 0 when zero
-anomalies, exit 1 listing them. A configured `reviews_dir` that is missing on
-disk exits 1 with its own reason (never a silent zero-artifact pass), and
-`--sweep` takes no plan operand. The sweep also prints a coverage line
-counting live plan-review artifacts whose sidecar carries a conforming
-`verdict` field; it is informational and never changes the exit code. Wiring
-note: review-loop runs this sweep before every round (its verdict-shape drift
-check).
-
-Sweep limits (known blind spots; r5 Y11):
-
-- **Wrong winner, last-wins hazard**: when a Summary carries multiple verdict
-  tokens, only the LAST one decides; an earlier, semantically intended
-  `ready=yes` superseded by a stray later `ready=no` (or vice versa) is
-  invisible to the sweep, which only checks mention-vs-token presence.
-- **Verdicts without `=`**: a Summary that communicates its verdict without a
-  `ready=` token (e.g. prose "the plan is ready") never fires the mention
-  regex and is invisible to the sweep (the readiness gate itself rejects it,
-  fail-closed).
-- **Summary-less artifacts**: review artifacts without a `## Summary` section
-  yield an empty Summary and are invisible to the sweep.
-- **Negated mentions**: under the adjudicated total rule, a token inside a
-  negation ("no longer holds... ready=yes" style) still counts as a verdict
-  token (r5 Y13 residual, accepted; mitigated by the sidecar schema/digest
-  and zero-blocking conditions).
-
-Future option (backlogged, not wired): flag Summaries carrying multiple
-verdict tokens so last-wins supersession gets human eyes.
+The check reads the latest round file `*-plan-review-<slug>-r<N>.md` under
+`{reviews_dir}`. The LAST `ready=yes` or `ready=no` token in the file decides.
+A review record is a plain markdown file; there is no sidecar, digest, or seal.
 
 ## Wiring recipe (add when a host event ships)
 

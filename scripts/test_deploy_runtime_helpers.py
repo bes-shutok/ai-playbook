@@ -752,7 +752,8 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime.mkdir()
         proc = run_carrier("--repo", repo_root, "--home", runtime, cwd=self.tmp)
         assert_pass(proc)
-        self.assertTrue((runtime / "done_sweep_gates.sh").is_symlink(), proc.stdout)
+        self.assertTrue((runtime / "docs_branch_sync.sh").is_symlink(), proc.stdout)
+        self.assertTrue((runtime / "cause_check.py").is_symlink(), proc.stdout)
         proc = run_verifier(
             "--repo", repo_root, "--home", runtime, "--mode", "deploy"
         )
@@ -773,7 +774,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         )
         self.assertIsNotNone(match, summary)
         entries, probed, version, violations = match.groups()
-        self.assertGreaterEqual(int(probed), 40, summary)
+        self.assertGreaterEqual(int(probed), 30, summary)
         self.assertLess(int(probed), int(entries), summary)
         self.assertEqual(violations, "0", summary)
         self.assertTrue(version, summary)

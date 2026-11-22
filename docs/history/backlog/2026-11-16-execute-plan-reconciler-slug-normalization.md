@@ -1,12 +1,12 @@
+---
+worth: yes
+reason: migrated, priority high
+where: agents/skills/execute-plan/implementation-loop.md
+added: 2026-11-16
+---
 # Backlog: normalize plan identity slug in handoff reconciliation
 
-Status: open
-Workflow: backlog
-Priority: high
-Origin class: self-serving
-Class: fix-class
 Skill/step: `agents/skills/execute-plan/implementation-loop.md`, Done-pending handoff reconciliation
-Driving force: reliability (primary), maintainability (secondary)
 
 ## Problem
 

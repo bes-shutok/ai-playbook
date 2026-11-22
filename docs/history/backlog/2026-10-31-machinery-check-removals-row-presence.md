@@ -1,10 +1,11 @@
+---
+worth: later
+reason: migrated, not re-triaged
+where: scripts/machinery_inventory.py
+added: 2026-10-31
+---
 # machinery_inventory --check does not gate removals-row presence
 
-- **Cluster:** machinery-registry-hygiene
-- **Cluster:** docs/history/backlog/2026-11-21-machinery-registry-canonical-form-regrowth.md (shared surface: `scripts/machinery_registry.json` and its inventory gate; that row owns the canonical-form key-order drift, this row asks the gate to validate removals-row presence; one registry session can carry both)
-- **Status:** open
-- **Priority:** medium
-- **Driving force:** reliability
 
 ## Problem
 

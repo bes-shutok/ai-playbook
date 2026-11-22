@@ -42,6 +42,7 @@ This skill has two modes:
 - When reviewing a captured lesson and wondering "is this already a rule somewhere else?"
 - When a lessons corpus has grown past easy recall and may hide duplicates or gaps.
 - Standalone when the user asks to generalize, consolidate, or audit lessons.
+- From the `root-cause` skill, whose why table names a family A to H from this catalog when one fits.
 
 ## The Iron Law
 
@@ -254,7 +255,7 @@ project-specific:
    is the incident witness; do not flatten a concrete lesson into a precept in `coding_guidelines.md`
    or a stack guideline file.
 4. **Project-specific** -> repo `development_lessons.md` (convention-tagged, `**Principle:** Family X`).
-   Project corpora are convention; they are not gated at placement time (warn-only intra-corpus dup check; a commit-time cross-corpus duplicate gate applies via done Step 3 item 4a). Require a residual-domain pass (`learn` Step 1.7 item 6) and the
+   Project corpora are convention; they are not gated at placement time (warn-only intra-corpus dup check; a commit-time cross-corpus duplicate gate applies via the done Step 2 lesson-scope audit). Require a residual-domain pass (`learn` Step 1.7 item 6) and the
    stack-portability gate (`learn` 4b) and the company-portability gate (`learn` 4c) before choosing this over fork (2) or fork (2b); a fork (4) placement records its residual dependency in the placement receipt (`learn` Step 1.2 item 5c).
 
 ### With plans

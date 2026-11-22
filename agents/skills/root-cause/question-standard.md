@@ -1,0 +1,64 @@
+# Question standard
+
+Load this file only when you write a question for the operator. The ask conditions are in
+`SKILL.md`.
+
+## Question file
+
+Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the
+same surface is added to the file's `for:` list.
+
+Front matter:
+
+```yaml
+---
+asked: 2026-01-31
+for:
+  - docs/history/plans/2026-01-31-example.md
+answer: ""
+---
+```
+
+- `asked`: the date the question was written.
+- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides.
+- `answer`: empty until the operator answers. Then it holds the operator's words in double quotes.
+  It may span lines.
+
+**Answered** means all three of these are true:
+
+- the question file exists;
+- its `for:` list contains the path being checked;
+- its `answer:` holds a quoted statement that is not empty and is not a placeholder (`""`, `~`,
+  `null`, `none`, `TBD`, `TODO`, `n/a`).
+
+Only the operator's own words fill `answer:` (see `SKILL.md`). An agent that asked in chat copies
+the operator's reply into the file, quoted.
+
+## Question standard
+
+The file reads clearly to a person who did not follow the work. Follow the plain-English rule in
+`AGENTS.md`. The file has these sections, in this order:
+
+1. `# Question:` one plain sentence of 25 words or fewer that the operator can answer by choosing
+   an option.
+2. `## Options`: two or three options.
+   - Each option is one sentence that says what happens, plus its cost or risk.
+   - The recommended option is first, with one sentence that says why.
+3. `## What happened`: the concrete event, with dates, file paths, and a short excerpt.
+4. `## Why it matters`: the consequence in plain words.
+5. `## What I tried`: the cause pass, the cause found or not found, and why each option failed the
+   lean test. For ask condition A2, say whether no cause was found or the output did not fit one
+   page. For ask condition A5, give the measured values from the landing lean check.
+6. `## Examples`: a before and after for each option.
+7. `## Words used`: a one-line plain definition of every term that is not everyday English: project
+   terms, skill and script names, and identifiers such as T1, A1 or D2.
+
+The question line and the options use no identifier and no abbreviation. Those go into the
+sections below them.
+
+Before you leave the file, run `python3 scripts/cause_check.py lint-question <file>` (the path
+rule for `cause_check.py` is the one given for `seen` in `SKILL.md`). It must print
+`OUTCOME: pass`. It checks the section names and order, the question length, the option count,
+identifiers in the question and options, and a `Words used` entry for each backticked term and
+identifier. Check the wording and the option order yourself.
+`python3 scripts/cause_check.py digest --repo .` shows every open question in one view.

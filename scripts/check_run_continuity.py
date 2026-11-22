@@ -36,12 +36,8 @@ Six checks, one line each (``<name>: pass <evidence>`` /
               closeout-baseline.json exists, or closeout-baseline-skip.json
               exists (the baseline-less closeout arm's skip sibling passes
               the check); neither fails. This probe's baseline check is an
-              existence witness only; the done wrapper's commit-time skip
-              validation (done_run.sh valid_skip_record) is the payload
-              witness requiring a JSON object with "skip": true - a
-              deliberate difference, so the probe flags a missing sibling
-              early at every boundary while the wrapper refuses an
-              unparsable or non-skipping payload at the closeout itself.
+              existence witness only; the skip sibling's payload is not
+              validated here.
 
 Outcome contract (scripts/OUTCOME_CONTRACT.md):
 

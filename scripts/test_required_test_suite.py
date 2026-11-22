@@ -31,18 +31,20 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         return path
 
     def run_runner(self, *args: str, env: dict[str, str] | None = None,
-                   timeout: float = 15) -> subprocess.CompletedProcess:
+        # load-margin floors: sized for fleet-concurrent landing runs, not a quiet host
+                   timeout: float = 45) -> subprocess.CompletedProcess:
         child_env = dict(os.environ)
         child_env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
         child_env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + child_env.get("PATH", "")
         child_env.pop("PYTHONHOME", None)
         child_env.pop("PYTHONPATH", None)
+        child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
         if env:
             child_env.update(env)
         command = [
             sys.executable, str(RUNNER), "--repo-root", str(self.repo),
-            "--json-report", str(self.report), "--suite-timeout", "12",
-            "--per-script-timeout", "5", "--cleanup-grace", "0.1",
+            "--json-report", str(self.report), "--suite-timeout", "30",
+            "--per-script-timeout", "10", "--cleanup-grace", "0.1",
             *args,
         ]
         return subprocess.run(command, capture_output=True, text=True,
@@ -212,7 +214,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
 
         args = SimpleNamespace(
             repo_root=str(self.repo), suite=["test_alpha.py"],
-            per_script_timeout=5, suite_timeout=12, cleanup_grace=0.1,
+            per_script_timeout=10, suite_timeout=30, cleanup_grace=1,
             campaign_timeout=30, profile_witness=[],
         )
         with patch.object(
@@ -710,7 +712,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         }
         import run_required_test_suite
         runner = run_required_test_suite.RequiredTestSuiteRunner(
-            self.repo, workers=1, per_script_timeout=5, suite_timeout=12,
+            self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
             cleanup_grace=.1, focused_suites=["test_environment.py"], json_report=self.report,
         )
         with patch.dict(os.environ, env, clear=False):
@@ -798,7 +800,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.write_suite("test_a.py", source)
         self.write_suite("test_b.py", source)
         result = self.run_runner(
-            "--workers", "4", env={"SHARED_MARKER": str(active)}, timeout=8,
+            "--workers", "4", env={"SHARED_MARKER": str(active)}, timeout=45,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         report = self.read_report()
@@ -823,7 +825,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "def test_read_only_work():\n    time.sleep(.2)\n",
         )
 
-        result = self.run_runner("--workers", "4", timeout=8)
+        result = self.run_runner("--workers", "4", timeout=45)
 
         self.assertEqual(result.returncode, 0, result.stderr)
         suites = {suite["source_suite"]: suite for suite in self.read_report()["suites"]}
@@ -884,7 +886,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
 
         result = self.run_runner(
             "--suite", "test_serial_batch.py", "--workers", "4",
-            env={"SHARED_MARKER": str(marker)}, timeout=8,
+            env={"SHARED_MARKER": str(marker)}, timeout=45,
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -953,6 +955,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         env = dict(os.environ)
         env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+        env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
         env["START_MARKER"] = str(marker)
         for cancellation_signal in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=cancellation_signal.name):
@@ -1029,8 +1032,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         )
         result = self.run_runner(
             "--suite", "test_detached_success.py", "--workers", "1",
-            "--per-script-timeout", "5", "--suite-timeout", "8",
-            "--cleanup-grace", "0.5", timeout=12,
+            "--per-script-timeout", "10", "--suite-timeout", "30",
+            "--cleanup-grace", "1", timeout=45,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         report = self.read_report()
@@ -1184,6 +1187,562 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         # system-path fallback early when the cleanup deadline is tight.
         self.assertNotIn("process-tree snapshot", suite["shards"][0]["output_tail"])
         self.assert_process_group_reaped(json.loads(pidfile.read_text()))
+
+    # Spawn-time descendant registration canaries. Fixtures model the
+    # reparented-grandchild shape witnessed in transcripts 1, 3, and 4 of
+    # docs/history/feature-notes/2026-11-14-descendant-containment-evidence.md:
+    # the suite test spawns an intermediate that launches a detached
+    # grandchild in its own session and exits, so the grandchild reparents to
+    # the system initializer before any cleanup snapshot can attribute it
+    # through the live parent chain. The registration variants call the
+    # runner's spawn-time registration helper, which did not exist at Task 1
+    # (the RED cause for the three canaries then); Task 2 landed it and the
+    # canaries pass at HEAD.
+
+    def _kill_group_defensively(self, pgid: int) -> None:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def write_reparented_grandchild_fixture(self, *, register: bool, hold: bool) -> tuple[Path, Path]:
+        """Write the transcript-1 fixture shape and return (payload, armed).
+
+        The payload file carries the grandchild's pid, pgid, and the worker
+        pid; it is written before registration so teardown can always contain
+        the spawned process even when the registration call fails.
+        """
+        payload = Path(self.tmp.name) / "grandchild-identity.json"
+        armed = Path(self.tmp.name) / "worker-armed.marker"
+        identity_file = Path(self.tmp.name) / "intermediate-identity.json"
+        intermediate = self.repo / "scripts" / "repro_intermediate.py"
+        intermediate.write_text(
+            "import json, os, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "try:\n"
+            "    grandchild = subprocess.Popen(\n"
+            "        [sys.executable, '-c', 'import time; time.sleep(300)'],\n"
+            "        start_new_session=True,\n"
+            "        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+            "    )\n"
+            "    Path(sys.argv[1]).write_text(json.dumps(\n"
+            "        {'pid': grandchild.pid, 'pgid': os.getpgid(grandchild.pid)}))\n"
+            "except BaseException:\n"
+            "    grandchild.kill()\n"
+            "    raise\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+        self.write_suite(
+            "test_reparented_registration.py",
+            "import importlib.util, json, os, subprocess, sys, time\n"
+            "from pathlib import Path\n"
+            "\n"
+            f"INTERMEDIATE = {str(intermediate)!r}\n"
+            f"IDENTITY_FILE = {str(identity_file)!r}\n"
+            f"PAYLOAD_FILE = {str(payload)!r}\n"
+            f"ARMED_FILE = {str(armed)!r}\n"
+            f"RUNNER_SOURCE = {str(RUNNER)!r}\n"
+            f"REGISTER = {register!r}\n"
+            f"HOLD = {hold!r}\n"
+            "\n"
+            "\n"
+            "def test_reparented_grandchild():\n"
+            "    subprocess.run([sys.executable, INTERMEDIATE, IDENTITY_FILE],\n"
+            "                   timeout=10, check=True)\n"
+            "    identity = json.loads(Path(IDENTITY_FILE).read_text())\n"
+            "    Path(PAYLOAD_FILE).write_text(json.dumps(\n"
+            "        {'pid': identity['pid'], 'pgid': identity['pgid'],\n"
+            "         'worker_pid': os.getpid()}))\n"
+            "    ppid = subprocess.run(\n"
+            "        ['ps', '-o', 'ppid=', '-p', str(identity['pid'])],\n"
+            "        capture_output=True, text=True, timeout=5).stdout.strip()\n"
+            "    assert ppid == '1', f'reparented grandchild expected; ppid={ppid!r}'\n"
+            "    if REGISTER:\n"
+            "        spec = importlib.util.spec_from_file_location(\n"
+            "            'required_suite_runner_spawn_module', RUNNER_SOURCE)\n"
+            "        module = importlib.util.module_from_spec(spec)\n"
+            "        sys.modules[spec.name] = module\n"
+            "        spec.loader.exec_module(module)\n"
+            "        module.register_spawned_descendant(identity['pid'])\n"
+            "    if HOLD:\n"
+            "        Path(ARMED_FILE).write_text('armed')\n"
+            "        time.sleep(20)\n",
+        )
+        return payload, armed
+
+    def read_grandchild_payload(self, payload: Path) -> dict:
+        deadline = time.monotonic() + 5
+        while not payload.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(payload.exists(), "fixture must record the grandchild identity")
+        identity = json.loads(payload.read_text(encoding="utf-8"))
+        self.addCleanup(self._kill_group_defensively, identity["pgid"])
+        return identity
+
+    def popen_runner(self, *args: str) -> subprocess.Popen:
+        child_env = dict(os.environ)
+        child_env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
+        child_env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + child_env.get("PATH", "")
+        child_env.pop("PYTHONHOME", None)
+        child_env.pop("PYTHONPATH", None)
+        child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        command = [
+            sys.executable, str(RUNNER), "--repo-root", str(self.repo),
+            "--json-report", str(self.report), "--workers", "1",
+            "--per-script-timeout", "10", "--suite-timeout", "30",
+            "--cleanup-grace", "1", *args,
+        ]
+        return subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=child_env)
+
+    def wait_for_worker_armed(self, child: subprocess.Popen, armed: Path) -> None:
+        deadline = time.monotonic() + 30
+        while not armed.exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(
+            armed.exists(),
+            "worker never armed its registration marker; fixture timing, not containment",
+        )
+
+    def test_registered_grandchild_reaped_on_normal_completion(self):
+        # Transcript 1: normal shard completion must terminate the registered
+        # grandchild's process group and still report passed.
+        payload, _armed = self.write_reparented_grandchild_fixture(register=True, hold=False)
+        result = self.run_runner(
+            "--suite", "test_reparented_registration.py", "--workers", "1",
+            "--per-script-timeout", "10", "--suite-timeout", "30",
+            "--cleanup-grace", "1", timeout=45,
+        )
+        identity = self.read_grandchild_payload(payload)
+        report = self.read_report()
+        suite = report["suites"][0]
+        self.assertEqual(
+            suite["outcome"], "passed",
+            f"registered spawn must pass like the transcript-1 baseline; tail={suite['shards'][0]['output_tail']}",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_process_group_reaped(identity)
+
+    def test_registered_grandchild_reaped_on_cancellation(self):
+        # Transcript 3: cancellation arrives while the registered grandchild
+        # is live; the coordinator's cancellation cleanup must terminate the
+        # registered group.
+        payload, armed = self.write_reparented_grandchild_fixture(register=True, hold=True)
+        child = self.popen_runner("--suite", "test_reparented_registration.py")
+        self.wait_for_worker_armed(child, armed)
+        identity = self.read_grandchild_payload(payload)
+        child.send_signal(signal.SIGTERM)
+        stdout, stderr = child.communicate(timeout=20)
+        report = self.read_report()
+        suite = report["suites"][0]
+        self.assertEqual(
+            suite["outcome"], "cancelled",
+            f"signal cancellation must cancel the suite; tail={suite['shards'][0]['output_tail']}",
+        )
+        self.assertNotEqual(child.returncode, 0, (stdout, stderr))
+        self.assertTrue(report["report_complete"])
+        self.assert_process_group_reaped(identity)
+
+    def test_registered_grandchild_reaped_after_worker_sigkill(self):
+        # Transcript 4: the worker is externally SIGKILLed after registering;
+        # the coordinator's worker-exited cleanup must read the on-disk
+        # registration file and terminate the registered group.
+        payload, armed = self.write_reparented_grandchild_fixture(register=True, hold=True)
+        child = self.popen_runner("--suite", "test_reparented_registration.py")
+        self.wait_for_worker_armed(child, armed)
+        identity = self.read_grandchild_payload(payload)
+        try:
+            os.kill(identity["worker_pid"], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        stdout, stderr = child.communicate(timeout=20)
+        report = self.read_report()
+        suite = report["suites"][0]
+        self.assertEqual(
+            suite["outcome"], "accounting_error",
+            f"worker SIGKILL must surface accounting_error; tail={suite['shards'][0]['output_tail']}",
+        )
+        self.assertEqual(suite["shards"][0]["returncode"], -9)
+        self.assertNotEqual(child.returncode, 0, (stdout, stderr))
+        self.assertTrue(report["report_complete"])
+        self.assert_process_group_reaped(identity)
+
+    def test_unregistered_grandchild_stays_outside_the_kill_set(self):
+        # Preservation pin for the bounded kill set: the identical fixture
+        # without registration must leave the detached grandchild untouched
+        # (today's witnessed behavior; registration must never grow the kill
+        # set over unattributed processes).
+        payload, _armed = self.write_reparented_grandchild_fixture(register=False, hold=False)
+        result = self.run_runner(
+            "--suite", "test_reparented_registration.py", "--workers", "1",
+            "--per-script-timeout", "10", "--suite-timeout", "30",
+            "--cleanup-grace", "1", timeout=45,
+        )
+        identity = self.read_grandchild_payload(payload)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = self.read_report()
+        self.assertEqual(report["suites"][0]["outcome"], "passed")
+        row = subprocess.run(
+            ["ps", "-o", "pid=,ppid=,pgid=,state=", "-p", str(identity["pid"])],
+            capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(row.returncode, 0, row.stderr)
+        fields = row.stdout.split()
+        self.assertTrue(
+            fields, f"unregistered grandchild must stay live after the run: {row.stdout}",
+        )
+        self.assertEqual(fields[0], str(identity["pid"]), row.stdout)
+        self.assertFalse(
+            fields[3].startswith("Z"), f"unregistered grandchild must stay live: {row.stdout}",
+        )
+
+
+# Task 2 mechanism witnesses. The canaries above pin the end-to-end
+# containment contract on the witnessed exit paths; the tests below pin the
+# mechanism pieces directly: the public registration helper (one JSONL line
+# per call, recorded no-op without the advertised directory, registration
+# time sanity), the run-scoped registration directory lifecycle, the worker
+# environment wiring, the worker-side and coordinator-side kill-set
+# extension, and the registration-file reader's tolerance of torn lines and
+# dead groups. No subprocess machinery is monkeypatched here: every spawn is
+# real, and the containment assertions read the live process table.
+
+
+class SpawnRegistrationMechanismTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="required-suite-registration-")
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "repo"
+        (self.repo / "scripts").mkdir(parents=True)
+        self.report = Path(self.tmp.name) / "report.json"
+        self.registration_dir = Path(self.tmp.name) / "registrations"
+        self.registration_dir.mkdir()
+        import run_required_test_suite as runner_module
+
+        self.runner_module = runner_module
+
+    def write_suite(self, name: str, source: str) -> Path:
+        path = self.repo / "scripts" / name
+        path.write_text(source, encoding="utf-8")
+        return path
+
+    def run_runner(self, *args: str, timeout: float = 45) -> subprocess.CompletedProcess:
+        # load-margin floors: sized for fleet-concurrent landing runs, not a quiet host
+        child_env = dict(os.environ)
+        child_env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
+        child_env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + child_env.get("PATH", "")
+        child_env.pop("PYTHONHOME", None)
+        child_env.pop("PYTHONPATH", None)
+        child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        command = [
+            sys.executable, str(RUNNER), "--repo-root", str(self.repo),
+            "--json-report", str(self.report), "--suite-timeout", "30",
+            "--per-script-timeout", "10", "--cleanup-grace", "0.1",
+            *args,
+        ]
+        return subprocess.run(command, capture_output=True, text=True,
+                              env=child_env, timeout=timeout)
+
+    def read_report(self) -> dict:
+        self.assertTrue(self.report.is_file(), "runner must write a complete report")
+        return json.loads(self.report.read_text(encoding="utf-8"))
+
+    def pin_environment_value(self, env_name: str, value: str | None) -> None:
+        previous = os.environ.get(env_name)
+        if value is None:
+            os.environ.pop(env_name, None)
+        else:
+            os.environ[env_name] = value
+
+        def restore():
+            if previous is None:
+                os.environ.pop(env_name, None)
+            else:
+                os.environ[env_name] = previous
+
+        self.addCleanup(restore)
+
+    def advertise_registration_directory(self) -> None:
+        self.pin_environment_value(
+            self.runner_module.REGISTRATION_DIR_ENV, str(self.registration_dir),
+        )
+
+    def kill_group_defensively(self, pgid: int) -> None:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def spawn_reparented_grandchildren(self, count: int) -> list[int]:
+        """Spawn detached grandchildren whose intermediate already exited.
+
+        Each grandchild runs in its own session, so its pid doubles as its
+        process group id, and it reparents to the system initializer before
+        this helper returns, exactly the transcript-1 shape.
+        """
+        identity = Path(self.tmp.name) / "registration-grandchildren.json"
+        intermediate = self.repo / "scripts" / "registration_intermediate.py"
+        intermediate.write_text(
+            "import json, subprocess, sys\n"
+            "from pathlib import Path\n"
+            "pids = []\n"
+            "for _ in range(int(sys.argv[1])):\n"
+            "    grandchild = subprocess.Popen(\n"
+            "        [sys.executable, '-c', 'import time; time.sleep(300)'],\n"
+            "        start_new_session=True,\n"
+            "        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,\n"
+            "    )\n"
+            "    pids.append(grandchild.pid)\n"
+            "Path(sys.argv[2]).write_text(json.dumps(pids))\n",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [sys.executable, str(intermediate), str(count), str(identity)],
+            timeout=10, check=True, capture_output=True,
+        )
+        pids = [int(pid) for pid in json.loads(identity.read_text(encoding="utf-8"))]
+        self.assertEqual(len(pids), count)
+        deadline = time.monotonic() + 5
+        for pid in pids:
+            self.addCleanup(self.kill_group_defensively, pid)
+            reparented = False
+            while time.monotonic() < deadline:
+                row = subprocess.run(
+                    ["ps", "-o", "ppid=", "-p", str(pid)],
+                    capture_output=True, text=True, timeout=5,
+                )
+                if row.stdout.strip() == "1":
+                    reparented = True
+                    break
+                time.sleep(0.02)
+            self.assertTrue(
+                reparented, f"grandchild {pid} did not reparent to the system initializer",
+            )
+        return pids
+
+    def assert_group_dead(self, pgid: int) -> None:
+        deadline = time.monotonic() + 3
+        while True:
+            live, error = self.runner_module._live_process_groups({pgid}, timeout=0.2)
+            self.assertIsNone(error)
+            if not live:
+                return
+            self.assertLess(time.monotonic(), deadline, f"group {pgid} remains live: {live}")
+            time.sleep(0.02)
+
+    def assert_group_live(self, pgid: int) -> None:
+        live, error = self.runner_module._live_process_groups({pgid}, timeout=0.2)
+        self.assertIsNone(error)
+        self.assertEqual(live, {pgid}, f"group {pgid} must stay outside the kill set")
+
+    def test_registration_helper_appends_one_jsonl_line_per_call(self):
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True,
+        )
+        expected_group = os.getpgid(child.pid)
+        self.addCleanup(self.kill_group_defensively, expected_group)
+        self.advertise_registration_directory()
+        registration_file = self.registration_dir / f"{os.getpid()}.jsonl"
+
+        record = self.runner_module.register_spawned_descendant(child.pid)
+
+        self.assertTrue(record["registered"], record)
+        self.assertEqual(record["pid"], child.pid)
+        self.assertEqual(record["pgid"], expected_group, "the helper must resolve the group itself")
+        self.assertTrue(registration_file.is_file(), record)
+        lines = registration_file.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        payload = json.loads(lines[0])
+        self.assertEqual(payload["pid"], child.pid)
+        self.assertEqual(payload["pgid"], expected_group)
+        self.runner_module.register_spawned_descendant(child.pid)
+        self.assertEqual(
+            len(registration_file.read_text(encoding="utf-8").splitlines()), 2,
+            "each call must append one JSONL line",
+        )
+
+    def test_registration_helper_is_a_recorded_noop_without_the_environment(self):
+        self.pin_environment_value(self.runner_module.REGISTRATION_DIR_ENV, None)
+
+        record = self.runner_module.register_spawned_descendant(4194303)
+
+        self.assertFalse(record["registered"], record)
+        self.assertTrue(record.get("reason"), "the no-op must record why nothing was registered")
+        self.assertEqual(list(self.registration_dir.iterdir()), [])
+
+    def test_registration_helper_rejects_a_dead_pid(self):
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait(timeout=10)
+        self.advertise_registration_directory()
+
+        with self.assertRaises(ValueError):
+            self.runner_module.register_spawned_descendant(gone.pid)
+        self.assertEqual(list(self.registration_dir.iterdir()), [])
+
+    def test_registration_helper_rejects_the_callers_own_process_group(self):
+        attached = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
+
+        def finish():
+            if attached.poll() is None:
+                attached.kill()
+            attached.wait(timeout=5)
+
+        self.addCleanup(finish)
+        self.advertise_registration_directory()
+
+        with self.assertRaises(ValueError):
+            self.runner_module.register_spawned_descendant(attached.pid)
+        self.assertEqual(list(self.registration_dir.iterdir()), [])
+
+    def test_child_env_advertises_the_suites_registration_directory(self):
+        runner = self.runner_module.RequiredTestSuiteRunner(self.repo)
+        var = self.runner_module._registration_dir_var
+        # isolation: an outer landing run advertises its own registration dir into this
+        # worker's environ; pin it away so the assertions see only the context-set value
+        self.pin_environment_value(self.runner_module.REGISTRATION_DIR_ENV, None)
+        token = var.set(self.registration_dir)
+        try:
+            env = runner._child_env()
+        finally:
+            var.reset(token)
+
+        self.assertEqual(
+            env[self.runner_module.REGISTRATION_DIR_ENV], str(self.registration_dir),
+            "a worker spawn must see this suite's registration directory through its environment",
+        )
+        self.assertNotIn(
+            self.runner_module.REGISTRATION_DIR_ENV, runner._child_env(),
+            "outside a suite the worker environment must not advertise a registration directory",
+        )
+
+    def test_registration_directory_is_created_at_bootstrap_and_removed_after_the_run(self):
+        payload = Path(self.tmp.name) / "registration-probe.json"
+        env_name = self.runner_module.REGISTRATION_DIR_ENV
+        self.write_suite(
+            "test_registration_probe.py",
+            "import json, os\nfrom pathlib import Path\n"
+            f"PAYLOAD = {str(payload)!r}\n"
+            f"ENV_NAME = {env_name!r}\n"
+            "def test_probe():\n"
+            "    advertised = os.environ.get(ENV_NAME)\n"
+            "    Path(PAYLOAD).write_text(json.dumps({\n"
+            "        'dir': advertised,\n"
+            "        'existed_during_run': bool(advertised) and os.path.isdir(advertised),\n"
+            "    }))\n",
+        )
+        seen_dirs = []
+        for _round in range(2):
+            payload.unlink(missing_ok=True)
+            result = self.run_runner(
+                "--suite", "test_registration_probe.py", "--workers", "1",
+                "--per-script-timeout", "5", "--suite-timeout", "30",
+                "--cleanup-grace", "0.1", timeout=12,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            report = self.read_report()
+            self.assertEqual(report["suites"][0]["outcome"], "passed", report["suites"][0])
+            self.assertTrue(payload.exists(), "the probe suite must record its registration environment")
+            probe = json.loads(payload.read_text(encoding="utf-8"))
+            self.assertTrue(probe["dir"], "the worker environment must advertise a registration directory")
+            self.assertTrue(
+                probe["existed_during_run"],
+                "the coordinator must create the registration directory at bootstrap",
+            )
+            self.assertFalse(
+                Path(probe["dir"]).exists(),
+                "the run-down finally must remove the registration directory",
+            )
+            seen_dirs.append(probe["dir"])
+        self.assertNotEqual(
+            seen_dirs[0], seen_dirs[1], "the registration directory must be unique per run",
+        )
+
+    def test_worker_cleanup_extends_the_kill_set_from_its_own_registration_file(self):
+        registered, unregistered = self.spawn_reparented_grandchildren(2)
+        self.advertise_registration_directory()
+        record = self.runner_module.register_spawned_descendant(registered)
+        self.assertTrue(record["registered"], record)
+
+        cleanup_error = self.runner_module._cleanup_worker_descendants(1.0)
+
+        self.assertIsNone(cleanup_error, cleanup_error)
+        self.assert_group_dead(registered)
+        self.assert_group_live(unregistered)
+
+    def test_coordinator_cleanup_joins_registered_groups_on_both_cleanup_branches(self):
+        import asyncio
+
+        runner = self.runner_module.RequiredTestSuiteRunner(self.repo)
+        var = self.runner_module._registration_dir_var
+
+        async def scenario(capture_descendants: bool) -> tuple[int, int]:
+            if capture_descendants:
+                worker_command = "import time; time.sleep(30)"
+            else:
+                # The worker-exited branch shape: the worker has already
+                # exited and its output capture completed before cleanup.
+                worker_command = "pass"
+            worker = await asyncio.create_subprocess_exec(
+                sys.executable, "-c", worker_command,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+            self.addCleanup(self.kill_group_defensively, worker.pid)
+            grandchild = self.spawn_reparented_grandchildren(1)[0]
+            registration_file = self.registration_dir / f"{worker.pid}.jsonl"
+            registration_file.write_text(
+                json.dumps({"pid": grandchild, "pgid": os.getpgid(grandchild)}) + "\n",
+                encoding="utf-8",
+            )
+            communicate = asyncio.create_task(worker.communicate())
+            if not capture_descendants:
+                await asyncio.wait_for(communicate, timeout=5)
+            token = var.set(self.registration_dir)
+            try:
+                await runner._cleanup_process(
+                    worker, communicate, grace=1.0, capture_descendants=capture_descendants,
+                )
+            finally:
+                var.reset(token)
+            return worker.pid, grandchild
+
+        for capture_descendants in (False, True):
+            with self.subTest(capture_descendants=capture_descendants):
+                worker_pid, grandchild_pid = asyncio.run(scenario(capture_descendants))
+                self.assert_group_dead(grandchild_pid)
+                self.assertFalse(
+                    self.runner_module.RequiredTestSuiteRunner._process_group_exists(worker_pid),
+                    "the coordinator must still contain the cleaned worker's own group",
+                )
+
+    def test_cleanup_skips_torn_lines_and_dead_registered_groups_without_error(self):
+        dead = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True,
+        )
+        dead_group = os.getpgid(dead.pid)
+        dead.kill()
+        dead.wait(timeout=10)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            live, error = self.runner_module._live_process_groups({dead_group}, timeout=0.2)
+            if error is None and not live:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail(f"the killed group {dead_group} did not disappear")
+        registration_file = self.registration_dir / f"{os.getpid()}.jsonl"
+        registration_file.write_text(
+            json.dumps({"pid": dead.pid, "pgid": dead_group}) + "\n"
+            + '{"pid": 4194300, "pgi',
+            encoding="utf-8",
+        )
+
+        groups = self.runner_module._read_registered_groups(registration_file)
+        self.assertEqual(groups, {dead_group}, "the torn trailing line must be skipped")
+        self.advertise_registration_directory()
+        cleanup_error = self.runner_module._cleanup_worker_descendants(1.0)
+        self.assertIsNone(cleanup_error, cleanup_error)
 
 
 if __name__ == "__main__":

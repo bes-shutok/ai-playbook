@@ -194,7 +194,7 @@ Read and apply ~/.agents/skills/review-agents/severity-calibration.md and the le
 1. Review ONLY the changed context above. Never widen to the whole branch diff or to other tasks.
 2. Report a finding outside the changed context only when it is causally tied to this task or the plan (implements or completes the task, regression from this task's work, wiring or docs implied by an explicit change, contradicts a contract the task altered). Findings without that causal tie are out of scope; do not report them.
 3. Every finding carries a calibrated severity, an independent blocking flag (blocking is a severity-independent decision), and a plan-related yes/no answer.
-4. Do not fix code, do not edit the plan, do not commit. This pass creates no staging doc and no `.stats.json` sidecar; those remain Phase 3 obligations. The checked-out working tree is read-only for the whole pass, temporary apply-and-revert edits included: a mutation or discrimination check that needs an edited file runs on a scratch copy of the repository (plain copy or separate worktree; prefer the plain directory copy, and when a separate `git worktree add` is genuinely needed create it under the session's tmp directory so the run's own closeout sweep removes it, never under an untracked /tmp path the run has no record of), and a worker without a scratch copy reasons about the mutation instead of applying it.
+4. Do not fix code, do not edit the plan, do not commit. This pass creates no review record; that remains a Phase 3 obligation. The checked-out working tree is read-only for the whole pass, temporary apply-and-revert edits included: a mutation or discrimination check that needs an edited file runs on a scratch copy of the repository (plain copy or separate worktree; prefer the plain directory copy, and when a separate `git worktree add` is genuinely needed create it under the session's tmp directory so the run's own closeout sweep removes it, never under an untracked /tmp path the run has no record of), and a worker without a scratch copy reasons about the mutation instead of applying it.
 5. Never write `task-<N>-review.log.md`; the orchestrator owns that log path. Return findings only.
 6. Valid findings inside the changed context that are not plan-related are never fixed in-task and never silently dropped: return each as a backlog candidate with a suggested driving force from the Backlog driving-force taxonomy in ~/.agents/skills/receiving-review/SKILL.md. The parent captures them per receiving-review **Backlog capture**; you never write the backlog. The one exit is the in-diff carve-out: a non-blocking finding about text or code this task's own diff adds or changes, whose own fix fits within the cap of Step 1.2b's in-diff carve-out, is returned plan-related yes with causal link "in-diff carve-out" so the parent fixes it in-task, the parent enforcing the cap's summed count at application.
 
@@ -270,7 +270,7 @@ Use the worker set supplied in `<REVIEW_MODE_NOTES>`. The initial pass launches 
 
 "Solo" is a dedup label, not a mode that skips workers. A full-panel staging doc must show all five named workers as complete. A focused pass must record its selection reason.
 
-Record each actual launch, loaded lenses, parent worker, and Raw/Solo/Echo counts. Workers return `descendant_launches`; flatten any descendants into Panel and count them toward the six-worker ceiling.
+Record each actual launch and its loaded lenses. Workers return `descendant_launches`; flatten any descendants into Panel and count them toward the six-worker ceiling.
 
 ## Heartbeat
 
@@ -322,7 +322,7 @@ Example: {reviews_dir}/2026-06-05-<PLAN_SLUG>-code-review-r<REVIEW_ROUND>.md
 
 (Use `-code-review-r`; not `-plan-review-r`, which is reserved for pre-execution plan reviews from the `plans` skill.)
 
-Create `{reviews_dir}/` if missing. Follow `doing-code-review` staging-doc format and full `review-staging` **Review Statistics** (Solo/Echo, Pattern, Severity calibration, Triage placeholder; per-finding **Agents** and **Triage**). Write matching `.stats.json` sidecar (required per `review-staging`); a version-1 sidecar dated on or after `RECORD_KIND_SIDECAR_MIN_DATE` declares `record_kind: canonical`. A chat-only summary is not a substitute.
+Create `{reviews_dir}/` if missing. Follow the `doing-code-review` record format and `review-staging` (plain Markdown, per-finding **Workers** and **Triage**, a Summary, and the verdict line). A chat-only summary is not a substitute.
 
 **Update execution log** at `<REVIEW_LOG_PATH>` before returning (Pass `<LOG_PASS_NUM>`; create if missing, else append; see agent-logs.md). Include sub-agent launch details, assessment-pass notes, dropped findings, mutator matrix summary, and full return payload.
 
@@ -413,7 +413,7 @@ Fix findings on **explicit must-fix** paths when valid. For unlisted paths, fix 
 
 <VALIDATION_COMMANDS>
 
-7. Update the review doc: set addressed findings to `done`, false positives/out-of-scope to `drop` with a one-line reason; leave only validated unresolved items at `pending`. For every valid finding you are not fixing in this run (deferred, scope-dropped, or excluded by user instruction), create a durable backlog item per `receiving-review` **Backlog capture** and record its path on the finding or in the execution log.
+7. Update the review doc: set addressed findings to `done`, false positives/out-of-scope to `drop` with a one-line reason; leave only validated unresolved items at `pending`. For every valid finding you are not fixing in this run, apply `receiving-review` **Backlog capture**: if it is related to the plan (its subject is something this plan creates or modifies, or a defect it introduced; a defect that already existed in a touched file is related only when this plan worsens or depends on it), set it to `drop` with the reason `not important now` and create no backlog item (a related finding with `blocking: true` is never dropped: fix it or return it unresolved for the orchestrator); only if it is not related, create a durable backlog item and record its path on the finding or in the execution log.
 8. **Update execution log** at `<ADDRESS_LOG_PATH>` before returning (Pass `<LOG_PASS_NUM>`; create if missing, else append; see agent-logs.md). On Step 3.3 relaunch within the same round R, Pass 2+ **must** be appended to `review-r<R>-receiving-review.log.md` without erasing Pass 1. Include triage decisions, pushback rationale, and full return payload.
 9. Do NOT commit; the orchestrator runs the light boundary after verification, then either exits on a fresh blocking-clean digest or starts the targeted follow-up.
 
@@ -421,18 +421,18 @@ Fix findings on **explicit must-fix** paths when valid. For unlisted paths, fix 
 
 ### Counts
 - Fixed (`done`): <count>
-- Dropped (`drop`): <count>
-- Backlogged (valid, not fixed here): <count>
+- Dropped (`drop`): <count> (of which `not important now`: <count>)
+- Backlogged (valid, not related, not fixed here): <count>
 - Remaining (`pending`): <count>
 
 ### Fixed
 - Finding title; what changed
 
 ### Dropped
-- Finding title; reason
+- Finding title; reason (`not important now` for a related, non-blocking finding not fixed)
 
 ### Backlogged
-- Finding title; backlog item path; why not fixed here
+- Finding title; backlog item path; why it is not related to this plan
 
 ### Remaining blocking
 - (list or "none")

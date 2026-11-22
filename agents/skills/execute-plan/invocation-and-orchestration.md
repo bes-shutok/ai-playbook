@@ -4,7 +4,7 @@ The execute-plan workflow launches one host-native implementation worker at a ti
 
 When native delegation is unavailable before launch, or a timed-out worker is verified terminal, the parent may perform that task inline using the same task body, allowed paths, validation commands, and acceptance criteria. If the worker may still be active or terminal state cannot be verified, do not edit its paths and do not launch a duplicate; stop for operator disposition.
 
-Keep parallel review panels. The parent owns review synthesis and accepted edits; review-fix work proceeds one worker at a time. The run-level execution claim, Worktree-first and the policy paragraph's primary placement, per-task light boundary, Phase 2 validation, Phase 3 review, archive, and closeout gates remain in force. See [runtime-contract.md](runtime-contract.md) for the normative sequential contract.
+Keep parallel review panels. The parent owns review synthesis and accepted edits; review-fix work proceeds one worker at a time. Worktree-first, per-task light boundary, Phase 2 validation, Phase 3 review, archive, and closeout gates remain in force. See [runtime-contract.md](runtime-contract.md) for the normative sequential contract.
 
 A worker success must include fresh validation evidence, selected test identities, changed paths within the task scope, and coverage of every worker-owned acceptance criterion. The execution log is supporting evidence, not a substitute for command identity, result, and criterion coverage. Commit and other landing actions remain parent-owned.
 
@@ -14,7 +14,7 @@ A worker success must include fresh validation evidence, selected test identitie
 
 ### Orchestration state table
 
-Derive the current state from the session manifest, task logs, plan checkboxes, review artifacts, run-level execution claim, and repository state. Never infer completion from a worker's natural-language report alone.
+Derive the current state from the session manifest, task logs, plan checkboxes, review artifacts, and repository state. Never infer completion from a worker's natural-language report alone.
 
 | State | Evidence | Next action |
 |---|---|---|
@@ -29,7 +29,7 @@ Derive the current state from the session manifest, task logs, plan checkboxes, 
 
 Before resuming or replacing in-flight work, inspect this run's session manifest, task log, review artifact, and worktree identity. Use recent manifest/log timestamps as liveness signals. If a worker may still be active, re-observe that same worker through the host-native session interface. Do not launch a duplicate or edit its task paths until terminal status is verified. A process scan is a last resort when repository-scoped evidence cannot resolve liveness; state that limitation in the run log.
 
-During a route removal, consumer classification (including records other than this run's own worker-session records) follows the "Hold and cutover evidence" section of agents/skills/execute-plan/runtime-contract.md; this pointer does not relax the re-observe-before-edit rule above for this run's own workers. Recovery routing: a run resuming onto a saved manifest or a surviving claim follows the recovery procedure in agents/skills/maintenance/template-execution.md (the sole recovery procedure); a verified live same-session resume refreshes the manifest first, and a dead-run conversion routes through the claim gateway's `take` exactly once; this ladder's re-observe-before-edit rule still governs any worker that may be live. A pending task with no terminal receipt after plan-byte drift uses the pre-acceptance recovery arm in `runtime-contract.md`: require verified termination before launching a distinct recovery worker; do not synthesize a receipt, do not relaunch the original worker, and do not write plan/state while source, task scope, or liveness is unresolved.
+During a route removal, consumer classification (including records other than this run's own worker-session records) follows the "Hold and cutover evidence" section of agents/skills/execute-plan/runtime-contract.md; this pointer does not relax the re-observe-before-edit rule above for this run's own workers. Recovery routing: a run resuming onto a saved manifest or a surviving task branch follows the recovery procedure in agents/skills/maintenance/template-execution.md (the sole recovery procedure); a verified live same-session resume refreshes the manifest first; this ladder's re-observe-before-edit rule still governs any worker that may be live. A pending task with no terminal receipt after plan-byte drift uses the pre-acceptance recovery arm in `runtime-contract.md`: require verified termination before launching a distinct recovery worker; do not synthesize a receipt, do not relaunch the original worker, and do not write plan/state while source, task scope, or liveness is unresolved.
 
 ## Invocation detection (run first)
 
@@ -116,7 +116,7 @@ Do not start Phase 1 until execute-plan is chosen (invocation signal or gate opt
 
 | Anti-pattern | Why it violates the skill |
 |--------------|---------------------------|
-| Skip Phase 0 and start Phase 1 immediately | Complete setup for the resolved placement: create/adopt a worktree or verify and record the primary placement; skipping it leaves placement unverified |
+| Skip Phase 0 and start Phase 1 immediately | Complete setup for the resolved placement: create/adopt a worktree; skipping it leaves placement unverified |
 | Show three-way gate when message contains `execute` + plan path | `execute docs/.../plans/foo.md` is shorthand invocation, not path-only |
 | Show three-way gate when message contains `execute plan` + plan path | `execute plan docs/.../foo.md` is invocation + argument, not path-only |
 | Show three-way gate when execute-plan skill is attached or `/execute-plan` was used | Skill attachment and slash invocation already mean execute-plan; the gate is only for bare plan-path references |
@@ -129,13 +129,13 @@ Do not start Phase 1 until execute-plan is chosen (invocation signal or gate opt
 | Batch all review fixes into one commit at loop exit | the light boundary runs after **every** review iteration, not only when the loop exits |
 | Skip Phase 3 because implementation looks complete | Review/fix loop is mandatory; each iteration still ends with the light boundary |
 | Skip Step 1.2b and run the light boundary directly | Hard Gate 25 blocks the Step 1.4 boundary commit until the task's `inter_review` line records verdict `clean` or `backlogged-candidates` with every recorded backlog path captured; skipping the review forfeits the per-task defect boundary; the only sanctioned skips are the `Intermediate reviews: off` opt-out and the Recovery path, where Step 1.2b does not run |
-| Fix off-plan review findings in-task instead of backlogging | Off-plan findings are not causally related to the plan; fixing them in-task widens the boundary commit and hides the deferral; capture them as backlog items with a Driving force line instead, except under the Step 1.2b in-diff carve-out, which the parent applies before the boundary commit and lists in the pass record |
+| Fix off-plan review findings in-task instead of backlogging | Off-plan findings are not causally related to the plan; fixing them in-task widens the boundary commit and hides the deferral; capture them as backlog items instead, except under the Step 1.2b in-diff carve-out, which the parent applies before the boundary commit and lists in the pass record |
 | A boundary without preceding-step log files | `learn` needs the immediately prior worker log(s) on disk; chat return text alone is insufficient |
 | Pass all session logs into every boundary | Each boundary's learn reads only logs from its preceding step(s), not full history |
 | Overwrite an existing worker log on relaunch | Same path = append Pass N to end; never truncate `review-r<R>-receiving-review.log.md` or other worker logs |
 | Delete `{tmp_dir}/execute-plan/<PLAN_SLUG>/` before success or on failure/interrupt | Tmp logs are removed only in Phase 5 after full successful completion |
 | Repeat a clean full panel on the same digest | Exit after one fresh blocking-clean review, or its verified comment-only corrections re-bind per the graded Phase 3 exit |
-| Exit Phase 3 with deferred or scope-dropped valid findings recorded only in the gitignored staging doc | Backlog capture: every valid unfixed finding needs a durable backlog item before exit |
+| Exit Phase 3 with deferred or scope-dropped valid findings recorded only in the gitignored staging doc | Backlog capture: every valid unfixed finding not related to the plan needs a durable backlog item before exit; a related one is fixed or dropped with `not important now` |
 | Return a final response after a worker checkpoint | A worker final, a boundary commit, or a review launch is progress only; the parent must pass the terminal-response gate and complete Phase 5 first |
 | Return a final response after answering a status or interruption question | A status/correction question does not pause execution; answer in commentary, then re-read the active manifest and continue unless the user explicitly says pause or abort |
 | Treat post-fix Step 3.1 as "verify prior fixes only" | Causes verification bias; clear rounds must be **fresh adversarial** reviews (promote miss-path after boolean false) |
@@ -171,5 +171,5 @@ See [agent-logs.md](agent-logs.md) for path convention, required sections, heart
 
 ## Worktree-first standard
 
-Load on demand: read agents/skills/execute-plan/worktree-first.md when a worktree setup, adoption, or closeout decision is made. Landing-mode lock ownership (Primary `land`: the primary done lock before the merge lock, both held through the landing, released merge then done; ref-only `land-worktree`: merge lock only) is defined in the standard's Landing-mode lock ownership paragraph and owned there.
+Load on demand: read agents/skills/execute-plan/worktree-first.md when a worktree setup, adoption, or closeout decision is made. Landing and its merge lock are owned by `scripts/land_squash.sh` (the done skill's Step 3).
 

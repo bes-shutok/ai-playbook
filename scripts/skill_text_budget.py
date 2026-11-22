@@ -25,11 +25,6 @@ per-file ratchet caps. Breach taxonomy:
   exactly the advisory line the warning-only gate printed; the ratchet's
   growth-watch doctrine (lower on shrink, seed with margin, never raise) is
   unchanged, and these rows never move an exit code.
-- rolling-log class (informational): the two rolling prompt logs
-  (``docs/history/backlog/PLAN-PROMPTS.md`` and ``EXEC-PROMPTS.md``)
-  measured against the Read tool's 262144-byte hard cap; informational rows
-  never move an exit code, and the logs' size governance stays with their
-  existing prune and freeze duties.
 
 Admission test (machinery audit Part 5 item 2; the measured analysis
 ``docs/maintenance/maintenance-skill-refactor-analysis-2026-10-09.md``):
@@ -77,13 +72,11 @@ is a bug; ``--help`` prints help and exits without one):
   versus the ceiling and the caps, caps gaps (a skill file with no caps
   entry is a reported gap line, never a silent skip), the maintenance
   per-section pilot entries (``pilot-pending`` for module files not yet
-  created), and the rolling-log rows. Exit 1 with ``OUTCOME: fail`` when
+  created). Exit 1 with ``OUTCOME: fail`` when
   any ceiling-class file exists, 0 with ``OUTCOME: pass`` when the ceiling
   class is clean, 3 on usage or context errors (``OUTCOME: tool_error``).
-- ``--check --suite`` (the pins suite's surface): prints both classes'
-  rows plus the informational log rows but ALWAYS exits 0 (``OUTCOME:
-  pass``); usage and context errors still exit 3 - the class the suite's
-  wiring-failure detection depends on.
+- ``--check --suite``: prints both classes' rows but ALWAYS exits 0
+  (``OUTCOME: pass``); usage and context errors still exit 3.
 - ``--ratchet``: lower a cap when the file shrank below it and seed caps
   for newly created files (cap = current bytes plus the margin, clamped to
   the single-read ceiling so the table never re-grows past the calibrated
@@ -107,11 +100,6 @@ MARGIN_RATIO = 0.25
 # cannot load whole through the Read tool at the witnessed pairing; the caps
 # table's metadata carries the calibration derivation.
 SINGLE_READ_CEILING = 100000
-
-# The rolling prompt logs' informational class: the Read tool's own hard
-# per-file size cap, not a corpus choice.
-TOOL_HARD_CAP = 262144
-ROLLING_LOGS = ("PLAN-PROMPTS.md", "EXEC-PROMPTS.md")
 
 # The maintenance per-section pilot: the analysis Part 4 table's per-module
 # targets, carried as advisory pilot entries until the split's files exist
@@ -169,7 +157,6 @@ def run_check(
     caps_path: Path,
     skills_dir: Path,
     repo_root: Path,
-    backlog_dir: Path,
     suite: bool,
 ) -> int:
     caps = load_caps(caps_path)
@@ -207,27 +194,13 @@ def run_check(
             size = path.stat().st_size
             if size > target:
                 print(f"PILOT OVER (advisory): {rel} {size} bytes > Part 4 target {target}")
-    log_rows = 0
-    for name in ROLLING_LOGS:
-        path = backlog_dir / name
-        rel = rel_path(path, repo_root)
-        if not path.is_file():
-            print(f"LOG (informational): {rel} not present (no measurement)")
-        else:
-            size = path.stat().st_size
-            if size > TOOL_HARD_CAP:
-                print(f"LOG OVER (informational): {rel} {size} bytes > tool hard cap {TOOL_HARD_CAP}")
-            else:
-                print(f"LOG (informational): {rel} {size} bytes <= tool hard cap {TOOL_HARD_CAP}")
-        log_rows += 1
     posture = (
         "suite posture (report-only, never moves the exit)" if suite else "blocking posture"
     )
     print(
         f"skill-text budget: {ceiling_lines} ceiling breach(es) (blocking), "
         f"{breach_lines} ratchet breach line(s) (advisory), {gap_lines} caps gap(s), "
-        f"{pilot_pending} pilot-pending module(s), {log_rows} rolling-log row(s) "
-        f"(informational); {posture}"
+        f"{pilot_pending} pilot-pending module(s); {posture}"
     )
     if ceiling_lines and not suite:
         print("OUTCOME: fail")
@@ -285,12 +258,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ratchet", action="store_true", help="lower caps on shrink, seed new files, never raise")
     parser.add_argument("--caps", type=Path, default=DEFAULT_CAPS_PATH, help="caps table path")
     parser.add_argument("--skills-dir", type=Path, default=DEFAULT_SKILLS_DIR, help="skills root to walk")
-    parser.add_argument(
-        "--backlog-dir",
-        type=Path,
-        default=None,
-        help="rolling prompt-log directory (default: <repo root>/docs/history/backlog)",
-    )
     args = parser.parse_args(argv)
     if args.check == args.ratchet or (args.suite and not args.check):
         print("usage error: exactly one of --check or --ratchet is required; --suite pairs with --check only")
@@ -300,18 +267,13 @@ def main(argv: list[str] | None = None) -> int:
     # own repo root (the walked tree's parent-of-parent), not the script's
     # location: the hermetic fixtures run the gate over a temp tree
     repo_root = args.skills_dir.resolve().parent.parent
-    backlog_dir = (
-        args.backlog_dir
-        if args.backlog_dir is not None
-        else repo_root / "docs" / "history" / "backlog"
-    )
     if not args.skills_dir.is_dir():
         print(f"skills dir not found: {args.skills_dir}")
         print("OUTCOME: tool_error")
         return 3
     try:
         if args.check:
-            return run_check(args.caps, args.skills_dir, repo_root, backlog_dir, args.suite)
+            return run_check(args.caps, args.skills_dir, repo_root, args.suite)
         return run_ratchet(args.caps, args.skills_dir, repo_root)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"budget gate could not run reliably: {exc}")

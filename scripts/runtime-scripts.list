@@ -4,14 +4,11 @@
 # pulls in every transitive local sibling module it plain-imports. Seed
 # inventory pinned by the 2026-09-26 maintenance-scripts-deployment-step plan;
 # further loop-consumed names join by one-line manifest edits.
-#
 # The ten currently-deployed symlinks among the loop-consumed set:
 harness_detection.py
-check_plan_origins_closed.py
 friction_audit_quant.py
 tool_runtime_stats.py
 test_harness_detection.py
-test_check_plan_origins_closed.py
 test_friction_audit_quant.py
 test_tool_runtime_stats.py
 plan_readiness.py
@@ -21,31 +18,6 @@ quota_window_probe.py
 # class: renamed aside to <name>.bak-YYYYMMDD and symlinked on sync):
 rearm_on_touch.py
 lessons.py
-worktree_closeout_migrate.py
-done_sweep_gates_lib.py
-done_sweep_gates.sh
-#
-# Installed for deployed parity (its sweep consumer stays repo-local-only
-# until the checker learns repo-aware resolution):
-check_backlog_claimed.py
-#
-# Landing-critical guard and selftest (the landing tails resolve the deployed
-# copy when the repo-local probe misses; deployed parity per the vendored-sync
-# rule and the reviews-home and check-landed arms):
-reverse_squash_guard.py
-test_reverse_squash_guard.py
-#
-# Execution-claim gateway (born by the 2026-10-07 execution-claim
-# write-enforcement plan; the execute-plan worktree step and the maintenance
-# blueprint resolve the deployed copy as the pinned take/claim/refresh/release
-# procedure of record):
-execution_claim.sh
-#
-# Base-branch reflog audit (born under the outcome contract by the
-# ref-move-integrity-fences plan; the landing tails' post-landing audit duty
-# resolves the deployed copy when the repo-local probe misses):
-base_reflog_audit.py
-test_base_reflog_audit.py
 #
 # Evidence-integrity helpers (born by the evidence-integrity-fences plan;
 # the done skill Step 3 and the landing tail resolve the deployed copy when
@@ -61,15 +33,8 @@ test_docs_branch_sync.py
 # Done-flow helpers joined by the 2026-10-07 done-closeout-cost-and-skill-scope
 # plan (one line per name per the header's documented mechanism; the carrier
 # deploy_runtime_helpers.sh reads this manifest at run time):
-dirt_regression_gate.py
-doc_registry_validator.py
 revert_set_classifier.py
-validate_review_staging.py
 facts_paths.py
-corrections_record.py
-plan_delta_classifier.py
-code_delta_classifier.py
-fix_plan_em_dashes.py
 scan-public-hygiene.sh
 check_backlog_inbox_location.py
 check_cleanup_scope_baseline.py
@@ -82,16 +47,18 @@ test_deploy_runtime_helpers.py
 verify_runtime_deployment.py
 #
 # The plan-shape resolver joined by the 2026-10-08 plan-directory-shape plan
-# (deployed beside its consumers plan_readiness.py and validate_review_staging.py;
+# (deployed beside its consumer plan_readiness.py;
 # the one grammar derivation for plan operands):
 plan_shape.py
 #
+# The cause check helper joined by the 2026-11-22-root-cause-gate plan (deployed
+# beside its consumer plan_readiness.py; stdlib only, no sibling imports):
+cause_check.py
+#
 # Import-closure members joined by the 2026-10-18-review-runtime-sibling-module-deployment
 # plan (the transitive local sibling modules the admitted entries plain-import,
-# admitted under the header's closure criterion; imported by plan_readiness.py,
-# validate_review_staging.py, done_sweep_gates_lib.py, worktree_closeout_migrate.py,
-# lessons.py, and each other):
-execute_plan_resume_watcher.py
+# admitted under the header's closure criterion; imported by
+# lessons.py and each other):
 execute_plan_runtime.py
 invocation_telemetry.py
 lessons_adopt.py
@@ -100,9 +67,6 @@ lessons_corpus.py
 lessons_index.py
 lessons_migrate.py
 lessons_recall.py
-review_plan_identity.py
-review_record_selection.py
-review_staging_calibration.py
 runtime_capabilities.py
 #
 # More names the done skill's resolution conventions resolve from the deployed
@@ -110,10 +74,7 @@ runtime_capabilities.py
 # table default under ~/.ai-playbook/scripts):
 done-lock.sh
 confluence-mirror-hygiene.sh
-staged_scope_guard.py
 check_lesson_scope.py
-check_authoring_plans_liveness.py
-gate_liveness_ledger.py
 check-no-em-dash.sh
 check-instruction-size.sh
 check_skill_description_length.py
@@ -122,13 +83,11 @@ skill_text_budget.py
 # Runtime-resolved quota and post-landing helpers joined by the
 # 2026-10-28-runtime-scripts-home-reconcile-and-retire plan (the maintenance
 # blueprint and survey arms run quota_governor.py repo-local first then the
-# deployed home copy, and the execute-plan worktree step falls back to the
-# deployed home reconcile_post_landing.py; the quota pair shares a plain
+# deployed home copy, the quota pair shares a plain
 # sibling import, quota_governor.py importing quota_pressure_stats.py and
 # quota_pressure_stats.py importing quota_governor.py, so the canonical home
 # path needs both entries; quota_governor.py's other sibling import,
 # quota_window_probe.py, is admitted above):
-reconcile_post_landing.py
 quota_governor.py
 quota_pressure_stats.py
 #
@@ -137,9 +96,6 @@ quota_pressure_stats.py
 # and quota_window_probe.py both plain-import this sibling, so the closure criterion
 # admits it beside them):
 quota_sources.py
-# The maintenance admission consult is resolved from the deployed script home
-# as a fallback and is imported by done_sweep_gates_lib.py:
-dispatch_admission.py
 # Import-closure member joined by the 2026-11-20-fire-outcomes-adapter-unadmitted-runtime-sibling
 # row (execute_plan_runtime.py plain-imports this sibling inside its
 # carrier-liveness and zero-turn-census arms, so the closure criterion admits it):

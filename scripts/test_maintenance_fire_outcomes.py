@@ -1322,7 +1322,7 @@ def test_cli_rederive_reports_unavailable_source(tmp_path, capsys):
 
 # ---------------------------------------------------------------------------
 # Skill-text witness: the survey's read-side suppression clause (pass 2
-# focused fix), pinned in check_maintenance_pins.sh and asserted here
+# focused fix), asserted here
 # ---------------------------------------------------------------------------
 
 

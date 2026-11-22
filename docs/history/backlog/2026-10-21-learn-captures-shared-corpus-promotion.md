@@ -1,12 +1,12 @@
+---
+worth: later
+reason: migrated, not re-triaged
+where: docs/maintenance/development_lessons.md
+added: 2026-10-21
+---
 # Backlog: promote the Task 2 learn captures to their shared-corpus canonical homes
 
-- **Filed:** 2026-10-21
-- **Status:** open
 Quarantine: 2026-10-27
-- **Priority:** low
-- **Origin class:** self-serving
-- **Class:** fix-class (two placement landings in existing shared-corpus files; no new gate)
-- **Driving force:** docs (Task 2 light-boundary learn leg, docs/history/plans/2026-10-18-review-runtime-sibling-module-deployment.md)
 
 ## Problem
 

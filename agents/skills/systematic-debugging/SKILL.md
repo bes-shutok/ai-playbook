@@ -43,6 +43,8 @@ Use for ANY technical issue:
 - You're in a hurry (rushing guarantees rework)
 - Manager wants it fixed NOW (systematic is faster than thrashing)
 
+**Also run the `root-cause` cause pass when** the bug's surface has Seen 3 or more, or the fix adds machinery (see that skill's triggers).
+
 ## The Four Phases
 
 You MUST complete each phase before proceeding to the next.
@@ -51,7 +53,7 @@ You MUST complete each phase before proceeding to the next.
 
 **BEFORE attempting ANY fix:**
 
-0. **Recall before re-biting** — consult the applicable root-cause families catalog and the tagged lesson corpora per the cross-project "Recall before re-biting" instruction, and apply a matching lesson before proposing any fix.
+0. **Recall before re-biting**: consult the applicable root-cause families catalog and the tagged lesson corpora per the cross-project "Recall before re-biting" instruction, and apply a matching lesson before proposing any fix.
 
 1. **Read Error Messages Carefully**
    - Don't skip past errors or warnings

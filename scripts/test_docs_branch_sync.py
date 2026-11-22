@@ -1467,25 +1467,6 @@ class DocsBranchSyncTests(unittest.TestCase):
                 self.assertIn("ref-update-cas", trace.read_text(encoding="utf-8"))
                 self.repo.git("update-ref", "-d", "refs/heads/docs")
 
-    def test_skill_contract_excludes_tmp_and_keeps_done_deferral_availability_gate(self) -> None:
-        docs_skill = (REPO_TOP / "agents/skills/docs-branch/SKILL.md").read_text(encoding="utf-8")
-        # Re-aimed 2026-10-11 (the done target-state flip): the done skill is
-        # one collapsed SKILL.md; the sync-facing contract rows and the
-        # docs-tmp-sweep Integration Point live there, and the
-        # merge-wait-acquire absence holds across the whole done corpus.
-        done_skill = (REPO_TOP / "agents/skills/done/SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("It excludes `docs/tmp/`", docs_skill)
-        self.assertIn("does not remove, sweep, or rewrite local `docs/tmp/` files", docs_skill)
-        self.assertIn("separate `docs-tmp-sweep` gate", docs_skill)
-        self.assertIn("`docs-tmp-sweep` remains the separate local cleanup gate", done_skill)
-        self.assertIn("Explicit sync deferral (availability-checked)", done_skill)
-        self.assertIn("owned-review claims verified present under the primary reviews home", done_skill)
-        self.assertIn("the deferral never overrides a missing deliverable", done_skill)
-        # The runner-owned span contract: the done skill names the runner-held
-        # merge-lock spans and carries no skill-side merge-acquire block.
-        self.assertIn("Runner-owned merge-lock spans", done_skill)
-        self.assertNotIn("merge-wait-acquire", done_skill)
-
     # The Python runtime floor preflight (plan
     # 2026-10-28-docs-branch-supported-python-runtime Task 1): every outcome
     # below runs the canonical wrapper with a test-controlled PATH whose first

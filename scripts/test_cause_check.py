@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""Behavior tests for scripts/cause_check.py (seen, answered, held, lint-question, digest, lean-check)."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "cause_check.py"
+sys.path.insert(0, str(SCRIPT.parent))
+
+UNTIL = "2026-11-22"
+IN_WINDOW = "2026-11-10T12:00:00+00:00"
+OUT_OF_WINDOW = "2026-08-01T12:00:00+00:00"
+QDIR = "docs/history/questions"
+PLAN = "docs/history/plans/2026-11-22-demo.md"
+
+
+def run(*args):
+    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True)
+
+
+def outcome(proc):
+    return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else ""
+
+
+class Repo:
+    """A temp git repository with backdated commits."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+        self.env = dict(
+            os.environ,
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@example.invalid",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@example.invalid",
+        )
+        self.git("init", "-q", "-b", "main")
+
+    def git(self, *args, date=None):
+        env = dict(self.env)
+        if date:
+            env["GIT_AUTHOR_DATE"] = date
+            env["GIT_COMMITTER_DATE"] = date
+        return subprocess.run(
+            ["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True, env=env
+        ).stdout
+
+    def commit(self, files, date=IN_WINDOW, msg="c"):
+        """files maps a path to text (write) or None (delete)."""
+        for rel, text in files.items():
+            path = self.root / rel
+            if text is None:
+                path.unlink()
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg, date=date)
+
+    def move(self, old, new, date=IN_WINDOW):
+        (self.root / new).parent.mkdir(parents=True, exist_ok=True)
+        self.git("mv", old, new)
+        self.git("commit", "-q", "-m", "mv", date=date)
+
+
+def row(*mentions, body_after=0):
+    lines = ["# Row", "where: " + " ".join(mentions), ""]
+    lines += ["filler"] * body_after
+    return "\n".join(lines) + "\n"
+
+
+class TempRepoCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Repo(self._tmp.name)
+
+    def seen(self, *paths, until=UNTIL, exclude=()):
+        args = ["seen", "--repo", str(self.repo.root), "--until", until]
+        for ex in exclude:
+            args += ["--exclude", ex]
+        return run(*args, *paths)
+
+
+class SeenTests(TempRepoCase):
+    def test_header_mention_counts_and_body_only_does_not(self):
+        self.repo.commit(
+            {
+                "docs/history/backlog/a.md": row("scripts/x.py"),
+                "docs/history/backlog/b.md": "\n".join(["l"] * 20 + ["scripts/x.py"]) + "\n",
+            }
+        )
+        proc = self.seen("scripts/x.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("seen: 1", proc.stdout)
+        self.assertIn("a.md", proc.stdout)
+        self.assertNotIn("b.md", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_deleted_row_counts(self):
+        self.repo.commit({"docs/history/backlog/a.md": row("scripts/x.py")})
+        self.repo.commit({"docs/history/backlog/a.md": None}, date="2026-11-15T12:00:00+00:00")
+        self.assertIn("seen: 1", self.seen("scripts/x.py").stdout)
+
+    def test_item_outside_window_does_not_count(self):
+        self.repo.commit({"docs/history/backlog/old.md": row("scripts/x.py")}, date=OUT_OF_WINDOW)
+        self.repo.commit({"docs/history/backlog/new.md": row("scripts/x.py")})
+        proc = self.seen("scripts/x.py")
+        self.assertIn("seen: 1", proc.stdout)
+        self.assertNotIn("old.md", proc.stdout)
+
+    def test_excluded_path_does_not_count(self):
+        self.repo.commit({PLAN: row("scripts/x.py"), "docs/history/backlog/a.md": row("scripts/x.py")})
+        self.assertIn("seen: 1", self.seen("scripts/x.py", exclude=[PLAN]).stdout)
+
+    def test_exclude_matches_a_plan_moved_to_completed(self):
+        self.repo.commit({PLAN: row("scripts/x.py")})
+        self.repo.move(PLAN, "docs/history/plans/completed/2026-11-22-demo.md")
+        self.assertIn("seen: 0", self.seen("scripts/x.py", exclude=[PLAN]).stdout)
+
+    def test_excluding_a_directory_excludes_the_files_under_it(self):
+        self.repo.commit({"docs/history/plans/p/PLAN.md": row("scripts/x.py"),
+                          "docs/history/plans/p/tasks/01.md": row("scripts/x.py"),
+                          "docs/history/backlog/a.md": row("scripts/x.py")})
+        proc = self.seen("scripts/x.py", exclude=["docs/history/plans/p"])
+        self.assertIn("seen: 1", proc.stdout)
+
+    def test_prefix_collision_does_not_count(self):
+        self.repo.commit(
+            {
+                "docs/history/backlog/a.md": row("scripts/x.pyc"),
+                "docs/history/backlog/b.md": row("scripts/x.py.bak"),
+                "docs/history/backlog/c.md": row("scripts/xx.py"),
+                "docs/history/backlog/d.md": row("see scripts/x.py."),
+            }
+        )
+        proc = self.seen("scripts/x.py")
+        self.assertIn("seen: 1", proc.stdout)
+        self.assertIn("d.md", proc.stdout)
+
+    def test_unrelated_path_gives_zero(self):
+        self.repo.commit({"docs/history/backlog/a.md": row("scripts/x.py")})
+        proc = self.seen("scripts/unrelated.py")
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("seen: 0", proc.stdout)
+
+    def test_maximum_over_given_paths(self):
+        self.repo.commit(
+            {
+                "docs/history/backlog/a.md": row("scripts/x.py", "scripts/y.py"),
+                "docs/history/backlog/b.md": row("scripts/x.py"),
+            }
+        )
+        self.assertIn("seen: 2", self.seen("scripts/x.py", "scripts/y.py").stdout)
+
+    def test_move_to_completed_keeps_the_original_date(self):
+        self.repo.commit({PLAN: row("scripts/x.py")})
+        self.repo.move(PLAN, "docs/history/plans/completed/2026-11-22-demo.md", date="2026-11-21T12:00:00+00:00")
+        self.assertIn("seen: 1", self.seen("scripts/x.py", until="2026-11-12").stdout)
+
+    def test_shallow_clone_is_a_tool_error(self):
+        self.repo.commit({"docs/history/backlog/a.md": row("scripts/x.py")})
+        self.repo.commit({"docs/history/backlog/b.md": row("scripts/x.py")})
+        clone = Path(self._tmp.name) / "clone"
+        subprocess.run(
+            ["git", "clone", "-q", "--depth", "1", "file://" + str(self.repo.root), str(clone)],
+            check=True,
+            capture_output=True,
+            env=self.repo.env,
+        )
+        proc = run("seen", "--repo", str(clone), "scripts/x.py")
+        self.assertEqual(proc.returncode, 3)
+        self.assertEqual(outcome(proc), "OUTCOME: tool_error")
+
+    def test_repository_without_commits_gives_zero(self):
+        proc = self.seen("scripts/x.py")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("seen: 0", proc.stdout)
+
+    def test_not_a_repository_is_a_tool_error(self):
+        proc = run("seen", "--repo", str(Path(self._tmp.name) / "missing"), "scripts/x.py")
+        self.assertEqual(proc.returncode, 3)
+
+
+def question(answer='""', for_=(PLAN,), asked="2026-11-22"):
+    lines = ["---", "asked: " + asked, "for:"] + ["  - " + p for p in for_] + ["answer: " + answer, "---"]
+    return "\n".join(lines) + "\n# Question: Keep it?\n\n## Options\n\n1. **Yes.** Fine.\n2. **No.** Bad.\n"
+
+
+class AnsweredAndHeldTests(TempRepoCase):
+    def answered(self, path=PLAN):
+        return run("answered", "--repo", str(self.repo.root), path)
+
+    def write(self, name, text):
+        path = self.repo.root / QDIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_each_placeholder_fails(self):
+        for value in ['""', "~", "null", "none", "TBD", "TODO", "n/a", '"none"', '"TBD"', '"n/a"', '"  "']:
+            with self.subTest(value=value):
+                self.write("q.md", question(value))
+                proc = self.answered()
+                self.assertEqual(proc.returncode, 1, value)
+                self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_quoted_multi_line_answer_passes(self):
+        self.write("q.md", question('"Approved: go\n  on with it."'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_unquoted_sentence_is_not_a_quoted_statement(self):
+        self.write("q.md", question("approved"))
+        self.assertEqual(self.answered().returncode, 1)
+
+    def test_path_missing_from_for_fails(self):
+        self.write("q.md", question('"yes"', for_=["docs/history/plans/other.md"]))
+        self.assertEqual(self.answered().returncode, 1)
+
+    def test_missing_question_directory_fails(self):
+        self.assertEqual(self.answered().returncode, 1)
+
+    def test_readme_is_not_a_question_file(self):
+        self.write("README.md", question('"yes"'))
+        self.assertEqual(self.answered().returncode, 1)
+
+    def test_held_lists_exactly_the_paths_of_unanswered_files(self):
+        self.write("a.md", question('""', for_=["docs/history/plans/p1.md", "docs/history/backlog/r2.md"]))
+        self.write("b.md", question('"yes"', for_=["docs/history/plans/p3.md"]))
+        proc = run("held", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0)
+        lines = [ln for ln in proc.stdout.splitlines() if not ln.startswith("OUTCOME:")]
+        self.assertEqual(sorted(lines), ["docs/history/backlog/r2.md", "docs/history/plans/p1.md"])
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+
+GOOD = """---
+asked: 2026-11-22
+for:
+  - docs/history/plans/x.md
+answer: ""
+---
+# Question: Should agents ask before they add a new rule?
+
+## Options
+
+1. **Yes (recommended).** Agents ask first. Cost: some work waits.
+2. **No.** Agents add rules freely. Risk: the rule count keeps growing.
+
+## What happened
+
+- On 2026-11-22 the `done` skill grew again (see rule T1 below).
+
+## Why it matters
+
+The same files are repaired again and again.
+
+## What I tried
+
+I looked for a lean option and found none.
+
+## Examples
+
+- Option 1: the agent writes a question.
+- Option 2: the agent adds the rule.
+
+## Words used
+
+- **`done` skill**: the workflow file that closes a work session.
+- **T1**: the rule that fires when a file was named three times in 60 days.
+"""
+
+
+class LintQuestionTests(TempRepoCase):
+    def lint(self, text):
+        path = Path(self._tmp.name) / "q.md"
+        path.write_text(text)
+        return run("lint-question", str(path))
+
+    def assert_fails(self, text, needle):
+        proc = self.lint(text)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn(needle, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_good_example_passes(self):
+        proc = self.lint(GOOD)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_missing_section_fails(self):
+        self.assert_fails(GOOD.replace("## Examples", "## Samples"), "missing section: Examples")
+
+    def test_out_of_order_sections_fail(self):
+        text = GOOD.replace("## Why it matters", "## TMP").replace("## What happened", "## Why it matters")
+        text = text.replace("## TMP", "## What happened")
+        self.assert_fails(text, "out of order")
+
+    def test_long_question_line_fails(self):
+        long_q = "# Question: " + " ".join(["word"] * 26) + "?"
+        self.assert_fails(GOOD.replace(GOOD.splitlines()[6], long_q), "26 words")
+
+    def test_twenty_five_words_pass(self):
+        q = "# Question: " + " ".join(["word"] * 25) + "?"
+        self.assertEqual(self.lint(GOOD.replace(GOOD.splitlines()[6], q)).returncode, 0)
+
+    def test_one_option_fails(self):
+        self.assert_fails(GOOD.replace("2. **No.** Agents add rules freely. Risk: the rule count keeps growing.\n", ""), "1 option")
+
+    def test_four_options_fail(self):
+        extra = "3. **Maybe.** Wait.\n4. **Never.** Stop.\n"
+        self.assert_fails(GOOD.replace("\n## What happened", extra + "\n## What happened"), "4 options")
+
+    def test_backticked_term_without_entry_fails(self):
+        self.assert_fails(GOOD.replace("grew again", "grew in `scripts/x.py`"), "scripts/x.py")
+
+    def test_identifier_without_entry_fails(self):
+        self.assert_fails(GOOD.replace("rule T1 below", "rule T1 and A5 below"), "A5")
+
+    def test_identifier_in_question_line_fails(self):
+        self.assert_fails(GOOD.replace("add a new rule?", "add rule T1?"), "question line")
+
+    def test_identifier_in_option_fails(self):
+        self.assert_fails(GOOD.replace("Agents ask first.", "Agents ask first (T1)."), "option")
+
+    def test_readme_worked_example_passes(self):
+        readme = (SCRIPT.parent.parent / QDIR / "README.md").read_text()
+        fenced = readme.split("```markdown\n", 1)[1].split("\n```", 1)[0]
+        proc = self.lint(fenced + "\n")
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_front_matter_is_not_linted(self):
+        proc = self.lint(GOOD.replace("asked: 2026-11-22", "asked: 2026-11-22\nref: `T9`"))
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+
+class DigestTests(TempRepoCase):
+    def write(self, name, text):
+        path = self.repo.root / QDIR / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_digest_prints_open_questions_only(self):
+        asked = (date.today() - timedelta(days=5)).isoformat()
+        self.write("open.md", GOOD.replace("asked: 2026-11-22", "asked: " + asked))
+        self.write("done.md", GOOD.replace('answer: ""', 'answer: "yes"'))
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Should agents ask before they add a new rule?", proc.stdout)
+        self.assertIn("recommended: **Yes (recommended).**", proc.stdout)
+        self.assertIn("age: 5 days", proc.stdout)
+        self.assertIn("for: 1", proc.stdout)
+        self.assertNotIn("done.md", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_digest_with_no_open_question(self):
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("no open questions", proc.stdout)
+
+
+def plan_text(triggers="T1 yes, T2 no, T3 no, T4 no", resolution="lean", surface="scripts/foo.py, agents/skills/foo/SKILL.md",
+              files=("scripts/foo.py",)):
+    return (
+        "# Plan: demo\n\n"
+        "Surface: %s\nFix level: cause\nTriggers: %s\nResolution: %s\n"
+        "Cause evidence: scripts/foo.py:3\nLean claim: no machinery; harness non-test lines <= 0\n\n"
+        "## Tasks\n\n### Task 1: x\n\n**Files:**\n%s\n\n- [ ] step\n"
+        % (surface, triggers, resolution, "\n".join("- Modify: `%s`" % f for f in files))
+    )
+
+
+BODY = "\n".join("line %d" % i for i in range(20)) + "\n"
+
+
+class LeanCheckTests(TempRepoCase):
+    def setUp(self):
+        super().setUp()
+        self.repo.commit(
+            {
+                QDIR + "/README.md": "# Questions\n\nenabled: 2026-11-01\n",
+                PLAN: plan_text(),
+                "scripts/foo.py": BODY,
+                "scripts/other.py": BODY,
+                "agents/skills/foo/SKILL.md": BODY,
+            },
+            date="2026-11-22T12:00:00+00:00",
+        )
+
+    def lean(self, files, plan=PLAN):
+        self.repo.commit(files, date="2026-11-22T13:00:00+00:00")
+        return run("lean-check", "--repo", str(self.repo.root), "--base", "HEAD~1", "--head", "HEAD", "--plan", plan)
+
+    def assert_skips(self, proc, reason):
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: skipped (%s" % reason, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_net_negative_diff_passes(self):
+        proc = self.lean({"scripts/foo.py": "\n".join("line %d" % i for i in range(15)) + "\nnew\n"})
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_new_non_test_script_fails(self):
+        self.repo.commit({PLAN: plan_text(files=("scripts/foo.py", "scripts/bar.py"))}, date="2026-11-22T12:30:00+00:00")
+        proc = self.lean({"scripts/bar.py": "x\n", "scripts/foo.py": "line 0\n"})
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("adds non-test file scripts/bar.py", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_net_positive_skill_diff_fails(self):
+        proc = self.lean({"agents/skills/foo/SKILL.md": BODY + "a\nb\nc\n"})
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("net non-test harness lines +3", proc.stdout)
+
+    def test_test_file_growth_alone_passes(self):
+        proc = self.lean({"scripts/test_foo.py": BODY * 3, "docs/note.md": BODY})
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_harness_path_outside_surfaces_fails(self):
+        proc = self.lean({"scripts/other.py": BODY.replace("line 1\n", "")})
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("scripts/other.py outside the plan surfaces", proc.stdout)
+
+    def test_directory_surface_covers_its_files(self):
+        self.repo.commit({PLAN: plan_text(surface="scripts/foo.py, scripts/")}, date="2026-11-22T12:30:00+00:00")
+        proc = self.lean({"scripts/other.py": BODY.replace("line 1\n", "")})
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_untriggered_plan_skips(self):
+        self.repo.commit({PLAN: plan_text(triggers="T1 no, T2 no, T3 no, T4 no")}, date="2026-11-22T12:30:00+00:00")
+        self.assert_skips(self.lean({"agents/skills/foo/SKILL.md": BODY + "a\n"}), "no trigger")
+
+    def test_operator_resolved_plan_skips(self):
+        self.repo.commit({PLAN: plan_text(resolution="operator")}, date="2026-11-22T12:30:00+00:00")
+        self.assert_skips(self.lean({"agents/skills/foo/SKILL.md": BODY + "a\n"}), "not Resolution: lean")
+
+    def test_out_of_scope_plan_skips(self):
+        self.repo.commit({QDIR + "/README.md": None}, date="2026-11-22T12:30:00+00:00")
+        self.assert_skips(self.lean({"agents/skills/foo/SKILL.md": BODY + "a\n"}), "out of Gate scope")
+
+    def test_plan_moved_to_completed_is_still_checked(self):
+        done = "docs/history/plans/completed/2026-11-22-demo.md"
+        (self.repo.root / done).parent.mkdir(parents=True, exist_ok=True)
+        self.repo.git("mv", PLAN, done)
+        proc = self.lean({"agents/skills/foo/SKILL.md": BODY + "a\n"})
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+
+    def test_moved_plan_is_judged_by_its_head_side_header(self):
+        done = "docs/history/plans/completed/2026-11-22-demo.md"
+        (self.repo.root / done).parent.mkdir(parents=True, exist_ok=True)
+        self.repo.git("mv", PLAN, done)
+        (self.repo.root / done).write_text(plan_text(resolution="operator"))
+        self.assert_skips(self.lean({"agents/skills/foo/SKILL.md": BODY + "a\n"}), "not Resolution: lean")
+
+    def test_deleted_plan_is_read_from_the_base_side(self):
+        proc = self.lean({PLAN: None, "agents/skills/foo/SKILL.md": BODY + "a\n"})
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+
+    def test_bad_ref_is_a_tool_error(self):
+        proc = run("lean-check", "--repo", str(self.repo.root), "--base", "nope", "--head", "HEAD", "--plan", PLAN)
+        self.assertEqual(proc.returncode, 3)
+        self.assertEqual(outcome(proc), "OUTCOME: tool_error")
+
+
+class HeaderParsingTests(unittest.TestCase):
+    def setUp(self):
+        import cause_check
+
+        self.cc = cause_check
+
+    def test_plan_header_stops_at_the_first_section(self):
+        header = self.cc.plan_header(plan_text() + "Triggers: T1 no\n")
+        self.assertEqual(header["Resolution"], "lean")
+        self.assertEqual(header["Triggers"], "T1 yes, T2 no, T3 no, T4 no")
+
+    def test_triggers_grammar(self):
+        parse = self.cc.parse_triggers
+        self.assertEqual(parse("T1 yes, T2 no, T3 no, T4 yes")["T4"], "yes")
+        self.assertEqual(parse("T1 no (checked), T2 no, T3 no, T4 no")["T1"], "no")
+        for bad in ["T1 yes, T2 no, T3 no", "T1 maybe, T2 no, T3 no, T4 no", "T1 yes, T1 no, T3 no, T4 no", ""]:
+            self.assertIsNone(parse(bad), bad)
+
+    def test_gate_scope(self):
+        scope = self.cc.in_gate_scope
+        readme = "enabled: 2026-11-10\n"
+        top = "docs/history/plans/p.md"
+        self.assertTrue(scope(top, {}, date(2026, 11, 10), readme))
+        self.assertFalse(scope(top, {}, date(2026, 11, 9), readme))
+        self.assertTrue(scope(top, {"Triggers": "x"}, date(2026, 11, 9), readme))
+        self.assertFalse(scope(top, {}, date(2026, 11, 20), None))
+        for sub in ("completed", "deferred", "rejected"):
+            self.assertFalse(scope("docs/history/plans/%s/p.md" % sub, {}, date(2026, 11, 20), readme))
+
+
+if __name__ == "__main__":
+    unittest.main()

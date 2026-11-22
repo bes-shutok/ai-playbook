@@ -3276,7 +3276,7 @@ Re-witnessed 2026-10-30 (playbook repo, agent-type-affinity plan Task 1 review):
 
 **Rule:** run the Worktree-first transfer-in (the facts file and the reviews home) before `done_run.sh setup`, even though the boundary setup is the first edit-time action: the setup's run-manifest writer resolves the facts keys and refuses without them, and a refused attempt leaves the done lock held by the now-dead shell. A transferred-in reviews home also needs the setup's staging classification before the manifest write: enumerate unclaimed candidates with the sweep-gates lib's `--emit-foreign-candidates` invocation and re-run setup with `--foreign-review-from`. Release an abandoned hold only with the original token from the failed setup's own stdout, after corroborating the lock's meta.env repo_root against the checkout - never by stealing it from a fresh acquire path.
 
-**Why:** witnessed 2026-10-21 (playbook repo, authoring-worktree-landing-shape execution): two setup attempts refused in one run (facts config error, then claim-or-foreign over 3264 transferred staging docs), each stranding its lock until the original-token release. Witnessed again 2026-10-23 (review-reconciliation-continuation-stop execution): the refused first attempt stranded the worktree lock under its printed token; the re-run with `--foreign-review-from` succeeded under a rotated token, so the operative token for the run's later boundary legs is the newest successful setup log's, never a refused attempt's. Witnessed a third way 2026-10-24 (playbook repo, a paused execution run's resume recipe): the recipe named the done-lock directory of the previous pick, copied from the session's earlier context, while the run's own setup log named a different directory; the resume session that trusted the recipe would have read the lock as abandoned and re-run setup over a live lock. The recipe may name the lock, but the resume re-derives the directory and token from the run's setup log before touching it. 2026-11-01 re-witness: a transfer list of bare basenames refused the claim-or-foreign gate (the classifier matches repo-relative paths); the list regenerated with repo-relative entries, and the same day's landed arrival-default arm retires the class for fresh provisioning (documents present before the run-start marker classify foreign without the flag). 2026-11-14 re-witness (authoring closeout, thousands of transferred candidates): the emit-only write-manifest invocation accepted the owned claims and enumerated the not-owned remainder one per line, and the re-run with `--foreign-review-from` passed first try; the refused first attempt's partial-setup path released its own lock cleanly this time, so no stranded-hold recovery was needed (the operative token is still only the newest successful setup log's). 2026-11-21 re-witness (authoring closeout, 10,461 transferred candidates): the arrival-default foreign classification did not absorb the authoring-lane transferred reviews home - the manifest writer refused listing thousands as neither owned nor foreign; the pre-lock emit-then-filter recipe (the run's own three records excluded from the candidates file, since a path both owned and foreign refuses) passed first try, again with a clean partial-setup release.
+**Why:** witnessed 2026-10-21 (playbook repo, authoring-worktree-landing-shape execution): two setup attempts refused in one run (facts config error, then claim-or-foreign over 3264 transferred staging docs), each stranding its lock until the original-token release. Witnessed again 2026-10-23 (review-reconciliation-continuation-stop execution): the refused first attempt stranded the worktree lock under its printed token; the re-run with `--foreign-review-from` succeeded under a rotated token, so the operative token for the run's later boundary legs is the newest successful setup log's, never a refused attempt's. Witnessed a third way 2026-10-24 (playbook repo, a paused execution run's resume recipe): the recipe named the done-lock directory of the previous pick, copied from the session's earlier context, while the run's own setup log named a different directory; the resume session that trusted the recipe would have read the lock as abandoned and re-run setup over a live lock. The recipe may name the lock, but the resume re-derives the directory and token from the run's setup log before touching it. 2026-11-01 re-witness: a transfer list of bare basenames refused the claim-or-foreign gate (the classifier matches repo-relative paths); the list regenerated with repo-relative entries, and the same day's landed arrival-default arm retires the class for fresh provisioning (documents present before the run-start marker classify foreign without the flag). 2026-11-14 re-witness (authoring closeout, thousands of transferred candidates): the emit-only write-manifest invocation accepted the owned claims and enumerated the not-owned remainder one per line, and the re-run with `--foreign-review-from` passed first try; the refused first attempt's partial-setup path released its own lock cleanly this time, so no stranded-hold recovery was needed (the operative token is still only the newest successful setup log's). 2026-11-21 re-witness (authoring closeout, 10,461 transferred candidates): the arrival-default foreign classification did not absorb the authoring-lane transferred reviews home - the manifest writer refused listing thousands as neither owned nor foreign; the pre-lock emit-then-filter recipe (the run's own three records excluded from the candidates file, since a path both owned and foreign refuses) passed first try, again with a clean partial-setup release. 2026-11-22 re-witness (authoring closeout, 10,553 candidates): the arrival-default again did not absorb the authoring-lane transferred corpus, and the refused first attempt also rolled back its run-start marker, foreclosing the skill text's post-lock writer fallback (the writer refused "no content-confirmed run-start marker"), so the remedy was a whole setup re-run passing --foreign-review-from from the start (the dead first generation's token abandoned; the operative token still only the newest successful setup log's).
 
 **See also:** #81 (the boundary setup precedes every owned edit; the transfer-in is not an edit and precedes the setup), #104 (archive origin rows covered, never rm).
 
@@ -5041,7 +5041,7 @@ In bash, a `case` glob like `"$root"/release-draft.*` matches paths with slashes
 
 **Rule:** write or copy the closeout migration manifest to a surface that survives worktree removal (the primary session home or the run records home) BEFORE the worktree is deleted; gate-removal runs after teardown in the branch-only mode and needs `--migration-manifest`. When the manifest is lost with the worktree anyway, reconstruct it in the adjudicator's migrate shape (branch record plus per-artifact `migrated` entries with `destination`, `verified: true`, `sha256`), re-verify every digest against the PRIMARY checkout's surviving copies rather than trusting session notes, and disclose the reconstruction in a provenance note inside the manifest; the branch-only adjudicator reads the shape, not the writer, so a verified reconstruction passes unchanged.
 
-**Why:** witnessed 2026-10-30 (playbook repo, an execution run's teardown): the transfer-out manifest lived only in the worktree and vanished with it; the branch-only gate-removal refused without `--migration-manifest`. A 17-entry manifest was reconstructed from the session records with each digest re-computed against the primary copies, carrying a `reconstructed` note, and the gate returned `exact-tree-accounted` on the next run.
+**Why:** witnessed 2026-10-30 (playbook repo, an execution run's teardown): the transfer-out manifest lived only in the worktree and vanished with it; the branch-only gate-removal refused without `--migration-manifest`. A 17-entry manifest was reconstructed from the session records with each digest re-computed against the primary copies, carrying a `reconstructed` note, and the gate returned `exact-tree-accounted` on the next run. Second witness 2026-11-22 (playbook repo, an authoring run's closeout): a manual `migrate` invocation skipped the done skill's copy-manifest-to-primary leg, so the manifest was lost with the worktree and the branch-only gate re-run became unavailable. The adjudication had already happened (the run held the manifest-bearing `exact-tree-accounted` verdict of record from the pre-removal gate pass), so the post-removal branch deletion proceeded on that verdict plus a fresh tree-equality proof against the landing tree, naming the unrerunnable gate re-run as a reported deviation; reconstruction was moot and was skipped rather than fabricated.
 
 **See also:** #289 (the migrate shape the branch-only adjudicator reads); #315 (marking dead rows, never deleting them).
 
@@ -6350,11 +6350,11 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 **Principle:** Family C adjacent (evidence and restatement: a staged finding is a claim about the source, and a fold that restates the claim without re-deriving it imports the claim's errors into the reviewed artifact).
 
-**Trigger:** a plan or review fold batch writes a mechanism claim (a function's inputs, a caller's behavior, a field's presence, a call-site contract) that originates from a review worker's report rather than from the folder's own read of the source.
+**Trigger:** a plan or review fold batch writes a mechanism claim (a function's inputs, a caller's behavior, a field's presence, a call-site contract) that originates from a review worker's report rather than from the folder's own read of the source, or through a session-run probe whose parse path was never checked against the artifact's actual structure.
 
-**Rule:** before writing each folded finding into the artifact, re-derive the finding's load-bearing factual premises from the on-disk source in the same bounded pass: the named function's actual signature and inputs, the cited call sites' actual shapes, and any cross-family claim the fix's wording leans on. A premise the folder cannot verify in one read is either verified with one more targeted read or reworded to the verified subset before it enters the artifact. The fold batch also runs the accounting-surface re-derivation (its pinned duty) in the same change; skipping it is the propagation half of the same defect.
+**Rule:** before writing each folded finding into the artifact, re-derive the finding's load-bearing factual premises from the on-disk source in the same bounded pass: the named function's actual signature and inputs, the cited call sites' actual shapes, and any cross-family claim the fix's wording leans on. A premise the folder cannot verify in one read is either verified with one more targeted read or reworded to the verified subset before it enters the artifact. A hand-built probe is verified as an instrument first: a lookup at the wrong node returns null and presents as absence; a mis-keyed miss is absence in the wrong node, not absence in the artifact. The fold batch also runs the accounting-surface re-derivation (its pinned duty) in the same change; skipping it is the propagation half of the same defect.
 
-**Why:** witnessed 2026-11-07 (playbook repo, budget-resume-carrier-gc authoring r3-r4): the r3 fold batch wrote three unverified premises from worker reports into the plan, that clocked-order arm requests carry the discriminator field (they carry a different family id; a required-key lookup would break every clocked-order schedule and re-arm), that the census operation could register under the state-path-requiring dispatch family (every survey call would fail before dispatch), and that the fire path leaves the receipt the closeout discharge reads (the fire-resume supersede clears it, leaving the most common inert carrier undischargeable). The r4 panel, whose workers verify claims against source, returned four blocking findings that were pure fold defects plus a stale accounting surface, tripling the open-blocking count and forcing a reconciliation with an operator gate one round before the cap. Second witness 2026-11-17 (playbook repo, an ad-hoc exec run's prune receipt): the receipt wrote "3 new tests" for a landing that added exactly 2 test functions plus fixture-pin extensions inside existing tests; a review worker recounting the diff (`git show <sha> | grep -c '^+def test_'`) caught it. The count was derivable from the diff in one command but was written from the session's memory of its own work - the receipt-writing twin of the fold's unverified premise.
+**Why:** witnessed 2026-11-07 (playbook repo, budget-resume-carrier-gc authoring r3-r4): the r3 fold batch wrote three unverified premises from worker reports into the plan, that clocked-order arm requests carry the discriminator field (they carry a different family id; a required-key lookup would break every clocked-order schedule and re-arm), that the census operation could register under the state-path-requiring dispatch family (every survey call would fail before dispatch), and that the fire path leaves the receipt the closeout discharge reads (the fire-resume supersede clears it, leaving the most common inert carrier undischargeable). The r4 panel, whose workers verify claims against source, returned four blocking findings that were pure fold defects plus a stale accounting surface, tripling the open-blocking count and forcing a reconciliation with an operator gate one round before the cap. Second witness 2026-11-17 (playbook repo, an ad-hoc exec run's prune receipt): the receipt wrote "3 new tests" for a landing that added exactly 2 test functions plus fixture-pin extensions inside existing tests; a review worker recounting the diff (`git show <sha> | grep -c '^+def test_'`) caught it. The count was derivable from the diff in one command but was written from the session's memory of its own work - the receipt-writing twin of the fold's unverified premise. Third witness 2026-11-23 (playbook repo, an authoring run's r2): a plan assumption claimed the byte-budget caps map had no per-file entries because the session's probe read it at the JSON top level while the entries live under the files key; the r2 panel re-derived the structure from disk and caught the false absence.
 
 **See also:** #421 (a fold that moves a contract re-derives the far side: this lesson owns the fold's input side, that one the output side), #26 (re-sweep every scope-declaring surface), #418 (check a proposed record shape against its validator before offering it).
 
@@ -6364,7 +6364,7 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 **Rule:** the final report carries two separate lines: cleanup status (what this session removed, receipts included) and standing state (every resource still held by path: the worktree root, the branch and its tip, the claim file, any held lock or armed carrier, the pause record's path). Bind standing resources to this run's manifest or claim and to the user's named scope; unrelated registrations are not evidence that this run retained resources. A generic "cleanup clean" line is not standing state; a reader cannot tell from it whether teardown is complete or deliberately deferred, and will ask.
 
-**Why:** witnessed 2026-11-07 (playbook repo, an authoring run paused at an operator gate): the run report's cleanup line said only that the session's own surfaces were untouched; the operator then had to ask whether the ad-hoc worktree and branch had been removed, when the correct answer was "no, deliberately: the paused run's untracked review records live only inside that worktree, and teardown would destroy them." Second witness: after a run's worktree and branch were removed, a follow-up treated unrelated registered worktrees as if they blocked a user-requested conditional action; the user clarified those resources were not created by this run.
+**Why:** witnessed 2026-11-07 (playbook repo, an authoring run paused at an operator gate): the run report's cleanup line said only that the session's own surfaces were untouched; the operator then had to ask whether the ad-hoc worktree and branch had been removed, when the correct answer was "no, deliberately: the paused run's untracked review records live only inside that worktree, and teardown would destroy them." Second witness: after a run's worktree and branch were removed, a follow-up treated unrelated registered worktrees as if they blocked a user-requested conditional action; the user clarified those resources were not created by this run. Third witness (2026-11-22): after the plan's own branch and worktree were removed, a follow-up treated unrelated registrations as a reason to defer a conditional action; a fresh inventory matched each remaining live worktree to a different plan (captured in the open follow-up item: `docs/history/backlog/2026-11-22-self-heal-recovery-followthrough-recurrence.md`).
 
 **See also:** #422 (sanctioned partial state past one bounded wait: the bound re-entry one-liner is the standing-state line's durable twin), #85 (release-summary claims derive from evidence, not memory), `agents/skills/self-heal/SKILL.md` (resource cleanup disposition).
 
@@ -7129,3 +7129,212 @@ parse.
 **Why:** witnessed 2026-11-21 (playbook repo, plan covered-adhoc-rows-retention-home r1 F1): the plan's Task 3 pinned the bare `git mv` into the then-absent `docs/history/backlog/completed/` with Assumption 3 claiming "git mv creates the parent directory"; the reviewer's fixture probe measured the rc 128 refusal and the fold added the explicit mkdir step plus the assumption correction.
 
 **See also:** #199 (the same probe-first bar for fixture reachability through the gate's enumeration universe), #4151-class (the git-mv staging-vs-edit ordering lessons).
+
+## 496. Never Feed a py_guard Child Its Script Through stdin (`python3 -` Reads Empty Input and Exits 0)
+
+**Superseded (2026-11-23):** `scripts/py_guard.sh` now hands the caller's
+stdin to the wrapped command, so a `python3 -` heredoc or pipe runs under
+the guard (plan `docs/history/plans/2026-11-23-py-guard-heredoc-stdin-silent-noop.md`).
+The script-file recipe below stays the recommended invocation shape and
+keeps incidents diagnostic (the incident line names the argv command); the
+mechanism sentences below describe the pre-fix wrapper.
+
+**Principle:** Family H (verify the real thing, not the abstraction: a wrapper's process shape changes the child's stdin, so an inherited-stdin assumption is a silent no-op wearing a success code).
+
+**Trigger:** an agent wraps an ad-hoc Python script in the memory guard with `scripts/py_guard.sh python3 - <<'EOF' … EOF` (the heredoc-as-script shape).
+
+**Rule:** write the script to a real file and invoke `py_guard.sh python3 /path/script.py`; py_guard's exec shim launches the child as a background job of the wrapper shell, and POSIX assigns /dev/null stdin to an asynchronous list before explicit redirections, so a `python3 -` child reads empty stdin, exits 0 immediately, and the wrapper propagates that 0, the heredoc body never having run. Any wrapped command that reads its program or data from stdin gets the same silent no-op; only argv-carried inputs survive the shim.
+
+**Why:** witnessed 2026-11-21 (playbook repo, the execute-plan Task 1 boundary of archive-ceremony-receipt-carrying-gap-at-adhoc-landings): the Step 1.3 checkbox tick ran as `py_guard.sh python3 -` with the script on stdin, exited 0 with no output, and left all 24 plan boxes unticked with an empty git diff (the rc 0 was python3 reading empty stdin, not the tick succeeding). Re-run from a script file ticked 14/14 and produced the real digest-equality projections. Second witness, 2026-11-22 (execute-plan Task 1 boundary of codex-provider-verdict-record-residuals): a post-tick digest-equality check re-run as `py_guard.sh python3 -` with the checker on stdin printed nothing and exited 0; re-run from a script file it produced the equality output the step gate requires, so a silent success shape can hide inside a verification leg, not only inside a mutation leg.
+
+**See also:** #43 (shell tool calls reset cwd between calls; the same run-command-through-a-wrapper class), #495 (probe the real tool's semantics before pinning the step).
+
+## 497. Re-anchor Plan-Local References When Transcribing Prescribed Prose Into a Skill File
+
+**Principle:** Family B (write for the cold reader: demonstratives and scoped licenses bind to their authoring context; a verbatim transplant into another file severs them silently).
+
+**Trigger:** a plan task prescribes inserting prose into a skill file with wording transcribed from the plan's own task items, and that wording contains demonstratives ("that same bullet", "the preceding item") or scoped licenses whose antecedent is the plan's anchor structure, not the skill file's.
+
+**Rule:** before committing transcribed prose, resolve every reference inside it against the DESTINATION file, not the plan: a demonstrative with no antecedent in the destination is rewritten to name its referent ("licensed by the preceding archive bullet's backfill clause"), and the named referent is verified unique in the destination file. The review-time probe is mechanical: grep the inserted text for "that same", "this bullet", "the above", "the same section" and resolve each against the destination bytes.
+
+**Why:** witnessed 2026-11-21 (playbook repo, execute-plan Task 2 of archive-ceremony-receipt-carrying-gap-at-adhoc-landings): the Step 1.2b contract-docs worker caught the inserted plan-lifecycle bullet carrying "backfill completion record licensed by that same bullet", where the license (with its contemporaneous-evidence condition) lives in the preceding anchor bullet, and the post-commit backstop does not enforce that condition, so the dangling demonstrative licensed a discipline-skipping misreading; the one-line reword named the referent. Second witness, same run's Task 3: the inserted phase-0-placement sentence glossed the pending_dispatch park-with-payload fallback as "the Child dispatch ladder's last-resort rung", a concept-shaped citation whose disk label names a different mechanism (the pairing-rule park lives in the "Reduced-toolset terminal" rung; the literal "Last resort" rung is the loop-dark report-only path the sentence's own purpose clause excludes), caught blocking at the round-1 review and repaired by naming the rung its disk text actually carries plus citing the ladder file directly.
+
+**See also:** #465-class (read the destination's established register before styling inserts), #80-#82-class (registry-row shape pins; the same transcription-fidelity family).
+## 498. Verify Span-and-Tail Contiguity by Exact Prefix Equality, Not Substring
+
+**Principle:** Family H (verify the real thing, not the abstraction: a check that accepts a neighbor of the pinned bytes verifies nothing).
+
+**Trigger:** a plan, validator, or simulation verifies that a quoted continuation tail sits immediately after a search span (the byte-pinned edit discipline's contiguity predicate), and the checking script tests containment in the following bytes instead of equality with the slice at the span's end offset.
+
+**Rule:** the check is `bytes[idx+len(span):idx+len(span)+len(tail)] == tail` at the span's unique occurrence - exact prefix equality at the offset. Substring containment (`tail in following`) passes a quote off by any amount in either direction (a duplicated delimiter, a missing separator) whenever the correct bytes merely contain the quote; the plan's own contract, which the executor must satisfy byte-exactly, then fails at execution though the simulation passed, and the divergence surfaces only in adversarial review, rounds later. Port a prescribed check's exactness, not just its keywords.
+
+**Why:** witnessed 2026-11-22 (playbook repo, conditional-entry-walk-handling-unpinned authoring): the plan's Tail ledger quoted three of eleven continuation tails one byte off the file (a duplicated closing paren after compression 1's span, two missing semicolons on entries 8a and 8c); the authoring-time fold-prevalidation simulation checked tails by containment and reported all ten contiguous, so the defect rode through the round-2 staging; the round-3 panel's three workers each extracted the continuation bytes at the spans' offsets and staged the mismatches blocking (High); the fold corrected the quotes and the exact-prefix re-run passed clean. Containment is why three adversarial rounds were needed to catch what one exact check catches immediately.
+
+**See also:** #7 (re-derive the edit inventory from live bytes: the same family's span-side twin), #423-class (verify each folded premise against the source before writing it).
+## 499. A Prune Receipt the Auditor Does Not Read Witnesses Nothing (`PLAN-PROMPTS-PRUNE` Lives in Committed Bytes, Not the Commit Message)
+
+**Principle:** Family H (verify the real thing, not the abstraction: a receipt recorded where the checker does not look fails closed as if none existed).
+
+**Trigger:** a rolling-log entry removal receipts its prune with the `PLAN-PROMPTS-PRUNE: <slug> -> <token>` line placed in the removal commit's MESSAGE body, while the landing gate's prune-audit classifies removals from the log's or its sibling receipts ledger's committed bytes only (the log-ledger class needs the line in the removal commit's post-image; the tip-receipt class reads the tip's committed ledger image; the commit-message receipt class is a different, narrower form whose token must resolve as a commit).
+
+**Rule:** land the prune receipt line in the log itself or its sibling `<log-stem>-receipts.md` in the same commit that removes the entry. Repairing post-hoc: the tip-receipt class accepts a line appended to the sibling ledger at the tip naming the removed slug with a token that resolves at the tip (a commit digest, or a path present in the tip tree); a repair receipt names no pre-squash commit digest (it would dangle after the landing squash, the dangling-interim-hash class), and it lands with the audit's warning-only `RECEIPT-WITHOUT-REMOVAL` accepted as the honest record of the repair shape.
+
+**Why:** witnessed 2026-11-22 (playbook repo, execute-plan dead-authoring-carrier-residue-undecayed): the Task 3 prune commit carried the complete receipt, both covered origins named, in its message body, and the run's own manifest row recorded that as the receipt; the first `land_squash` attempt refused `REMOVED-WITHOUT-WITNESS` because the audit never reads message bodies for the log-ledger class. The repair landed the line in `PLAN-PROMPTS-receipts.md` (token the covering plan's completed twin) and the standalone audit passed through the tip-receipt class. A receipt in the place the auditor reads is the receipt of record; a message-body copy is a narration of one.
+
+**See also:** #104-class (the origins gate's fold-then-delete shape for origin rows), the prune-audit's fixed evidence precedence (plan-file witness, then commit-message receipt, then log ledger line, then tip receipt) in scripts/check_prompt_log_origins.py.
+
+## 500. Landing Subjects Follow the Landing-Claim Grammar Prefixes
+
+**Principle:** Family E (machine-checked contracts bind to their declared surface: the landing commit's claim is its subject line, parsed by prefix).
+
+**Trigger:** a worktree landing passes `land_squash.sh land-worktree --message` whose subject opens with an area-prefixed payload-commit form (`execution: apply ...`) instead of one of the recognized landing-claim grammar prefixes (`plans: file `, `plans: land `, `done: execute `, `execute-plan: land `, `author: land `, `adhoc: land `).
+
+**Rule:** open the landing commit subject with the recognized prefix matching the landing kind (an executed plan lands as `execute-plan: land <slug>`); keep the area-prefixed summary forms for payload commits inside the branch, not for the landing claim itself. The pre-compose warning names the recognized set; a landing retry must rephrase before composition.
+
+**Why:** witnessed 2026-11-22 (playbook repo, execute-plan dead-authoring-carrier-residue-undecayed): the first landing attempt carried `execution: apply dead-authoring-carrier-residue-undecayed (...)`, the checker warned the subject matched no recognized landing-claim grammar prefix, and the retry rephrased to `execute-plan: land ...`; the landing then composed cleanly with the other pre-compose checks (the prune-audit and archive-egress legs) all passing.
+
+**See also:** #85-class (release-summary claims), the landing grammar check in scripts/land_squash.sh.
+
+## 501. The Archive-Egress Evidence Leg Hashes the Egress Bytes, Not the Mint-Time Plan Bytes
+
+**Principle:** Family H (verify the real thing: the archived file's CURRENT bytes are the thing the egress guard evidences).
+
+**Trigger:** a plan egresses to `docs/history/plans/completed/` and the landing gate's check-archive leg greps the slug's exec-review record for the sha256 of the archived file's bytes as they stand at the landing tip, while the receipt carries only the mint-time digest of the plan file at the completion-pass tip.
+
+**Rule:** the exec receipt carries both digests: the final Phase 3 plan bytes (the mint-time record) AND the archive-egress bytes (re-hash the completed twin at the landing tip after any post-archive amendment, for example a witness bullet carried into the disposition from an origin row a peer landing appended to); when the two diverge, the egress digest is the one the guard greps for, and a missing evidence leg is remedied by backfilling the receipt with the re-derived digest, never by re-minting.
+
+**Why:** witnessed 2026-11-22 (playbook repo, execute-plan dead-authoring-carrier-residue-undecayed): the archive commit was amended post-rebase to carry a peer witness into the disposition, so the completed twin's bytes diverged from the receipt's recorded plan digest; the landing refused with `missing evidence leg: exec-review record ... whose content carries the egress bytes' sha256 4954ff12...`; the receipt was backfilled with the digest re-derived from the tip tree and the landing passed.
+
+**See also:** #423 (re-derive every digest from disk before a precision-critical step), the check-archive evidence legs in scripts/land_squash.sh.
+
+## 502. A Peer Landing That Replaces the Model Supersedes an In-Flight Run's Procedure
+
+**Principle:** Family A (a value quoted from session context is not evidence: the operative rules are re-derived from disk at the point of use, and a peer landing can have replaced them mid-run).
+
+**Trigger:** an execution or closeout in flight on a branch when a foreign tip move lands a coordination-model change: shared files split or deleted, landing, claim, or closeout machinery replaced, skill files rewritten.
+
+**Rule:** before the next operative step after a foreign tip move, re-read the owning skill files from disk (the maintenance skill's router plus the modules it names) and route the run's remainder through the new machinery. Never rebase the old branch onto the new model: its edits target files the new model deleted or split, so the rebase conflicts wholesale. Re-land only what survives: deltas whose target files still exist byte-identically go on a fresh task branch from the new tip (cherry-pick the surviving commits), landed with the new landing command; already-landed content whose homes the new model rewired is the new model's to restructure, never re-landed. Delete the old branch only after byte-verifying every surviving delta landed (diff the file against the new tip). Superseded old-model ceremony state (a withheld marking, a checkpoint) dies with the old placement: report it honestly, never force it through deleted machinery.
+
+**Why:** witnessed 2026-11-22 (playbook repo): a peer landing replaced the coordination model while this run sat between its execution landing and its closeout landing; the closeout's lessons commit was the only surviving delta, re-landed through the new landing script on a fresh task branch after re-reading the five rewritten maintenance skill files per the operator's directive; the old branch was force-deleted only after its surviving file proved byte-identical on the new tip, and the old closeout's withheld complete marking was reported rather than forced. Second witness, same day (the 19:34 authoring carrier's session): the same landing class struck mid-authoring rather than mid-closeout; the run re-read the skill set at the operator's direction, re-keyed its frozen entry's witness to the surviving branch-claim form, and its first landing attempt stopped on this exact lesson race, conceded to the landed record, and re-landed only its distinct deltas (a backlog row and an investigate entry).
+
+**See also:** #423 (re-derive every digest and path from disk before a precision-critical step), #83 (a failed chain probe censors the remaining verification probes; the same re-derive-from-disk family).
+
+## 503. A Landing Gate Built on a Marginal Per-Suite Time Cap Flaps `failed` with Zero Failures; Re-run the Same Inventory Uncapped Before Believing It
+
+**Principle:** Family H (verify the real thing: the runner's own per-suite outcome fields distinguish an assertion failure from a cap kill, and one uncapped re-run of the same tests is the decisive instrument).
+
+**Trigger:** a required-test landing gate whose runner caps each suite's wall time (here at 60 seconds, the override flag refusing any larger value) reports overall `status: failed` while the report's `failures` and `errors` both count zero and the failing entries read `outcome: timeout` - and the gate's stop message blames the tests.
+
+**Rule:** before treating a cap-killer stop as a test regression, classify it from the report's own fields (timeout outcome, zero assertion failures), then re-run exactly the timeout-classified suites - or the whole inventory - through the same tests outside the cap (direct pytest under the memory guard). Land on the uncapped composite (the repository's gates plus one full uncapped inventory invocation) only when the uncapped run is green. Never raise or edit the runner's cap to make a landing pass, and never accept the capped `failed` as a real red without at least one assertion failure behind it. Expect the marginal set to drift: suites whose ordinary duration sits near the cap cross it nondeterministically, and a base-branch content gain can push a previously passing suite over, so the over-cap set is per-run evidence, not a stable list.
+
+**Why:** witnessed 2026-11-22 (playbook repo, the bound-session-loop continuation re-arm run's landing): the required runner reported `status: failed` with `failures: 0, errors: 0` on two full runs (two suites over cap), a third suite crossed the cap after the base branch gained content, the per-suite override refused a larger value ("no more than 60 seconds"), and the uncapped direct inventory run passed deterministically across three executions (1191 passed, 1 skipped, 175 subtests in ~310s) - the landing's first stop was a cap flap, not a regression. Distinct from #493's wave-attribution shape: there each cap kill is attributed to load or queue state per suite; here the cap sits inside the marginal suites' ordinary duration on the host, so every full run re-rolls the same dice and the bounded repair is taking the cap out of the landing path, not re-classifying the wave.
+
+**See also:** #493 (classify a capped runner's timeout wave by duration and queue wait before attributing it). No instruction-file citation: the gate mechanics live in the runner and landing script this lesson names, both of which already carry the behavior; corpus-side discoverability only (2026-11-15 orphan-sweep discipline).
+
+## 504. A Session Transcript's Last Text Is Not Evidence of Its Outcome
+
+**Principle:** Family A (a value quoted from session context is not evidence: the operative state is re-derived from disk at the point of use).
+
+**Trigger:** a session-mining or harvest pass classifies a mined session as stranded, unfinished, or dead from its stored transcript alone: the last visible text parts read mid-analysis and no closing report text follows them.
+
+**Rule:** before recording any outcome claim about a mined session (landed, stranded, interrupted), re-derive the outcome from landing evidence, not from the transcript tail: git probes over the session's active window (`git log --since`/`--until` around the session's own timestamps, `--diff-filter=A` on the artifacts it names), the session store's tool-part sequence (the last tool actions, which extend past the last texts), and subagent linkage for dispatched workers. A transcript whose texts end mid-analysis proves only that no closing narrative was written; the durable work may have landed minutes earlier. State the verdict with the probe receipts.
+
+**Why:** witnessed 2026-11-22 (playbook repo, a 24-hour harvest pass reading the same-day 02:00 automation's transcript): the last texts read mid-analysis ("before analyzing, I need to check..."), inviting a false stranded-harvest finding; git probes showed the rows and prompt entries that session authored landed at 02:42 and 02:48, minutes before its quota-wall stop - the tail was the absence of a report, not the absence of landings. The same pass's earlier reading of a second same-ask session's tail had already produced one miscast.
+
+**See also:** #423 (re-derive every digest, path, and identifier from disk before a precision-critical step), #502 (a peer landing replaces the coordination model mid-run; the same re-derive-from-disk family). No instruction-file citation: the consumers are session-mining runs whose duties already live in the maintenance harvest text; corpus-side discoverability only (2026-11-15 orphan-sweep discipline).
+
+## 505. A Corpus Past Its Consumers' Single-Read Ceiling Silently Downgrades Whole-File Duties
+
+**Principle:** Family H (verify the real thing: a duty built on a whole-file read degrades silently once the corpus outgrows the read ceiling; probe the capacity bound before trusting the duty).
+
+**Trigger:** writing or enforcing a workflow duty that reads a canonical corpus file wholesale (a fresh re-read before a corpus write, a recall pass, a whole-file digest) in a repo whose corpus grows append-only.
+
+**Rule:** when a canonical corpus crosses the runtime's single-read cap, Read-tool duties fail loudly but scripted and prompt-text duties degrade silently to partial reads; before adding a growth duty or trusting a fresh-read duty, probe the corpus size against the cap and fall back to an index or ranged read derived from the corpus's own headings, never a guessed offset. Put the corpus-size bound (advisory first) beside the corpus's existing growth gates, not after the ceiling is crossed.
+
+**Why:** witnessed 2026-11-22/23 (playbook repo, the 24h harvest window): whole-file reads of the project lessons corpus (903,618 bytes against the 256KB single-read cap) were refused twice, while the learn skill's fresh-read-before-write duty and the recall flows still assume the whole file is readable; each refusal cost a round and no recorded ranged-read recipe existed.
+
+**See also:** #504 (a transcript's last text is not outcome evidence; the same harvest's reads hit the cap). No instruction-file citation: the duty belongs to the learn skill's own fresh-read text and the corpus consumption row (2026-11-23-lessons-corpus-past-whole-read-cap.md); corpus-side discoverability only (2026-11-15 orphan-sweep discipline).
+
+## 506. A Shell Gate Fed By Process Substitution Or A Pipeline Reads A Failed Listing As Nothing To Check
+
+**Principle:** Family B (error-policy propagation: the failure policy of the fallible listing must reach the gate that consumes it).
+
+**Trigger:** a shell gate builds its input list with `while read ...; done < <(cmd)` or `cmd | while read ...` and decides pass or refuse from what the loop saw.
+
+**Rule:** capture the listing first (`out="$(cmd)" || stop ...`, with `pipefail` set), then loop over the captured text. Call the stop helper in the main shell, never inside a command substitution: the substitution captures its output and its exit, so the refusal message is lost. Pin the arm with a test that stubs the listing command to exit 1 and asserts the gate refuses with exactly one outcome line.
+
+**Why:** witnessed 2026-11-23 (playbook repo, a landing helper's new plan check): the changed-plan list came from `git diff -z` through process substitution; review showed a failing `git diff` produced no plans and the landing passed ungated. The first repair called the stop helper inside `$(...)` and printed nothing; the stub-git test caught both.
+
+**See also:** #508 (a guard test must be proven against the mutation it guards). No instruction-file citation: the rule is local to shell gates; corpus-side discoverability only.
+
+## 507. A File Age Found By Following Renames Is Wrong For A New File That Resembles An Old One
+
+**Principle:** Family E (temporal invariant: a date derived from history must come from identity, not from similarity).
+
+**Trigger:** code derives "first committed on or after X" with `git log --follow` or any rename or copy detection, to decide scope (grandfathering, a time window, an enable date).
+
+**Rule:** rename following matches by content similarity, so a new file whose text resembles an older file takes the older file's date and escapes a date gate. Look the file up by name across the known move targets (the folders a plan moves between), and pin the rule with a test where a new file has the same text as an older one and must keep its own date.
+
+**Why:** witnessed 2026-11-23 (playbook repo, a plan readiness rule): `--follow` was added so a plan moved out of a deferred folder kept its grandfathering; a test whose second plan had the same boilerplate text as the first showed the second plan dated from the first. The fix was a by-name lookup across the archive folders.
+
+**See also:** #508 (the test method that found it). No instruction-file citation: the rule is local to date-derived scope gates; corpus-side discoverability only.
+
+## 508. A Window Or Resume Test Passes Vacuously When Its Late Fixtures Fall Outside The Clock Window Or Rewrite The Same Files
+
+**Principle:** Family H (verify the real thing: a test that cannot fail under the mutation it guards proves nothing).
+
+**Trigger:** a test pins "state added after capture does not change an earlier verdict" for a rule that counts items in a time window, using fixed calendar dates or a fixture helper that names files by index.
+
+**Rule:** date the late fixtures relative to the real now, so a mutated rule whose window ends now would count them; give every fixture call unique file names, so later rows are really new commits; and before trusting the test, run it once against a mutated copy of the code (drop the window bound) and see it fail.
+
+**Why:** witnessed 2026-11-23 (playbook repo, the same readiness rule): the first resume test dated its late rows after the real clock and stayed green with the bound removed; the corrected version still stayed green because the helper rewrote the same row files, so only one row was new. A review worker's mutation run found both.
+
+**See also:** #506 and #507 (the same change set; each bug was found by stubbing or mutating the code, not by reading it). No instruction-file citation: corpus-side discoverability only.
+
+## 509. Never Run A File-Editing Helper Through The Runner Whose File It Edits
+
+**Principle:** Family H (verify the real thing, not the abstraction: a running interpreter holds its script file open at a live byte offset, so the file it executes is mutable state, not a snapshot).
+
+**Trigger:** a probe or patch helper that edits a script file is launched through that same script, as when a wrapper runs the helper while the helper rewrites the wrapper.
+
+**Rule:** copy the runner out first (git show or cp), verify byte identity with cmp, and launch the helper through the copy from outside the tree; mutate the target only through a runner that no longer reads it. Expect the corrupted run to look half-successful: the child finishes and prints, then the reader dies with a syntax error at a shifted offset far from the cause.
+
+**Why:** witnessed 2026-11-23 (playbook repo, an authoring run's em-dash gate polarity probe): the helper ran through `scripts/py_guard.sh` while rewriting that same file; bash continued from its saved offset into shifted bytes, failed at line 270 with rc 2 after the child had already printed success, and the run read as a guard defect instead of a self-edit. Re-run through a cmp-verified copy outside the repo passed all polarities.
+
+**See also:** #496 (the same wrapper's process shape severs the child's stdin), #43 (shell tool calls reset cwd between calls). No instruction-file citation: corpus-side discoverability only.
+
+## 510. Trim wc -l Output Before An Integer Comparison On BSD Userland
+
+**Principle:** Family H (verify the real thing, not the abstraction: measure the tool's actual output shape before parsing it; BSD userland does not print the POSIX minimal form).
+
+**Trigger:** a pinned shell gate that compares a command-substituted count, for example `test "$(wc -l < file)" -le N`, authored or run on macOS.
+
+**Rule:** on macOS `wc -l < file` pads the count with leading spaces, so the quoted comparison fails with an integer-expression error; pipe through `tr -d ' '` (or use awk) before the comparison, and prove the gate in both polarities with the trim in place: a bound one below the real count must fail.
+
+**Why:** witnessed 2026-11-23 (playbook repo, an authoring run's line-count gate): the raw form failed with an integer-expression error on this host; the trimmed form gated at 285 lines and a negative control at 284 failed as designed.
+
+**See also:** #506 (a shell gate fed by a pipe or process substitution misreads its listing). No instruction-file citation: corpus-side discoverability only.
+
+## 511. A Dependent Read Must Not Ride The Same Tool Batch As Its Mutation
+
+**Principle:** Family H (verify the real thing, not the abstraction: re-derive state from disk after a mutating command; a batch sibling's effect is not visible to a same-batch reader).
+
+**Trigger:** read and mutation calls issued together in one parallel batch, where the read's target is created, moved, or modified by the mutation.
+
+**Rule:** order-dependent calls are sequential: run the mutation, re-derive the resulting state from disk (git status, ls), then issue the read in a later call. A batched read can execute before the mutation lands and fail as file-not-found even though the batch as a whole succeeded.
+
+**Why:** witnessed 2026-11-23 (playbook repo, a decline pass): the Read of a moved backlog row rode the same batch as the git mv; the Read ran first and failed with "File does not exist", while re-deriving from disk showed the move had landed and the delayed Read passed.
+
+**See also:** #43 (the shell tool resets cwd between calls, the same class of hidden runtime state). No instruction-file citation: corpus-side discoverability only.
+
+## 512. Control-Prove A Shared-Bound Raise Against Deliberately Tight Fixtures
+
+**Principle:** Family H (verify the real thing: attribute a new red with a controlled before/after comparison on the same host, not with ambient-load reasoning).
+
+**Trigger:** a fix, review fold, or plan prescription raises a shared harness bound (a timeout, cleanup grace, retry count) that multiple tests import, while some fixtures deliberately pin the old tight value to exercise fast-failure paths.
+
+**Rule:** before applying the raise, inventory the bound's call sites and mark fixtures that pin it tight on purpose; after applying, run a stash-based pre/post control on the same host (green before, red after) before attributing any new red to ambient load. Without the control, a deterministic fixture breakage masquerades as a flake and drives blind re-sizing of unrelated bounds.
+
+**Why:** witnessed 2026-11-23 (playbook repo, the required-suite self-test recalibration): the certified plan's cleanup-grace raise from 0.1s to 1s deterministically broke the 1s cancellation fixture (pre-fix control 3/3 pass, post-fix 3/3 pidfile errors on the same host); the raise was withdrawn and the plan amended with the evidence.
+
+**See also:** #4913 (the pre/post validator pair for a restated needle, the same control-pair shape for validators). No instruction-file citation: the rule is local to this repo's harness machinery; corpus-side discoverability only.

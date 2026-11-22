@@ -31,11 +31,13 @@ CODEX_SH = HOOK_DIR / "codex.sh"
 sys.path.insert(0, str(HOOK_DIR))
 import budget_guard_core  # noqa: E402
 
-# The canonical shared-guard-lock contract lives in the watcher module; the
+# The shared guard lock is defined by the hook core; the
 # marker interleaving witness below proves the hook cleanup serializes on
-# the same lock file the probe writer and the watcher use.
-sys.path.insert(0, str(ROOT / "scripts"))
-import execute_plan_resume_watcher as resume_watcher  # noqa: E402
+# the same lock file the probe writer uses.
+
+class guard_lock_helpers:  # the shared guard-lock helpers, as the hook core defines them
+    budget_guard_lock = staticmethod(lambda flag: budget_guard_core._shared_guard_lock(Path(flag)))
+    guard_lock_path = staticmethod(lambda flag: Path(flag).parent / budget_guard_core.GUARD_LOCK_NAME)
 
 # Single source of truth for the shared fixture: the ISO string is derived
 # from the same epoch, so the two can never drift apart or go stale.
@@ -381,21 +383,20 @@ class BudgetGuardHookTest(unittest.TestCase):
     def test_guard_cleanup_does_not_remove_replaced_marker(self) -> None:
         # Shared guard-lock replacement interleaving on the fired marker: the
         # stale-marker cleanup re-checks the marker content while holding the
-        # shared budget-guard.lock (the same lock the probe writer and the
-        # watcher's compare-and-delete use), so a marker re-written for the
+        # shared budget-guard.lock (the same lock the probe writer uses), so a marker re-written for the
         # current window between the cleanup's decision and its removal
         # survives and the hook still fires its single block for this window.
         flag = write_flag(self.tmp)
         fired = self.tmp / "budget-guard.fired"
         old_marker = str(RESET_EPOCH - 5 * 86400)
         fired.write_text(old_marker + "\n", encoding="utf-8")
-        lock_path = resume_watcher.guard_lock_path(flag)
+        lock_path = guard_lock_helpers.guard_lock_path(flag)
         self.assertEqual(lock_path.name, "budget-guard.lock")
         self.assertEqual(lock_path.parent, flag.parent)
         out = io.StringIO()
         hook_outcome = {}
 
-        with resume_watcher.budget_guard_lock(flag) as held:
+        with guard_lock_helpers.budget_guard_lock(flag) as held:
             self.assertTrue(held)
             started = threading.Event()
 

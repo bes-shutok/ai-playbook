@@ -11,7 +11,10 @@ clears both), honest reporting when the incident record itself cannot be
 written, and the fail-closed pgid refusal (exercised through a ps-free PATH,
 since a child that never setpgids is not portable to simulate; the pin drives
 the same refusal branch through an unreportable pgid and asserts the refused
-child left no survivor).
+child left no survivor), and the stdin contract (a heredoc or piped script
+runs under the guard, failures and parse errors propagate, an argv-fed reader
+gets the piped bytes, the cap still binds a stdin-fed script, a tty stays
+detached, an empty pipe stays a no-op).
 Run: python3 scripts/test_py_guard.py
 
 Machinery admission: docs/history/backlog/completed/2026-11-21-agent-runaway-python-memory-guard.md
@@ -20,6 +23,7 @@ Machinery admission: docs/history/backlog/completed/2026-11-21-agent-runaway-pyt
 
 import json
 import os
+import pty
 import shutil
 import signal
 import subprocess
@@ -54,11 +58,39 @@ NEAR_CAP = (
     "time.sleep(2)"
 )
 
+# Modest stdin-fed breach witness: ~80 MiB touched against a 32 MiB cap,
+# held for several poll intervals so the poller cannot miss the plateau.
+STDIN_ALLOCATOR = (
+    "b = bytearray(80 * 1024 * 1024)\n"
+    "for i in range(0, len(b), 4096):\n"
+    "    b[i] = 1\n"
+    "import time\n"
+    "time.sleep(4)"
+)
 
-def run_guard(args, cwd, timeout=45, env_extra=None):
+
+def run_guard(args, cwd, timeout=45, env_extra=None, stdin=None):
+    # stdin: str feeds the guard through a pipe ("" is an explicit empty
+    # pipe); an int is passed through as an open file descriptor (the pty
+    # slave for the terminal pin). None passes no stdin argument, so the
+    # guard inherits the test process's own stdin (harmless today: no check
+    # wraps a stdin reader, and a tty is detached by the guard itself).
     env = dict(os.environ)
+    # Ambient startup output would false-red the exact-equality pins below:
+    # BASH_ENV makes the guard's non-interactive bash source a startup file,
+    # SHELLOPTS can export xtrace, and PYTHONVERBOSE makes the wrapped
+    # interpreter print import traces (the exec shim's -I covers the shim
+    # only; the execvp'd child inherits the environment).
+    for ambient in ("AI_PLAYBOOK_GUARD_DEBUG", "BASH_ENV", "SHELLOPTS", "PYTHONVERBOSE"):
+        env.pop(ambient, None)
     if env_extra:
         env.update(env_extra)
+    stdin_kwargs = {}
+    if stdin is not None:
+        if isinstance(stdin, int):
+            stdin_kwargs["stdin"] = stdin
+        else:
+            stdin_kwargs["input"] = stdin
     return subprocess.run(
         [str(GUARD)] + list(args),
         cwd=str(cwd),
@@ -66,6 +98,7 @@ def run_guard(args, cwd, timeout=45, env_extra=None):
         timeout=timeout,
         capture_output=True,
         text=True,
+        **stdin_kwargs,
     )
 
 
@@ -305,3 +338,89 @@ def test_pgid_refusal_fails_closed_when_group_unreportable(tmp_path):
     )
     assert not leftover.stdout.strip(), f"refused child survived: {leftover.stdout}"
     assert not (tmp_path / ".ai-playbook" / "memory-guard" / "incidents.jsonl").exists()
+
+
+# Stdin-forwarding pins. The guard's advertised contract covers heredoc and
+# pipe shapes (`py_guard.sh python3 -` with the script on standard input), so
+# the wrapped command must receive the caller's stdin, while a terminal stdin
+# stays detached (a re-grouped tty reader would stop). Each check feeds the
+# guard's stdin explicitly through run_guard's stdin parameter.
+
+
+def test_stdin_fed_script_prints_marker_and_exits_zero(tmp_path):
+    result = run_guard(["--", "python3", "-"], tmp_path, stdin="print('stdin-marker')\n")
+    assert result.returncode == 0
+    assert "stdin-marker" in result.stdout
+
+
+def test_stdin_fed_script_failure_exit_code_and_stderr_propagate(tmp_path):
+    script = "import sys\nsys.stderr.write('stdin-failure-line\\n')\nraise SystemExit(7)\n"
+    result = run_guard(["--", "python3", "-"], tmp_path, stdin=script)
+    assert result.returncode == 7
+    assert "stdin-failure-line" in result.stderr
+
+
+def test_stdin_fed_script_syntax_error_reported(tmp_path):
+    result = run_guard(["--", "python3", "-"], tmp_path, stdin="print('unterminated\n")
+    assert result.returncode != 0
+    assert "SyntaxError" in result.stderr
+
+
+def test_piped_stdin_reaches_argv_fed_reader(tmp_path):
+    result = run_guard(
+        ["--", "python3", "-c", "import sys\nsys.stdout.write(sys.stdin.read())"],
+        tmp_path,
+        stdin="piped-payload\n",
+    )
+    assert result.returncode == 0
+    assert "piped-payload" in result.stdout
+
+
+def test_stdin_fed_script_still_breaches_cap(tmp_path):
+    result = run_guard(
+        ["--cap-mib", "32", "--", "python3", "-"], tmp_path, stdin=STDIN_ALLOCATOR
+    )
+    assert result.returncode == 137
+    assert "MEMORY CAP BREACHED" in result.stderr
+    incident = last_incident(tmp_path)
+    assert incident["breach"] == "memory-cap"
+    assert incident["cap_mib"] == 32
+    assert incident["observed_peak_kb"] > 32 * 1024
+    assert incident["command"] == "python3 -"
+
+
+def test_terminal_stdin_detached_command_sees_eof(tmp_path):
+    # Regression pin guarding the detach line's observable contract: a
+    # terminal on the guard's stdin must not reach the re-grouped child,
+    # so the wrapped reader sees end-of-file and the guard returns the
+    # child's exit code instead of waiting for input. (The pty slave is
+    # not a controlling terminal, so the SIGTTIN stop mechanism behind
+    # the detach rationale is not exercised here, only the EOF contract.)
+    master_fd, slave_fd = pty.openpty()
+    try:
+        result = run_guard(
+            [
+                "--",
+                "python3",
+                "-c",
+                "import sys\ndata = sys.stdin.read()\nprint('eof' if data == '' else 'data')",
+            ],
+            tmp_path,
+            stdin=slave_fd,
+            timeout=12,
+        )
+    finally:
+        os.close(master_fd)
+        os.close(slave_fd)
+    assert result.returncode == 0
+    assert "eof" in result.stdout
+
+
+def test_empty_stdin_script_exits_zero_with_no_output(tmp_path):
+    # Regression pin: an empty pipe (explicit input="") carries an empty
+    # script, the interpreter exits 0 doing nothing, and the guard passes
+    # that through unchanged.
+    result = run_guard(["--", "python3", "-"], tmp_path, stdin="")
+    assert result.returncode == 0
+    assert result.stdout == ""
+    assert result.stderr == ""

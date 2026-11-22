@@ -9,7 +9,7 @@ Canonical severity, blocking, ordering, and output-budget rules for every review
 1. Set `severity` explicitly to one of: `Critical`, `High`, `Medium`, `Low`.
 2. When uncertain after applying the decision procedure, choose **`Low`** (same default as upstream `MINOR` when no tag is present).
 3. Set `blocking` independently from severity.
-4. Include `consequence`, `reachability` (`expected`, `common`, `plausible-edge`, `theoretical`), `blast_radius` (`global`, `multi-service`, `single-service`, `local`), and `confidence` (`hypothesis`, `strong-evidence`, `verified`) (`scripts/review_staging_calibration.py` and `scripts/validate_review_staging.py` declare these closed values; this guide only mirrors them, refreshed from those scripts when they change).
+4. Include `consequence`, `reachability` (`expected`, `common`, `plausible-edge`, `theoretical`), `blast_radius` (`global`, `multi-service`, `single-service`, `local`), and `confidence` (`hypothesis`, `strong-evidence`, `verified`).
 5. Explain why the consequence meets the selected tier.
 
 Orchestrators may **upgrade** or **downgrade** after verification; record deltas in staging **Severity calibration** with a reason tied to this file.
@@ -110,9 +110,9 @@ Document inconsistency alone is `Low`. Promote to `Medium` only when the reviewe
 
 Group findings in this exact order: `Critical`, `High`, `Medium`, `Low`.
 
-Within each group, order by **ascending finding ID** (discovery / assignment order). Do not sort by blocking, blast radius, reachability, or confidence in the staging doc or sidecar. Those fields stay on each finding for prioritization and calibration; they must not reshuffle presentation.
+Within each group, order by **ascending finding ID** (discovery / assignment order). Do not sort by blocking, blast radius, reachability, or confidence in the review record. Those fields stay on each finding for prioritization and calibration; they must not reshuffle presentation.
 
-**Triage presentation freeze:** when severity changes, move the finding into the matching severity section and keep ascending ID order inside that section. Do not renumber findings. Do not rewrite the whole Findings list to apply old tie-break sorts during triage. This is the canonical home of the rule; consumer docs (`review-staging`, `doing-code-review`, `receiving-review`) cite it by name and may add doc-specific operational detail (e.g. the sidecar array-order clause), but must not contradict it or re-derive a different label/enumeration.
+**Triage presentation freeze:** when severity changes, move the finding into the matching severity section and keep ascending ID order inside that section. Do not renumber findings. Do not rewrite the whole Findings list to apply old tie-break sorts during triage. This is the canonical home of the rule; consumer docs (`review-staging`, `doing-code-review`, `receiving-review`) cite it by name and may add doc-specific operational detail, but must not contradict it or re-derive a different label/enumeration.
 
 ## Finding budget
 

@@ -1,13 +1,13 @@
+---
+worth: yes
+reason: covered (plan Executed: yes, exec landing 2026-11-23)
+where: agents/skills/maintenance/survey-arms.md
+added: 2026-11-19
+plan: docs/history/plans/2026-11-21-exec-pick-survey-under-vetting.md
+---
 # Backlog: an interactive exec pick treated date order as the full candidate set and reported "only two candidates" while 22 open plans carried Executed: no
 
-- **Filed:** 2026-11-19, interactive $maintenance exec turn (post-stand-down operator challenge)
-- **Status:** covered-pending-execution (docs/history/plans/2026-11-21-exec-pick-survey-under-vetting.md)
-- **Workflow:** backlog
-- **Priority:** medium
-- **Class:** fix-class
-- **Origin class:** witnessed selection-integrity miss (one incident; a wrong exclusion claim was asserted to the operator as a completed survey)
 - **Skill/step:** the exec lane's plan-selection step in the interactive dispatch and one-shot execution payloads (urgency-order selection before claim and admission vetting), versus the survey's full-corpus enumeration duty in `agents/skills/maintenance/survey-arms.md`
-- **Cluster:** docs/history/plans/completed/2026-11-19-maintenance-foreign-idle-child-outcome-continuity.md (the foreign-idle-child backlog item was completed by this plan; this row owns the picker's under-vetted candidate set)
 
 ## Problem
 

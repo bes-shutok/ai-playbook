@@ -1,13 +1,13 @@
+---
+worth: yes
+reason: migrated, priority high
+where: agents/skills/execute-plan/runtime-contract.md
+added: 2026-11-18
+---
 # Preserve unaccepted plan edits during pre-acceptance recovery
 
-Status: open
-Workflow: backlog
-Priority: high
-Origin class: self-serving
 Consumer urgency: Consumer projects that run the shared execute-plan skill need a data-preserving recovery path; do not defer this shared-skill defect as formal-hardening for the skills repository alone.
-Class: fix-class
 Skill/step: `agents/skills/execute-plan/runtime-contract.md`, pre-acceptance recovery after plan-byte drift
-Driving force: reliability (primary), code-quality (secondary)
 
 ## Problem and evidence
 

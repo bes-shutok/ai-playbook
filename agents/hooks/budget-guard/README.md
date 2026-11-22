@@ -73,14 +73,8 @@ one shared `fcntl.flock` lock file next to the flag:
 `~/.ai-playbook/runtime/budget-guard.lock`. Its participants are the probe
 writer (`scripts/quota_window_probe.py`, whose final `os.replace` holds the
 lock), both hook adapters through this core (expired-window flag-and-marker
-cleanup, stale-marker removal, and the fired-marker write), and the standing
-resume watcher's atomic compare-and-delete
-(`scripts/execute_plan_resume_watcher.py`, which also clears the fired
-marker). The read, the compare, and the unlink always happen while the lock
-is held; the canonical contract lives in
-`scripts/execute_plan_resume_watcher.py`, and this core holds the same file
-by the same name because it is deployed as a standalone real-file copy that
-cannot import that module.
+cleanup, stale-marker removal, and the fired-marker write). The read, the
+compare, and the unlink always happen while the lock is held.
 
 Consequences:
 

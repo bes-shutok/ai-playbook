@@ -28,7 +28,7 @@ Decided 2026-09-08 during the grill of backlog item `2026-09-08-document-ownersh
 
 **Consequences:** doc-hierarchy-family wording must distinguish schema binding (service repos, signal-gated) from convention adoption (this repo). Validators and registry tooling must work on any repo with resolved facts paths, not depend on the migration-complete signal.
 
-**Update 2026-09-13:** the ownership registry appends one filesystem-derivable registry row per completed document by design (identity derives from the filename per the registry header scheme); this per-row append is an accepted ADR-0003 cost, not an automation gap. The derive-by-default tier, where tooling would derive and append rows from the filesystem itself, was considered and declined.
+**Update 2026-09-13:** the ownership registry appends one filesystem-derivable registry row per completed document by design (identity derives from the filename per the registry header scheme); this per-row append is an accepted ADR-0003 cost, not an automation gap. The derive-by-default tier, where tooling would derive and append rows from the filesystem itself, was considered and declined. **Update 2026-11-22:** the ownership registry, its validator, and the row-append duties were removed (simple concurrency model); git history is the audit trail for completed-history files.
 
 ## ADR-0004: release skill rewrites local main history
 

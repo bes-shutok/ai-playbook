@@ -29,12 +29,8 @@ REASON_TEMPLATE = (
 EXIT_BLOCK_ZCODE = 2
 EXIT_OK = 0
 
-# The guard lock file shared by the probe writer, both hook adapters, the
-# standing resume watcher's compare-and-delete, and fired-marker cleanup.
-# Canonical contract: scripts/execute_plan_resume_watcher.py
-# (budget_guard_lock / compare_and_delete_flag); this core is deployed as a
-# standalone real-file copy, so it holds the same file by the same name and
-# the hermetic suites prove the interlock end to end.
+# The guard lock file shared by the probe writer, both hook adapters, and
+# fired-marker cleanup.
 GUARD_LOCK_NAME = "budget-guard.lock"
 
 # The rate-limited decision log: JSON lines recording what each invocation
@@ -56,8 +52,7 @@ _LOG_TAIL_BYTES = 65536
 
 # Module-level date source for the heartbeat rate check (is today's
 # heartbeat line already logged). The test suite overrides this to freeze
-# the day, the same seam style as scripts/review_record_selection.py's
-# DATE_SOURCE (module-level date callable, frozen by its suite).
+# the day (a module-level date callable, frozen by its suite).
 DATE_SOURCE = datetime.date.today
 
 # Fault-injection seam for the decision path, in the same seam style as the
@@ -393,7 +388,7 @@ def _decide(args: argparse.Namespace, flag_path: pathlib.Path,
         # re-checks the marker content while the shared guard lock is held,
         # so a marker re-written for the current window between the read
         # above and this removal survives (fired-marker replacement
-        # protection; same lock file as the probe writer and the watcher).
+        # protection; same lock file as the probe writer).
         with _shared_guard_lock(flag_path) as acquired:
             if acquired:
                 try:

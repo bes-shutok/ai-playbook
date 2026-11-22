@@ -1,11 +1,11 @@
+---
+worth: later
+reason: migrated, not re-triaged
+where: scripts/test_docs_branch_sync.py
+added: 2026-11-07
+---
 # Backlog: docs-branch intermediate symlink fixture skips before exercising containment
 
-- **Filed:** 2026-11-07, learn Step 1.9 during test-suite runtime reduction Task 1
-- **Status:** open
-- **Priority:** low
-- **Origin class:** self-serving
-- **Class:** fence-class
-- **Driving force:** reliability
 
 ## Problem
 

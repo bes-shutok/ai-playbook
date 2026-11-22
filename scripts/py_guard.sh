@@ -22,11 +22,17 @@
 # On normal completion the child's exit code is propagated verbatim; crossing
 # 80 percent of the cap without breach prints one advisory warning line.
 # Detection is bounded by the poll interval: a spike that crosses the cap and
-# retreats between polls can be missed. Signals: INT/TERM/HUP reaching the
-# wrapper kill the group as well; a bare SIGKILL of the wrapper alone is
-# untrappable and leaves the group running unguarded — acknowledged residual
-# (the alternative, no setpgid, would aim the group kill at the wrapper's own
-# ancestors). Scope: Python is the mandated target; other interpreters are out
+# retreats between polls can be missed. Signals: SIGTERM reaching the wrapper
+# kills the group in every launch context; SIGHUP does too, except in launchers
+# that ignore it on entry (a nohup exec starts with SIGHUP ignored, so a
+# nohup-launched wrapper cannot trap it); INT is foreground-effective only: a
+# backgrounded wrapper (an agent shell call or a spawned process sent to the
+# background) inherits SIGINT ignored, bash cannot trap it, and the wrapper
+# survives an INT entirely (no orphan: the hazard needs the wrapper dead); a
+# bare SIGKILL of the wrapper alone is untrappable and leaves the group running
+# unguarded, acknowledged residual (the alternative, no setpgid, would aim the
+# group kill at the wrapper's own ancestors). Scope: Python is the mandated
+# target; other interpreters are out
 # of scope by design (extension deferred past the 2027-02-21 review).
 #
 # Cap policy: default 1024 MiB. A higher cap requires BOTH the --operator-ack
@@ -42,9 +48,7 @@
 # file serving non-repo sessions (user-level AGENTS.md mandate); keep the
 # symlink target valid when moving or renaming this file.
 #
-# Machinery admission (operator-directed ad-hoc landing 2026-11-21): incident
-# is the backlog row above; expected catch frequency rare; false-positive
-# cost bounded by the ack path; review 2027-02-21.
+# Admission: the backlog row above; rare catch; false positives bounded by the ack path; review 2027-02-21.
 
 set -u
 
@@ -129,10 +133,12 @@ CAP_KB=$((CAP_MIB * 1024))
 WARN_KB=$((CAP_KB * 4 / 5))
 
 # Launch in a fresh process group so the group kill can never reach this
-# wrapper's own ancestors.
+# wrapper's own ancestors. <&0 hands the caller's stdin on (a plain `&` job
+# reads /dev/null); a tty stays detached, since a re-grouped tty reader stops.
+[ -t 0 ] && exec </dev/null
 python3 -I -c 'import os, sys
 os.setpgid(0, 0)
-os.execvp(sys.argv[1], sys.argv[1:])' "${CMD[@]}" &
+os.execvp(sys.argv[1], sys.argv[1:])' "${CMD[@]}" <&0 &
 child=$!
 
 # The child left this wrapper's group by design, so any INT/TERM/HUP that

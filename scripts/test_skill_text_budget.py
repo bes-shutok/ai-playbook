@@ -11,8 +11,7 @@ while the suite surface (``--check --suite``) prints both classes' rows and
 always exits 0; (b) sub-ceiling ratchet-cap breaches stay advisory rows that
 never move either surface's exit, and a tree at the caps passes clean;
 (c) usage and context failures map to ``tool_error`` exit 3 in BOTH
-surfaces, and every run prints a final OUTCOME line; (d) the rolling-log
-class is informational only (never moves an exit); (e) the calibration
+surfaces, and every run prints a final OUTCOME line; (e) the calibration
 lowering drops a cap above the ceiling to it and keeps a cap at or below it
 in place, and the ratchet never seeds above the ceiling; (f) ``--ratchet``
 lowers a cap when the file shrank and a second ``--ratchet`` run never
@@ -116,30 +115,6 @@ class SkillTextBudgetTest(unittest.TestCase):
         rc, out = run("--check", "--caps", str(self.caps), "--skills-dir", str(self.skills))
         self.assertEqual(rc, 0, out)
         self.assertIn("CAPS GAP (advisory)", out)
-
-    def test_rolling_log_class_is_informational_only(self):
-        # (d) a rolling log over the tool hard cap prints an informational
-        # row and never moves the exit, in either surface.
-        backlog = self.root / "backlog"
-        backlog.mkdir()
-        (backlog / "EXEC-PROMPTS.md").write_text("x" * (gate.TOOL_HARD_CAP + 1), encoding="utf-8")
-        (backlog / "PLAN-PROMPTS.md").write_text("x" * 100, encoding="utf-8")
-        rc, out = run("--check", "--caps", str(self.caps), "--skills-dir", str(self.skills), "--backlog-dir", str(backlog))
-        self.assertEqual(rc, 0, out)
-        self.assertIn("LOG OVER (informational)", out)
-        self.assertIn("LOG (informational)", out)
-        self.assertIn("OUTCOME: pass", out.strip().splitlines()[-1])
-        rc, out = run("--check", "--suite", "--caps", str(self.caps), "--skills-dir", str(self.skills), "--backlog-dir", str(backlog))
-        self.assertEqual(rc, 0, out)
-        self.assertIn("LOG OVER (informational)", out)
-
-    def test_missing_rolling_logs_report_informationally(self):
-        # a backlog dir with no log files still prints informational rows
-        # (never a silent skip, never an exit mover).
-        rc, out = run("--check", "--caps", str(self.caps), "--skills-dir", str(self.skills))
-        self.assertEqual(rc, 0, out)
-        self.assertIn("not present (no measurement)", out)
-        self.assertIn("OUTCOME: pass", out.strip().splitlines()[-1])
 
     def test_calibration_lowering_drops_above_and_keeps_below(self):
         # (e) the calibration lowering: a cap above the ceiling drops to it;
