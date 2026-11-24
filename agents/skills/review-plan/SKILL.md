@@ -52,7 +52,7 @@ Declaration findings are ordinary (non-blocking) when the plan misses its drivin
 
 Read `review-agents/review-panel-selection.md` for the panel. Launch the selected workers in parallel, in waves of at most three, each with a bounded wait (15 minutes). Retry a failed or timed-out worker once. A worker that still fails is recorded as failed. Then replace its lens or record degraded coverage. Never wait without a deadline.
 
-Each worker receives the full plan, relevant source excerpts, its lens catalogs, the project `CLAUDE.md`, and this framing: "You are reviewing an IMPLEMENTATION PLAN, not a code diff. Apply your pattern catalog to the changes the plan proposes." Repo-specific rules win over catalog defaults. Output uses the shared fields of `review-agents/severity-calibration.md`. Workers launch no children and make no git changes in the reviewed repository.
+Each worker receives the full plan, relevant source excerpts, its lens catalogs, the project `CLAUDE.md`, and this framing: "You are reviewing an IMPLEMENTATION PLAN, not a code diff. Apply your pattern catalog to the changes the plan proposes." Repo-specific rules win over catalog defaults. Output uses the shared fields of `review-agents/severity-calibration.md`. Workers launch no children and make no git changes in the reviewed repository. Each worker prompt spells every required catalog as its exact path (`review-agents/<catalog>.md`, severity calibration included); a catalog named by adjective alone invites a guessed filename (witnessed 2026-11-27: workers read `lens-<lens>.md`, a name that exists nowhere).
 
 | Worker | Lenses and plan focus |
 |--------|-----------------------|

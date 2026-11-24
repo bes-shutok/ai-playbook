@@ -20,7 +20,7 @@ emit_reminder() {
   }'
 }
 
-# Patterns (case-insensitive, POSIX ERE — portable across macOS/Linux grep):
+# Patterns (case-insensitive, POSIX ERE; portable across macOS/Linux grep):
 #   github.com/<owner>/<repo>/pull/<N>
 #   <owner>/<repo>#<N>      e.g. owner/repo#123
 #   PR #<N>                 e.g. "PR #231"
@@ -30,7 +30,7 @@ pattern='github\.com/[^[:space:]/]+/[^[:space:]/]+/pull/[0-9]+|[a-zA-Z0-9_.-]+/[
 # Slash-command skip: when the prompt's FIRST token is a slash command that
 # names an installed skill (a directory under one of the installed skills
 # roots), the skill is already invoked explicitly and a reminder injection
-# would be redundant — even when the prompt also carries a PR reference.
+# would be redundant, even when the prompt also carries a PR reference.
 # A leading slash token naming NO installed skill (unknown or non-skill
 # command) keeps the reminder when a PR reference is present.
 read -r first_token _ <<< "$prompt"

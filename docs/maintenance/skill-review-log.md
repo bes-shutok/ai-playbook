@@ -111,3 +111,46 @@ Proposal tally: reject 8, keep open 18. No disposition is recorded in any row by
 - docs/history/backlog/2026-11-01-skill-review-maintenance-stance-stale-cap-wording.md (finding 33)
 - docs/history/backlog/2026-11-01-skill-review-review-agents-portability-markers.md (finding 31)
 - docs/history/backlog/2026-11-01-skill-review-cross-skill-repetition-debt.md (the 40 repetition-class findings as one batched cluster)
+
+## Run 2 aggregates (2026-11-24, batch cursor 46; executed by the automation-3795ddba exec successor session after its exec landing 267bcc75a, not a fresh dedicated session)
+
+Corpus: skills 51 (lexicographic, synced/ excluded) + maintenance 19 (recursive path order) + backlog top-level 41 = 111 units; batch_size ceil(111/6) = 19; units 46-64 (no wrap), next cursor 65.
+
+Batch: skills tdd-guide, transcription-cross-check, unit-test-runner, update-stacked-branches, using-skills; maintenance ai-harness-friction-audit.md, codex-worker-model-guard.md, demoted-sweep-arms.md, development_lessons.md, glossary.md, machinery-blocker-audit-2026-10-09.md, maintenance-skill-refactor-analysis-2026-10-09.md, operator-directives.md, project-decisions.md, recurring-tasks/{friction-audit, memory-index-audit, retriage, weekly-measurement-rider, weekly-skill-review}.md.
+
+Diagnostics (all executed, none failure-advancing):
+- Em dash: corpus 234 files through `scripts/check-no-em-dash.sh stdin`, exit 0, ZERO hits - 0 known, 0 new. The run-1 known residual (agterm/reference.md quoted app refusal message, owned by `2026-10-27-emdash-residuals-open-rows-and-literal.md`) is GONE: no U+2014 in the file and the owning row no longer exists at the backlog top level (closed to rejected/ 2026-11-22); the known-residual classification is retired this run.
+- Duplication: OUTCOME pass. Top per-file repeated spans: tool-runtime-stats-log.md 15.6% (1 sentence x3: "scriptable candidates none cleared the filing threshold total 300 s day or mean 10 s at 50 calls day"), memory-index-audit.md 4.2% (0 sentences), weekly-measurement-rider.md 4.1% (1 sentence x2: "the rider never creates an automation never registers a hook and never adds a crontab entry" - finding 10 below). Cross-file 10-gram intersections concentrate inside agents-best-practices (SKILL.md <-> source-links 147, <-> provider-api-patterns 62, <-> security-observability 43, <-> skills-and-connectors 38): data rows, never failures.
+- Byte budget: OUTCOME pass (blocking posture). 0 ceiling breaches; 1 advisory BREACH (agents/skills/maintenance/CHANGELOG.md 99951 B > cap 95007); 1 CAPS GAP (agents/skills/maintenance/claude.md, 5500 B, no caps entry); 4 PILOT OVER (failure-cap.md 22321/20480, scheduling.md 12809/10240, state-file.md 58527/46080, survey-arms.md 62385/46080).
+
+Semantic findings (18 surfaced, evidence per line; classes 1-5 per the procedure):
+
+1. using-skills/SKILL.md:51 | controversy/stale | Medium | exit parenthetical points at review-loop's deleted graded exit (now execute-plan Phase 3); re-point (origin row 4, line 1)
+2. using-skills/SKILL.md:33 | repetition/placement | Low | TOML key enumeration omits metrics_dir; pointer or add (origin row 4, line 2)
+3. using-skills/SKILL.md:16-27 | placement | Medium | authoring recipe restates how-to-write-skills, omits LICENSE.txt rule; one-line pointer (origin row 4, line 3)
+4. tdd-guide/SKILL.md:88 | controversy | Medium | full-suite-per-TDD-phase contradicts guidelines #44 suite policy; gate on test_suite_policy (origin row 4, line 4)
+5. unit-test-runner/maven.md:19,25,35 | repetition | Low | scope rules restated 3x after the declared split; specifics only (origin row 4, line 5)
+6. update-stacked-branches/SKILL.md:7-8,21,30,32,100,151,165,169,173 | repetition | Low | rebase/squash pair restated across 9 spans; keep hard rules 3/5 + table (origin row 4, line 6)
+7. tdd-guide/java-kotlin.md:6 vs unit-test-runner/maven.md:16,30 | controversy | Low | divergent Surefire flags for the same workflow; align or drop (origin row 4, line 7)
+8. tdd-guide/SKILL.md:63-67 | placement | Low | fix-all-tests bullets restate guidelines #11 without pointer (origin row 4, line 8)
+9. demoted-sweep-arms.md:2-7 | controversy/stale | Low | loop-discretion claim with no loop-side counterpart in survey-arms.md; stub or reword (origin row 4, line 9)
+10. weekly-measurement-rider.md:9,15 | repetition | Low | never-creates-an-automation sentence verbatim twice, 6 lines apart (origin row 4, line 10)
+11. development_lessons.md:4742-4748,5360-5370 | repetition | Medium | #286/#342 same liveness rule family, no mutual See-also (origin row 1, line a)
+12. development_lessons.md:4019-4027,4441-4449,5339-5345,6131-6137 | repetition | Medium | #225/#260/#340/#401 persist-review-records restatements, no family wiring (origin row 1, line b)
+13. development_lessons.md:4967,5631,6023,6939,7352 | stale cross-reference | Medium | five See-also numbers beyond the corpus numbering (#2581, #5007, #2685, #2925, #4913) (origin row 1, line c)
+14. development_lessons.md:1377-1381,5635-5644 | repetition | Medium | #54/#366 See-also gap - FOLDED into the open row 2026-11-23-landing-mechanics-corpus-drift.md (same lesson rows already slated for amendment there), no new origin
+15. development_lessons.md:1280-1294,7198-7208 | repetition | Medium | #50/#500 See-also gap - FOLDED into the same 2026-11-23 row
+16. development_lessons.md:2533-2540,4491-4499,5850-5859 | repetition | Medium | #99/#264/#378 See-also gap - FOLDED into the same 2026-11-23 row
+17. recurring-tasks/weekly-skill-review.md:45 | dangling reference | Medium | quarantine section cited but removed by e7abdec40 (origin row 2)
+18. recurring-tasks/memory-index-audit.md:41-58 (+ standing pointer at 29) | overcomplication/superseded | Medium | executed one-time consolidation charter lingers in standing text (origin row 3)
+
+Clean units (no findings): transcription-cross-check, ai-harness-friction-audit.md, codex-worker-model-guard.md, machinery-blocker-audit-2026-10-09.md, maintenance-skill-refactor-analysis-2026-10-09.md, glossary.md, operator-directives.md, project-decisions.md, recurring-tasks/friction-audit.md, recurring-tasks/retriage.md (near-miss observations on operator-directives D-12 naming and glossary ADR pointer recorded in the workers' scratch, drift-risk only, not filed). Class 5 (39.1 em dash / 39.2 globish) clean across the whole batch.
+
+## Filed origins (run 2)
+
+- docs/history/backlog/2026-11-24-skill-review-lessons-cross-reference-debt.md (findings 11-13)
+- docs/history/backlog/2026-11-24-skill-review-weekly-skill-review-quarantine-pointer-dangling.md (finding 17)
+- docs/history/backlog/2026-11-24-skill-review-memory-index-audit-charter-lingers.md (finding 18)
+- docs/history/backlog/2026-11-24-skill-review-skill-stale-pointer-and-restatement-debt.md (findings 1-10)
+
+Worker scratch: docs/tmp/skill-review/2026-11-24-run2/ (worker-a-findings.md, worker-b-findings.md, prep.md).

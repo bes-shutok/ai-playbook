@@ -976,4 +976,12 @@ When computing a future local calendar occurrence, use a transition-aware `ZoneI
 
 ## 43. Decode Free-Form Subprocess Output with `errors="replace"`
 
-A `subprocess.run(..., text=True)` on output you do not control (commit subjects, log lines, user-authored file content surfaced by a VCS command) uses strict UTF-8 decoding and raises `UnicodeDecodeError` — a `ValueError` most error handlers do not catch — on any non-UTF-8 byte. Capture `bytes` and decode explicitly with `errors="replace"` when the text is advisory input to checks, warnings, or logs, so a malformed byte degrades one line instead of crashing the caller. Reserve strict decoding for output whose byte-identity is load-bearing.
+A `subprocess.run(..., text=True)` on output you do not control (commit subjects, log lines, user-authored file content surfaced by a VCS command) uses strict UTF-8 decoding and raises `UnicodeDecodeError` (a `ValueError` most error handlers do not catch) on any non-UTF-8 byte. Capture `bytes` and decode explicitly with `errors="replace"` when the text is advisory input to checks, warnings, or logs, so a malformed byte degrades one line instead of crashing the caller. Reserve strict decoding for output whose byte-identity is load-bearing.
+
+## 44. Compare Module Versions in Separate Processes, Not Re-Imports
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+The import cache is keyed on the module name, not the file: re-importing under the same name returns the cached `sys.modules` entry even after `sys.path` surgery. A probe that imports a module, swaps the file or path, and imports again silently compares the first version against itself and reports the versions identical. Run each version in its own subprocess (a fresh interpreter per version), or reason from the diff directly.
+
+**Why:** witnessed 2026-11-26 (a verification pass over a behavioral rewrite): an in-process comparison of the old and new module's parse behavior returned the cached first import; the worker caught the cached result and completed the comparison with per-version subprocesses instead.

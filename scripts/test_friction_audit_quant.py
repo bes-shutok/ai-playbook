@@ -385,6 +385,53 @@ class FrictionAuditQuantTest(unittest.TestCase):
         state = self._read_state()
         self.assertEqual(state["watermarks"]["tool_usage"]["rows"], len(TOOL_ROWS))
 
+    def test_scan_logs_releases_lines_while_streaming(self):
+        """Streaming scan: traced peak stays far under one big day's parsed
+        size; a re-retained whole-corpus shape fails the bound near the
+        full ~20 MB parse. Pins the memory-bound property the 1 GiB guard
+        kill (2026-11-25) turned into a deterministic lane failure."""
+        import tracemalloc
+
+        big = self.logs_dir / "zcode-2026-09-23.jsonl"
+        big.write_text(
+            "".join(
+                json.dumps({
+                    "timestamp": "2026-09-23T10:00:00Z",
+                    "event": "session.event.tool.call",
+                    "message": "x" * 1000,
+                }) + "\n"
+                for _ in range(20000)
+            ),
+            encoding="utf-8",
+        )
+        tracemalloc.start()
+        try:
+            with mock.patch.object(fa, "_utcnow", lambda: FIXED_NOW):
+                _daily, _last, log_lines, log_files = fa._scan_logs(
+                    self.logs_dir, "zcode-2026-09-22.jsonl", [])
+        finally:
+            _current, peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+        self.assertEqual((log_lines, log_files), (20000, 1))
+        self.assertLess(peak, 10 * 1024 * 1024)
+
+    def test_log_lines_counts_unparseable_and_skips_blank(self):
+        """Unparseable and no-event-key lines count under the unparseable
+        event class; blank lines count nowhere; log_lines counts every
+        non-blank line either way (the count-parity contract)."""
+        self._write_state({})
+        with (self.logs_dir / "zcode-2026-09-21.jsonl").open("a", encoding="utf-8") as fh:
+            fh.write("\n")
+            fh.write("not json at all\n")
+            fh.write(json.dumps({"timestamp": "2026-09-21T12:00:00Z"}) + "\n")
+        counts = self._run()
+        self.assertEqual(
+            counts["rows_processed"]["log_lines"], LOG_FILE_TOTAL_ROWS + 2
+        )
+        self.assertEqual(
+            counts["daily_events"]["2026-09-21"].get(fa.UNPARSEABLE_EVENT_CLASS), 2
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

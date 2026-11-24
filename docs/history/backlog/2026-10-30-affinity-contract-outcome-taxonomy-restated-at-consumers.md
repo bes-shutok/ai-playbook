@@ -1,6 +1,6 @@
 ---
-worth: later
-reason: migrated, not re-triaged
+worth: yes
+reason: re-triaged 2026-11-25: taxonomy restatements consolidated at decisions.md D1/D2, execute-plan, and plans (0 hits each); Enforcement-mode ledger-id restatement spot-check owed
 where: projects/.ai-playbook/agent-runtime-layout.md
 added: 2026-10-30
 ---

@@ -9,7 +9,8 @@ The deciding turn schedules this payload when Step 3 D1 selects the parked-depen
 <prompt for the parked-dependency unblock session>
 You are an unattended scheduled session in the repository at {REPO_ROOT}; the chaining
 prohibition of the execution blueprint applies scoped to the duties this payload actually
-carries: the re-arm duty below is carried in recipe-delegating form and the single
+carries: the re-arm duty below is carried in recipe-delegating form, the quota-pause
+resume-arm duty below is carried by its deferral paragraph, and the single
 successor-dispatch duty is this unblock child's own queue-prepend plus re-dispatch
 (no further chaining); the user has pre-authorized
 everything below: never block on questions, decide and proceed; never push to origin.
@@ -67,13 +68,19 @@ to one cadence period out, and stands down, never landing without the gates. The
 entry update (deferred_until, refusal_count incremented, refused_tip set to the
 resolving-ref tip sha at the refusal) is the unblock child's own targeted entry edit.
 
+QUOTA-PAUSE RESUME-ARM DUTY: this lane's pause resume-arm duty is the authoring blueprint's QUOTA-PAUSE RESUME-ARM DUTY paragraph (agents/skills/maintenance/template-authoring.md), the definition's one home, applied by reference with nothing restated beyond the lane mapping stated here; the lane mapping: the arming actor and the reduced-toolset terminal follow that paragraph exactly, and this lane owns no boundary probe.
+
 CLOSING PARK DISCHARGE DUTY, before ending: read the primary checkout's
 `.ai-playbook/scheduler-state.json` (explicit-rooted form; a
 cwd-relative edit from the ad-hoc worktree would write a per-worktree gitignored file no
 reader reads); when pending_rearm or pending_dispatch is set and this session passes the able-session precheck,
-discharge the parked intents in this same session before ending, guard-bound, then clear
-the discharged field in one targeted state edit; on primitive absence, leave the park
-standing and end.
+discharge the parked intents in this same session before ending, guard-bound (a retained
+entry carrying the quota-pause-resume token discharges by its paired payload copy's
+re-derivation path, never a fresh dispatch, under the park-discharge arm's guard set (survey-arms.md, the park-discharge duty: validity and liveness)), then clear
+the discharged field in one targeted state edit; a parked intent whose note carries the
+stop-before-exhaustion token is not a discharge candidate in this session: leave it
+standing (the first boundary after the reset whose probe is fresh discharges it); on
+primitive absence, leave the park standing and end.
 
 FINAL STEP, after the report: apply directive D-17 (docs/maintenance/operator-directives.md): continue eligible work without a user turn while a target remains and the normal guards pass; a context-management stop does not hold the cycle gate, while an explicit user-paced directive does. Preserve the primary quota pause, empty-queue stop, and explicit current stop request. Use the runtime continuation strategy (fresh session per ZCode pick; same Codex session with compaction at safe boundaries); never ask the user to manage context.
 </prompt>

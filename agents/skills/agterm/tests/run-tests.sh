@@ -61,7 +61,7 @@ grep -q 'agent-runtimes\.md' "$SKILL_DIR/SKILL.md" &&
   ok "SKILL.md references agent-runtimes.md" || fail "SKILL.md references agent-runtimes.md"
 # no machine-specific absolute home-path prefixes in any tracked skill file (repo
 # rule); the prefix is built from parts so this scan does not flag its own pattern,
-# and the tests directory is excluded — the check would otherwise match itself
+# and the tests directory is excluded: the check would otherwise match itself
 home_prefix="/$(printf 'Users')"
 leaks=$(grep -R "$home_prefix/" "$SKILL_DIR" --include='*.md' --include='*.sh' --exclude-dir=tests 2>/dev/null)
 [ -z "$leaks" ] && ok "no absolute home-path prefixes in skill files" || fail "no absolute home-path prefixes in skill files"

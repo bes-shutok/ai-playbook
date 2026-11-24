@@ -13,7 +13,7 @@ Checks, in order:
    a missing or malformed header line is plain `not ready: <reason>`. A tool error
    in `scripts/cause_check.py` (a shallow clone, a git failure) is exit 3;
 4. (skipped with --pre-round) the latest review round file
-   `*-plan-review-<slug>-r<N>.md` under {reviews_dir} exists and its last
+   `*-plan-review-<slug>[-p<8-lowercase-hex>]-r<N>.md` under {reviews_dir} exists and its last
    `ready=yes` or `ready=no` token says yes.
 
 A review record is a plain markdown file. There is no sidecar, digest, seal,
@@ -41,7 +41,6 @@ import facts_paths
 import plan_shape
 
 LABELS = {0: "pass", 1: "fail", 3: "tool_error"}
-ROUND_RE = re.compile(r"-r(\d+)\.md$")
 VERDICT_RE = re.compile(r"\bready\s*=\s*(yes|no)\b", re.IGNORECASE)
 TASK_RE = re.compile(r"^#{2,4} Task \d+", re.MULTILINE)
 NO_TRIGGER_EVIDENCE = "none: no trigger"
@@ -61,10 +60,10 @@ def feature_slug(plan_path: Path) -> str:
 
 
 def latest_review_round(reviews_dir: Path, slug: str) -> Path | None:
+    pattern = re.compile(r"-plan-review-%s(?:-p[0-9a-f]{8})?-r(\d+)\.md$" % re.escape(slug))
     best: tuple[int, str, Path] | None = None
-    for path in reviews_dir.glob("*-plan-review-%s-r*.md" % re.sub(r"([\[\]*?])", r"[\1]", slug)):
-        match = ROUND_RE.search(path.name)
-        if match:
+    for path in reviews_dir.glob("*-plan-review-*.md"):
+        if path.is_file() and (match := pattern.search(path.name)):
             key = (int(match.group(1)), path.name, path)
             if best is None or key[:2] > best[:2]:
                 best = key

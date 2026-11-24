@@ -123,6 +123,7 @@ the rule.
 - Runtime source: `~/.agents/skills`
 - Mirror target: `agents/skills/`
 - Notes: shared skills such as `$learn` come from this registry in the current setup.
+- Home anchor: `~/.ai-playbook/agents` symlinks to this repository's `agents/` tree (est. 2026-11-24), so skill-text references to the skill-gate recipe README (`~/.ai-playbook/agents/hooks/skill-gate/README.md`) resolve from any project and worktree, not only from a checkout working directory.
 
 ### Repo agent bootstrap (`agents/skills/bootstrap-ai-playbook/`)
 - `bootstrap-ai-playbook`: bootstraps the gitignored `.ai-playbook/` runtime dir on a target project (gitignore gate, on-disk path discovery, `.ai-playbook/facts.md` creation or refresh). Runs once per project when triggers fire (missing file, invalid TOML, incomplete keys, not gitignored, stale paths); not every session. Consumer skills read TOML keys from `.ai-playbook/facts.md` via `using-skills` Step 0.

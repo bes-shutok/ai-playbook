@@ -1,7 +1,6 @@
 ---
 asked: 2026-11-23
 for:
-  - docs/history/prompts/plan/2026-11-23-template-authoring-rider-origin-deletion-conflicts-plan-lifecycle.md
   - docs/history/backlog/2026-11-23-template-authoring-rider-origin-deletion-conflicts-plan-lifecycle.md
 answer: "Author the alignment (Recommended): fix the sentence now, changing nothing else."
 ---
@@ -42,3 +41,4 @@ The standard pre-pick vetting cleared the entry: the fix removes a stale clause 
 - covered-or-gone detection: the authoring walk's availability check that classifies an entry by whether its origin row still stands.
 - authoring landing: the squash landing of an authoring run's branch.
 - recurrence count: the number of backlog rows and plans under docs/history that name a surface within 60 days; 3 or more is the repository's recurrence trigger.
+- Pruned for-list members on 2026-11-24 (plan task 3): docs/history/prompts/plan/2026-11-23-template-authoring-rider-origin-deletion-conflicts-plan-lifecycle.md.

@@ -8895,6 +8895,11 @@ Re-witnessed 2026-11-01: setup printed lock exports from a child process, but
 the parent shell did not receive them; explicitly importing the named exports
 preserved the lock context for closeout.
 
+Re-witnessed 2026-11-25: an access workflow ran authentication and dependent
+queries in separate shell invocations despite guidance to reuse the valid CLI
+session in one shell. The repeated prompts came from the invocation pattern;
+the existing skill already described the required behavior.
+
 **See also:** #548 (never hold an acquired merge lock across a long bounded wait), #547 (derive precision strings from tool output, not echo).
 
 ## 553. Census a Literal Migration by Tree-Wide Occurrence Scan
@@ -9207,3 +9212,110 @@ the same run-report discipline family).
 **Why:** witnessed 2026-11-23 (playbook repo, a plan-review panel over a restored worktree-bootstrap test): a simplification landing had gutted the suite to its negative control while cutting the readiness gate to a Task-heading form and the bootstrap fence to comment-only variable resolution; the suite stayed green through all of it. The restored positive leg then failed twice before any production edit: the fixture plan lacked the gate's required Task heading (verified by running the gate over the fixture bytes), and verbatim fence execution in a sanitized environment created no directories (verified by running the fence). Execution caught both; the green baseline had hidden them.
 
 **See also:** #573 (the pin-discriminator rule; the same verify-first posture applied to pin strength rather than deletion hygiene), #502 (a peer landing superseding an in-flight run's procedure; the same landing-class hazard from the procedure side).
+
+## 575. Verify a Recorded Retirement by Sweeping Every Carrier Site
+
+**Principle:** Family H (verify the real thing, not the abstraction: a changelog record that says a constraint was retired is a claim about bytes; the operative bytes are the contract).
+
+**Shape trigger:** a landing or plan records a constraint retirement as executed while the constraint's wording class was carried by multiple arms or sections, or a later operator correction names a limit the design already retired.
+
+**Rule:** when a supersession retires a constraint, sweep every site that carried the constraint's wording class for the retired form in the same change, not just the section the plan renamed; the executed record in a changelog is not the sweep. When an operator later corrects a limit the design already retired, diff the executed record against the current operative arms before re-planning: the correction is the stale-retirement signal, and an override that worked around the stale arm is the demonstrated defect, not a sanctioned flexibility.
+
+**Why:** witnessed 2026-11-24 (playbook repo): a September plan retired the execution lane's one-in-flight hold in the fleet-cap bullet and the cross-lane sentence while two occupancy arms kept the lane-wide wording; the changelog recorded the retirement as executed, and two months of turns serialized distinct-target executions, the defect surfacing only as an interactive override until the operator's parallelism direction exposed the stale arms.
+
+**See also:** #574 (the same same-change discipline applied to surviving fixtures).
+
+## 576. Probe the Git Ref Namespace Before Creating a Slash-Named Branch
+
+**Principle:** Family H (verify the real thing, not the abstraction) extended to the ref database: branch names live in one flat `refs/heads` tree, and a segment collision is a fact to probe, not an assumption.
+
+**Shape trigger:** creating a branch whose name carries a slash (convention prefixes such as `docs/`, `plan/`, `rows/`) in a repository that may also carry a bare branch named with the same first segment.
+
+**Rule:** before creating a slash-named branch, list the namespace (`git branch --list '<first-segment>*'`); a bare branch owning the first segment blocks every extension of it, because `refs/heads/<segment>` is a file and `refs/heads/<segment>/<name>` needs it as a directory (`cannot lock ref ... exists`). Name the new branch under a free prefix; never delete the bare branch to make room.
+
+**Why:** witnessed 2026-11-24 (playbook repo): a session's first worktree create with branch `docs/backlog-...` failed because a bare `docs` branch exists in this repository; the retry under a free prefix succeeded immediately, and the bare branch was unrelated history worth keeping.
+
+**See also:** #575 (the same probe-before-trust posture applied to retirement records).
+
+## 577. Run-Record Outcomes Are Dispatch-Level; Diagnose Fire-Time Carrier Failures by Joining the Run Records With the App Log
+
+**Principle:** Family H (verify the real thing, not the abstraction) applied to fleet observability: a scheduled run's recorded outcome is written at dispatch time and says nothing about whether the fired session executed its duty; the session-level truth lives in the runtime's session index and the app log's turn-failure events.
+
+**Shape trigger:** a census or liveness report that reads scheduled-run outcome fields (succeeded, failed) to decide whether a carrier's slot was covered, or a failed run whose record carries no error text.
+
+**Rule:** (1) Treat run-record outcomes as dispatch-level: a succeeded dispatch says nothing about the session, and a failed record with an empty error field is a pointer, not a diagnosis. (2) Diagnose fire-time failures by joining three surfaces on the session id: the run records (dispatch status), the session index (session-level completed, error, interrupted), and the app log's turn-failed events, whose provider refusals carry the quota reset timestamp (displayed in Singapore time per the standing operator note). (3) Before re-arming an uncovered slot, run the join: a failed dispatch whose session errored at turn one left the slot uncovered, while a failed dispatch whose session completed left the work done, and re-arming it creates a twin.
+
+**Why:** witnessed 2026-11-26 (playbook repo): a daily census found three exec carriers error-marked with empty error fields; the join showed all three died at turn one on the same 5-hour usage-limit refusal (reset 03:47 local), and a run record marked succeeded for a same-slot resume carrier whose session had errored repeatedly would have misreported coverage in the opposite direction. The full diagnosis took one bounded log scan; reading only the run records would have re-armed dead slots or double-armed live ones.
+
+**See also:** #575 (the same probe-before-trust posture applied to retirement records), and the quota-policy module's wall arms (the arm-time side of the same walls).
+
+## 578. Match State-File Literal Vocabularies in Every Spelling and Re-Verify Required Keys After Structural Rewrites
+
+**Principle:** Family A (mechanical invariants over prompt advice) at the state-file surface: literal-token matching and required-key presence are mechanical contracts, and both break as silent no-ops rather than errors.
+
+**Shape trigger:** a state-file prune, reindex, or structural rewrite that matches entries by literal token, or a write path that assembles entries field by field.
+
+**Rule:** (1) When matching or pruning state-file records by literal tokens (outcome values and similar vocabularies), normalize spelling before compare or match every recorded spelling; a matcher written against one form silently no-ops on entries recorded in the other. (2) After any structural rewrite, verify every required key on the surviving entries; when a key is missing, copy it from a sibling entry rather than inventing a value. (3) Keep the post-write verification leg that catches both: when it fires, fix the matcher or the writer, never relax the verification.
+
+**Why:** witnessed 2026-11-25 (playbook repo, harvested from an interrupted session's extraction): a scheduler-state prune loop did not fire because outcome literals were compared in one spelling while entries carried the other, leaving stale terminal heads in place, and the same pass dropped required child-entry keys until they were copied from siblings; the existing post-write verification leg caught both errors before the write was trusted.
+
+**See also:** #576 (probe the real namespace before acting), and the scheduler-state schema contract in the maintenance pins suite.
+
+## 579. Derive Epoch Bounds by Arithmetic and Round-Trip Them Before Querying
+
+**Principle:** Family H (verify the real thing, not the abstraction: a hand-built timestamp bound is a claim about the wall clock until it converts back to the intended minute).
+
+**Shape trigger:** filtering a timestamped store (epoch-ms columns, telemetry ranges) when the bounds are typed from memory instead of computed.
+
+**Rule:** derive epoch bounds by converting known wall-clock times through a library (`datetime` -> `.timestamp() * 1000` for millisecond columns); never assemble digit strings by pattern. Before running the query, convert each bound back to a wall time and confirm it names the intended minute. On an unexpectedly empty result set, suspect the bounds before the query.
+
+**Why:** witnessed 2026-11-27 (playbook repo, a 24h session audit filtering the session store by time): two hand-guessed epoch-ms ranges for 2026-11-26 windows returned empty sets, one value decoding to 2025 and the other to a future date; re-deriving both bounds by date arithmetic fixed the filters in one pass.
+
+**See also:** #315 (probe the real surface before the verdict; the round-trip is the probe for a derived bound).
+
+## 580. Treat BSD Tool Semantics as the Contract, Not GNU Idioms
+
+**Principle:** Family H extended to the execution environment (what the host's installed tool resolves is the contract; a GNU coreutils idiom is the abstraction).
+
+**Shape trigger:** a shell pipeline drafted from GNU idioms (negative `head -n` counts, GNU-only flags) that will run on a BSD/macOS host.
+
+**Rule:** before a pipeline step ships, confirm the idiom against the host's own tool (`--help` or a one-line probe) whenever the platform is not GNU/Linux. For all-but-the-last-line use `sed '$d'`, which is portable, instead of `head -n -1`, which GNU hosts accept and BSD/macOS refuse with "illegal line count".
+
+**Why:** witnessed 2026-11-27 (playbook repo, a corpus word-count pass): `head -n -1` in a lesson-block extraction loop exited "illegal line count" on macOS; the `sed '$d'` form replaced it and the loop ran clean.
+
+**See also:** #315 (the installed tool is the live surface; the documented idiom is the abstraction).
+
+## 581. Strip the Prefix Before sort -n When Deriving a Max Number
+
+**Principle:** Family H (verify the real thing: a derived maximum is a claim about the corpus until it is checked against the corpus's known continuity).
+
+**Shape trigger:** `grep -oE 'PREFIX[0-9]+' | sort -n | tail -1` over numbered headings or ids where the non-numeric prefix survives into the sort key.
+
+**Rule:** strip to bare digits (`| grep -oE '[0-9]+'`) before `sort -n`. `sort -n` keys each line by its leading numeric run, prefixed lines all key to 0, and the last-resort comparison orders the full lines lexicographically, so `## 99` beats `## 540`. Cross-check the derived max against the corpus's continuity: a freshly appended number above the returned max falsifies the derivation on sight.
+
+**Why:** witnessed 2026-11-27 (playbook repo): deriving the project lessons corpus's max number returned 99 while lessons 540+ sat freshly appended in the same file; the strip-then-sort form returned the true max in the same command chain.
+
+**See also:** #315 (a derived value is a claim; the continuity check is its probe).
+## 582. Verify a Guard's Release Path Has a Writer That Runs Under the Guard
+
+**Principle:** Family H (verify the real thing, not the abstraction) - a guard's claimed release behavior is part of the real thing: before landing a hold, skip, or park whose exit is keyed on recorded state, trace which writer can change that state while the guard stands.
+
+**Trigger:** designing or reviewing a guard, lock, skip, or retention hold whose lift condition reads a recorded field (a state-record field, a flag, a queue entry, a counter).
+
+**Rule:** enumerate the writers of the state the release condition reads. If every writer is a path the guard itself blocks, or a human edit the guard text never names, the guard is a one-way latch: it can engage but never release. Fix in this order: (1) key the release on evidence a live path can produce while the guard stands, or (2) name the escape explicitly in the guard's own text (the human reset, with the guard's standing reason pointing at it) so the witness a human actually sees carries the remedy. A recovery witness that requires a run the guard prevents is unsatisfiable; do not certify it.
+
+**Why:** witnessed 2026-11-27 (playbook repo): a dispatched plan landed a registry skip whose lift keyed on the task record's failure field, which only the task's own runs write; the skip blocked the only dispatch path, so the lift was unreachable and the plan's recovery witness was unsatisfiable as written. The round-1 reviewer traced the writer set and caught it before landing; the fold keyed the lift to a named human record reset, following the sibling arm's precedent in the same bullet.
+
+**See also:** ai-playbook #126 (run the committed bytes, not a transcription - the same trace-the-real-thing discipline on verification inputs), #407 (staged gates latch state; edits between stages strand the run).
+
+## 583. Child Dispatch Prompts Spell Exact Resource Paths
+
+**Principle:** Family H (verify the real thing: a resource a child is told to read by role alone resolves by the child's guess; the exact path is the checkable contract).
+
+**Shape trigger:** a parent session composes a child or subagent prompt that names required reading ("the quality lens catalog", "the pattern catalogs") without paths.
+
+**Rule:** every dispatch prompt to a child spells each required resource as an exact path (repo-relative or resolved runtime path). Convert table entries (worker to lens) to paths at composition time. A child given a name without a path guesses by the most plausible naming pattern instead of looking the name up first, and a missed guess costs failed reads before recovery.
+
+**Why:** witnessed 2026-11-27 (playbook repo): a focused review-plan panel's worker prompts named lens catalogs by adjective only, and three workers each attempted `lens-<lens>.md`, five failed Reads in one minute. An execute-plan dispatch the same day that spelled `review-agents/quality.md` and `implementation.md` read them first try; no `lens-` prefixed file exists in the catalog tree. Fixed at the dispatch site (`agents/skills/review-plan/SKILL.md` Step 2 pins exact catalog paths).
+
+**See also:** #580 (the installed tool is the contract), #581 (a derived value is a claim; probe it).

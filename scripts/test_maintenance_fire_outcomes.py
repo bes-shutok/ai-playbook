@@ -1428,6 +1428,32 @@ def test_second_drift_records_loss_without_writing(tmp_path, failed_db):
     assert not [n for n in notes if n["note"].startswith(mfo.NOTE_PREFIX)]
 
 
+def test_state_write_lock_timeout_returns_unknown_without_writing(
+    tmp_path, failed_db, monkeypatch
+):
+    session_db = corroborating_store(tmp_path)
+    state_path = write_state(tmp_path)
+    before = state_path.read_bytes()
+    result = mfo.read_fire_outcome(
+        failed_db, AUTO_ID, FIRE_MS, WORKSPACE, session_db=str(session_db)
+    )
+
+    def refuse(*args, **kwargs):
+        raise mfo.StateWriteLockTimeout(
+            tmp_path / "scheduler-state.lock",
+            2.0,
+            {"pid": 4321, "operation": "peer-edit", "started_at": "now"},
+        )
+
+    monkeypatch.setattr(mfo, "scheduler_state_write_lock", refuse)
+    outcome = mfo.record_outcome_note(state_path, result, NOW_ISO)
+
+    assert outcome["status"] == "unknown"
+    assert outcome["reason"] == "state-write-lock-timeout"
+    assert outcome["last_recorded_lock_metadata"]["pid"] == 4321
+    assert state_path.read_bytes() == before
+
+
 # ---------------------------------------------------------------------------
 # Conflicting outcomes
 # ---------------------------------------------------------------------------

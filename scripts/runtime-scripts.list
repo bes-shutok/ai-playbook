@@ -17,6 +17,7 @@ quota_window_probe.py
 # The five regular-file entries with canonical counterparts (conversion
 # class: renamed aside to <name>.bak-YYYYMMDD and symlinked on sync):
 rearm_on_touch.py
+scheduler_state_lock.py
 lessons.py
 #
 # Evidence-integrity helpers (born by the evidence-integrity-fences plan;

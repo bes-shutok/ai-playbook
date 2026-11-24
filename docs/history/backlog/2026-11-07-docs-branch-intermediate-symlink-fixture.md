@@ -1,6 +1,6 @@
 ---
-worth: later
-reason: migrated, not re-triaged
+worth: yes
+reason: re-triaged 2026-11-25: named fixture unchanged at test_docs_branch_sync.py line 1061; the ENOENT skip still bites
 where: scripts/test_docs_branch_sync.py
 added: 2026-11-07
 ---

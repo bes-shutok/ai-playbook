@@ -8,7 +8,7 @@ Before the archive commit is requested, ensure the run's session state file `{tm
 
 The closeout boundary names the same two remedies this phase does. A receipt-free all-tasks-done refusal carries the re-enter-Phase-4 remedy verbatim: "remedy: re-enter the execute-plan continuation and finish Phase 4; the resumable-closeout checkpoint carries the resume". Beside it stands the bounded pre-archive arm: an all-tasks-done state carrying the well-formed `pre_archive_receipt` written above is admitted through the archive-commit closeout with one note naming the receipt and the declared archive destination, so the run's own archive transition never deadlocks against its own gate. A present-but-malformed receipt refuses naming the offending field with the same re-enter-Phase-4 remedy.
 
-Before the archive move, confirm the exec note `<date>-plan-review-<slug>-exec-r<N>.md` that Step 3.5 wrote exists in the resolved reviews home. Move the plan with `git mv`. Stop if any task checkbox remains unchecked.
+Before the archive move, confirm the exec note `<date>-plan-review-<slug>-exec-r<N>.md` that Step 3.5 wrote exists in the resolved reviews home. Run the Question-file closeout duty of agents/skills/plans/plan-lifecycle.md over the plan being archived before the move. Move the plan with `git mv`. Stop if any task checkbox remains unchecked.
 
 Verify the active plan path is gone from the index and the archived path is present. The archive commit must be a rename or explicit source deletion, never an added copy beside a live plan. Include any `plans`-lifecycle promoted backlog disposition in the same commit. Preserve the Phase 4.1 parent rollout tracker procedure below.
 

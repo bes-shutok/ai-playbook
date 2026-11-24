@@ -860,7 +860,7 @@ When an implement sub-agent reports that work for the current task "was already 
 
 51.1. **Always-on entrypoints:** user-level `AGENTS.md`, repo `AGENTS.md`, applicable `facts.md`, and the triggered skill body for the current workflow. These fit a fixed byte budget (see `learn` Step 6.5 / the done landing sweep's instruction-size gate).
 
-51.2. **On demand:** canonical guideline tiers (`project_guidelines_rel`, `company_guidelines_master`, files under `shared_docs_dir`, Layer 2 repo docs). Open only the **section or numbered rule** the task touches, not whole files every turn.
+51.2. **On demand:** canonical guideline tiers (`project_guidelines_rel`, `company_guidelines_master`, files under `shared_docs_dir`, Layer 2 repo docs) and lesson corpora. Open only the **section, numbered rule, or lesson** the task touches; use that exact locator in cross-references instead of naming only the whole file.
 
 51.3. **Compaction placement:** full rule text lives in the canonical tier; instruction entrypoints keep repo deltas, hard constraints, and one-line pointers. Compacting entrypoints without moving text to canonical tiers recreates context overload elsewhere.
 
@@ -967,6 +967,8 @@ Behavioral rules to reduce common LLM coding mistakes. Biases toward caution ove
 57.1.3. If a simpler approach exists, say so. Push back when warranted.
 
 57.1.4. If something is unclear, stop. Name what is confusing. Ask.
+
+57.1.5. When asking the user to choose, explain the decision and its context in plain language; give a concrete example, summarize each option's main benefit and cost, and recommend one.
 
 ### 57.2 Simplicity first
 

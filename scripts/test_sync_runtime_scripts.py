@@ -98,6 +98,42 @@ class SyncRuntimeScriptsTest(unittest.TestCase):
         self.assertIn("sync: probe_a.py: installed", proc.stdout)
         self.assertEqual(os.readlink(self.deployed / "probe_a.py"), str(self.scripts / "probe_a.py"))
 
+    def test_prefixed_parent_pointer_entry_escalates(self):
+        self.write_manifest("scripts/..")
+        self.put_canonical("probe_a.py", "canonical bytes\n", commit=True)
+        proc = self.run_sync()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("sync: scripts/..: escalated", proc.stdout)
+        self.assertIn("unsupported deployed entry type", proc.stdout)
+        self.assertEqual(os.listdir(self.deployed), [])
+        self.assertIn("scripts", os.listdir(self.deployed.parent))
+
+    def test_prefixed_manifest_entry_resolves_basename(self):
+        self.write_manifest("scripts/land_squash.sh", "scripts/test_land_squash.py")
+        self.put_canonical("land_squash.sh", "canonical bytes\n", commit=True)
+        self.put_canonical("test_land_squash.py", "canonical bytes\n", commit=True)
+        proc = self.run_sync()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sync: scripts/land_squash.sh: installed", proc.stdout)
+        self.assertIn("sync: scripts/test_land_squash.py: installed", proc.stdout)
+        self.assertEqual(os.readlink(self.deployed / "land_squash.sh"), str(self.scripts / "land_squash.sh"))
+        self.assertEqual(os.readlink(self.deployed / "test_land_squash.py"), str(self.scripts / "test_land_squash.py"))
+        self.assertEqual(sorted(os.listdir(self.deployed)), ["land_squash.sh", "test_land_squash.py"])
+
+    def test_bare_entries_unchanged_alongside_prefixed(self):
+        self.write_manifest("probe_a.py", "scripts/land_squash.sh")
+        self.put_canonical("probe_a.py", "a bytes\n", commit=True)
+        self.put_canonical("land_squash.sh", "canonical bytes\n")  # untracked: git-dirty
+        self.put_deployed_regular("land_squash.sh", "drifted bytes\n")
+        proc = self.run_sync()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sync: probe_a.py: installed", proc.stdout)
+        self.assertIn("sync: scripts/land_squash.sh: converted (digest-drifted, git-dirty", proc.stdout)
+        self.assertEqual(os.readlink(self.deployed / "probe_a.py"), str(self.scripts / "probe_a.py"))
+        self.assertEqual(os.readlink(self.deployed / "land_squash.sh"), str(self.scripts / "land_squash.sh"))
+        bak = self.deployed / f"land_squash.sh.bak-{self.today}"
+        self.assertEqual(bak.read_text(), "drifted bytes\n")
+
     def test_current_symlink_noop(self):
         self.write_manifest("probe_a.py")
         self.put_canonical("probe_a.py", "canonical bytes\n", commit=True)

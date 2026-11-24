@@ -112,13 +112,9 @@ class ToolError(Exception):
     pass
 
 
-class UsageError(Exception):
-    pass
-
-
 class Parser(argparse.ArgumentParser):
     def error(self, message):
-        raise UsageError(message)
+        raise ToolError(message)
 
 
 def build_parser():
@@ -162,7 +158,7 @@ def imported_tops(node):
     elif isinstance(node, ast.ImportFrom):
         if node.level == 0 and node.module:
             tops = [node.module.split(".")[0]]
-    return [top for top in tops if top]
+    return tops
 
 
 def remember(named, violations, klass, name, detail, remedy):
@@ -411,7 +407,7 @@ def run(args):
 def main(argv=None):
     try:
         args = build_parser().parse_args(argv)
-    except UsageError as exc:
+    except ToolError as exc:
         return tool_error(str(exc))
     try:
         return run(args)

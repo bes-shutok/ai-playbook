@@ -1,6 +1,6 @@
 ---
-worth: later
-reason: migrated, not re-triaged
+worth: yes
+reason: re-triaged 2026-11-25: stack_review_round.sh unchanged since filing (no reset --hard restore, no coherence pre-flight); OUTCOME_CONTRACT.md still has no register row (0 hits)
 where: scripts/OUTCOME_CONTRACT.md
 added: 2026-11-20
 ---

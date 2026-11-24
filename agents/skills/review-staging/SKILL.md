@@ -20,7 +20,7 @@ Do not use `docs/tmp/` for the review record. Use `{tmp_dir}` only for scratch f
 `{reviews_dir}/YYYY-MM-DD-<review-kind>-<artifact-slug>-<mode_or_round>.md`
 
 - `<review-kind>` is a short stable token, for example `confluence-review`, `rfc-review`, `plan-review`, `branch-review`, `code-review`.
-- `<artifact-slug>` is the caller slug. For a plan review it is the plan file name without its date prefix, in lowercase. `scripts/plan_readiness.py` finds the latest round with the glob `*-plan-review-<slug>*-r*.md`.
+- `<artifact-slug>` is the caller slug. For a plan review it is the plan file name without its date prefix, in lowercase. `scripts/plan_readiness.py` matches plan-review records whose file name ends `*-plan-review-<slug>[-p<8-lowercase-hex>]-r<N>.md`; the bracketed segment is the optional bounded legacy continuation form, and other infixes do not match.
 - `<mode_or_round>` is `r1`, `r2`, and so on, or `light`, `full`, `review-local`. It must not collide with another file of the same day.
 
 One review pass writes one file. A new round writes a new file with the next `r<N>`. Read the earlier rounds before you write a new one. Do not copy a round into a sibling file for another lens.

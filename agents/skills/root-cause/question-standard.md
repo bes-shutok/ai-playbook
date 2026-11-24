@@ -20,7 +20,7 @@ answer: ""
 ```
 
 - `asked`: the date the question was written.
-- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides.
+- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, the entry's anticipated plan path (docs/history/plans/<emission-date>-<entry-slug>.md) joins this list at emission time, beside the origin row; the investigate skill's Stage 4 emission rule owns the composition duty, and this file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty: a decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
 - `answer`: empty until the operator answers. Then it holds the operator's words in double quotes.
   It may span lines.
 

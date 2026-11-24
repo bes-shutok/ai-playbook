@@ -1,7 +1,6 @@
 ---
 asked: 2026-11-23
 for:
-  - docs/history/prompts/plan/2026-11-23-landing-mechanics-corpus-drift.md
   - docs/history/backlog/2026-11-23-landing-mechanics-corpus-drift.md
 answer: "Row fixes now, redesign later (Recommended): amend the nine rows now."
 ---
@@ -41,3 +40,4 @@ The standard pre-pick vetting cleared the entry: the fix amends rows rather than
 - grammar check: the removed duty that validated landing-claim subjects against a required form.
 - script tip: the current checked-in state of scripts/land_squash.sh.
 - recurrence count: the number of backlog rows and plans under docs/history that name a surface within 60 days; 3 or more is the repository's recurrence trigger.
+- Pruned for-list members on 2026-11-24 (plan task 3): docs/history/prompts/plan/2026-11-23-landing-mechanics-corpus-drift.md.

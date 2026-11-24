@@ -43,6 +43,18 @@ witness: no incident outside this repository, and the recurrence-arbitration bud
 is already spent. Re-open that arm only with a new witnessed incident of an answer stranding work
 after this restoration convention exists.
 
+Fourth witness (2026-11-25, the same shape after the restoration convention existed): the
+decline commit 5f3e3804b deleted the harvest digest row and entry, and the 2026-11-24 question
+prune had already emptied the question file's `for:` list. The operator answered
+`docs/history/questions/2026-11-24-harvest-session-digest-recipe.md` on 2026-11-25 (recorded by
+commit e7ed334f5), and the answer-recording turn did not restore the dispatch artifacts in the
+same stream: it asked for the operator's go-ahead on the skill slug, so for several hours the
+answer sat with no row and no entry. The same interactive session restored them after the
+operator's confirmation (row `docs/history/backlog/2026-11-25-session-rem-skill-harvest-digest.md`,
+plan-lane entry `docs/history/prompts/plan/2026-11-25-session-rem-skill.md`). The systemic arm
+stays rejected: this is an in-repository incident, which the machinery admission protocol does
+not count as a witness.
+
 ## Why it keeps happening
 
 Why chain: the recurrence rule deletes dispatch artifacts at decline time (symptom); the question

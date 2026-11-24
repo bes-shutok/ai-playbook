@@ -32,7 +32,7 @@ python3 -c "import os; assert os.path.realpath(os.path.expanduser('~/.gemini/con
 | Applicable `facts.md` files | `project_guidelines_rel` in the current repo |
 | Triggered skill `SKILL.md` bodies | Layer 2 repo docs (`docs/architecture/`, `docs/maintenance/`) |
 
-**Do not bulk-load** canonical guideline files or whole skill corpora at task start. Open the **specific section or numbered rule** when editing, reviewing, or adding guidance in that domain (see `agent_workflow_guidelines.md` §51).
+**Do not bulk-load** canonical guideline files or whole skill corpora at task start. Open only the relevant section, numbered rule, or lesson; use its exact locator (see `agent_workflow_guidelines.md` §51).
 
 At task start: read only the facts keys or sections needed from **`user_facts_path`**, then ownership/repo facts when scoped; local values may be sensitive, so never dump a whole facts file or print credential values (Cursor: `load-facts-at-task-start`; see `agent_workflow_guidelines.md` §50.6).
 
@@ -89,7 +89,7 @@ At task start: read only the facts keys or sections needed from **`user_facts_pa
 
 Biases toward caution over speed; for trivial tasks, use judgment. Full detail: `agent_workflow_guidelines.md` **§57**.
 
-- **Think first:** state assumptions; if multiple interpretations exist, present them; if unclear, stop and ask before coding.
+- **Think first:** see `agent_workflow_guidelines.md` §57.1.
 - **Explain simply, not simpler:** break down complicated ideas, cut unnecessary jargon, and explain as clearly as you can. Avoid details that are not strictly necessary in the current context. Truly understanding a topic means you can explain it simply. Do not oversimplify: if you make an idea too simple, it becomes inaccurate, misleading, or loses its core meaning.
 - **Simplicity:** minimum code for the request; no speculative features, abstractions, or error handling for impossible cases; rewrite if overcomplicated. Climb the minimal solution ladder in `coding_guidelines.md` **#28** before adding code.
 - **Surgical edits:** touch only what the task requires; match existing style; do not refactor or "improve" adjacent code; remove orphans your changes created only. See also `agent_workflow_guidelines.md` **§8**.

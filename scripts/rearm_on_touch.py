@@ -28,7 +28,14 @@ file semantics):
 4. state-first classification:
    - recorded parent id + null parent_absent_since  -> `parent-ok`;
    - recorded absence + live pending child          -> `surrendered-live-child`
-     (expected surrender: the child re-arms the parent as its first action);
+     (a live pending child still explains the absence while it lives; the
+     child's verify-first FIRST ACTION records or adopts the standing parent
+     without mutation);
+   - a standing `parent-paused-empty-queue|` notes[] record carrying no
+     `disposition=` suffix surfaces a deliberate-pause note beside the
+     verdict (no new class; the touching session reads the recipe's
+     empty-queue termination bullet, its consume arm first, instead of
+     unexplained darkness);
    - recorded absence >= one cadence period, no live child
      -> `darkness-rearm-required` (rearm_required true);
    - recorded absence < one cadence period, no live child
@@ -38,9 +45,9 @@ file semantics):
 5. with --listing-json: the listing decides, and the three listing-gated
    bookkeeping edits apply: the parent_automation_id adopt under the Step 0
    adoption guards, the parent_absent_since set-or-clear keeping the earliest
-   value, and the rearm_note clear on an armed-again listing. The edit is a
-   targeted field edit through a temp file plus atomic replace that touches
-   only the named fields and preserves all other bytes.
+   value, and the rearm_note clear on an armed-again listing. The edit holds
+   the shared state-write lock across a fresh state read and targeted temp-file
+   replacement, preserving all other bytes.
 
 Recognition rule (mirrored literals): an ENABLED automation whose title equals
 the recipe title, whose prompt begins with the scheduler prompt template's
@@ -68,6 +75,8 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from scheduler_state_lock import StateWriteLockTimeout, scheduler_state_write_lock
 
 # Outcome contract (scripts/OUTCOME_CONTRACT.md): the four outcomes and the
 # argparse override. A usage violation exits 3 with a final `OUTCOME:
@@ -104,6 +113,14 @@ RECOGNITION_TITLE = "Maintenance scheduler turn"
 RECOGNITION_PROMPT_OPENING = "You are the maintenance scheduler for the repository at"
 
 STATE_REL_PATH = ".ai-playbook/scheduler-state.json"
+
+# The empty-queue deliberate-pause record (agents/skills/maintenance/
+# state-file.md, the `parent-paused-empty-queue|` notes[] record class).
+# When a record stands undispositioned (no later `disposition=` suffix, the
+# consuming re-arm records that suffix), the classifier surfaces a note
+# beside the verdict; the verdict vocabulary and the exit contract are
+# unchanged.
+PAUSE_NOTE_PREFIX = "parent-paused-empty-queue|"
 
 CLASS_PARENT_OK = "parent-ok"
 CLASS_SURRENDERED = "surrendered-live-child"
@@ -164,6 +181,34 @@ def live_pending_child(state, now):
         if (now - reference) < LIVE_CHILD_HORIZON:
             return True
     return False
+
+
+def standing_pause_record(state):
+    """True when notes[] carries the structured `parent-paused-empty-queue|`
+    prefix with no later `disposition=` suffix (the deliberate-pause witness
+    standing undispositioned; the consuming re-arm records the suffix beside
+    the pause note)."""
+    notes = state.get("notes")
+    if not isinstance(notes, list):
+        return False
+    for entry in notes:
+        if not isinstance(entry, dict):
+            continue
+        note = entry.get("note")
+        if not isinstance(note, str) or not note.startswith(PAUSE_NOTE_PREFIX):
+            continue
+        if "disposition=" not in note:
+            return True
+    return False
+
+
+def pause_verdict_note():
+    """The deliberate-pause note surfaced beside the verdict (never a new
+    verdict class)."""
+    return ("parent-paused-empty-queue pause record standing without a "
+            "disposition suffix: the absence is the deliberate pause; read "
+            "the recipe's empty-queue termination bullet (consume arm first) "
+            "instead of unexplained darkness")
 
 
 # --------------------------------------------------------------------------- #
@@ -282,6 +327,26 @@ def apply_bookkeeping(state_path, updates):
     structural surprises."""
     if not updates:
         return {}
+    try:
+        with scheduler_state_write_lock(
+            state_path, operation="rearm-on-touch-bookkeeping"
+        ):
+            return _apply_bookkeeping_locked(state_path, updates)
+    except StateWriteLockTimeout as exc:
+        owner = exc.owner or {}
+        raise RearmError(
+            "scheduler state lock timed out after {:.3f}s (last-recorded "
+            "metadata pid={}, operation={}, since={})".format(
+                exc.timeout,
+                owner.get("pid", "unknown"),
+                owner.get("operation", "unknown"),
+                owner.get("started_at", "unknown"),
+            )
+        ) from exc
+
+
+def _apply_bookkeeping_locked(state_path, updates):
+    """Apply already-decided edits while the caller holds the state lock."""
     for _attempt in range(2):
         raw = state_path.read_text(encoding="utf-8")
         try:
@@ -317,7 +382,9 @@ def apply_bookkeeping(state_path, updates):
             applied[field] = {"from": before.get(field), "to": value}
         if not applied:
             return {}
-        tmp_path = state_path.with_name("%s.rearm-tmp-%d" % (state_path.name, os.getpid()))
+        tmp_path = state_path.with_name(
+            "%s.rearm-tmp-%d" % (state_path.name, os.getpid())
+        )
         try:
             tmp_path.write_text(text, encoding="utf-8")
             if state_path.read_text(encoding="utf-8") == raw:
@@ -390,21 +457,51 @@ def classify_state_first(state, now):
     """The no-listing state-first decision (rc 0 verdicts only)."""
     recorded = state.get("parent_automation_id")
     absent_since = parse_iso(state.get("parent_absent_since"))
+    notes = [pause_verdict_note()] if standing_pause_record(state) else []
     if not recorded:
-        return build_verdict(CLASS_LISTING_REQUIRED, reason="null-parent-id")
+        return build_verdict(CLASS_LISTING_REQUIRED, reason="null-parent-id", notes=notes)
     if absent_since is None:
-        return build_verdict(CLASS_PARENT_OK)
+        return build_verdict(CLASS_PARENT_OK, notes=notes)
     if live_pending_child(state, now):
-        return build_verdict(CLASS_SURRENDERED)
+        return build_verdict(CLASS_SURRENDERED, notes=notes)
     if (now - absent_since) > CADENCE:
-        return build_verdict(CLASS_DARKNESS, rearm_required=True)
-    return build_verdict(CLASS_LISTING_REQUIRED, reason="fresh-absence")
+        return build_verdict(CLASS_DARKNESS, rearm_required=True, notes=notes)
+    return build_verdict(CLASS_LISTING_REQUIRED, reason="fresh-absence", notes=notes)
 
 
 def classify_with_listing(state, state_path, entries, repo_root, now, stale, notes):
     """The listing-informed decision plus the three listing-gated bookkeeping
     edits (adoption guards, set-or-clear keeping the earliest value,
     armed-again clears)."""
+    try:
+        with scheduler_state_write_lock(
+            state_path, operation="rearm-on-touch-listing-edit"
+        ):
+            raw = state_path.read_text(encoding="utf-8")
+            try:
+                fresh_state = json.loads(raw)
+            except ValueError as exc:
+                raise RearmError("state file turned unparseable mid-run: %s" % exc)
+            if not isinstance(fresh_state, dict):
+                raise RearmError("state file is not a JSON object")
+            return _classify_with_listing_locked(
+                fresh_state, state_path, entries, repo_root, now, stale, notes
+            )
+    except StateWriteLockTimeout as exc:
+        owner = exc.owner or {}
+        raise RearmError(
+            "scheduler state lock timed out after {:.3f}s (last-recorded "
+            "metadata pid={}, operation={}, since={})".format(
+                exc.timeout,
+                owner.get("pid", "unknown"),
+                owner.get("operation", "unknown"),
+                owner.get("started_at", "unknown"),
+            )
+        ) from exc
+
+
+def _classify_with_listing_locked(state, state_path, entries, repo_root, now, stale, notes):
+    """Re-evaluate listing evidence against current state while locked."""
     recorded = state.get("parent_automation_id")
     absent_since_raw = state.get("parent_absent_since")
     absent_since = parse_iso(absent_since_raw)
@@ -438,7 +535,7 @@ def classify_with_listing(state, state_path, entries, repo_root, now, stale, not
     # else: the absence persists, so the field keeps its earliest value and is
     # never refreshed; rearm_note is left to its own writers.
 
-    applied = apply_bookkeeping(state_path, updates)
+    applied = _apply_bookkeeping_locked(state_path, updates)
 
     # Final classification uses the post-bookkeeping absence value.
     if matches:
@@ -454,6 +551,9 @@ def classify_with_listing(state, state_path, entries, repo_root, now, stale, not
             cls, reason, rearm_required = CLASS_DARKNESS, None, True
         else:
             cls, reason, rearm_required = CLASS_LISTING_REQUIRED, "fresh-absence", False
+
+    if standing_pause_record(state):
+        notes.append(pause_verdict_note())
 
     return build_verdict(
         cls, reason=reason, listing_used=True, rearm_required=rearm_required,

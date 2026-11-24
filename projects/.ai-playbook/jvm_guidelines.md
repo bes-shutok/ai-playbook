@@ -7,11 +7,11 @@ restating full text.
 For Kotlin-only patterns see `kotlin_guidelines.md`. For Java-only patterns see
 `java_guidelines.md`. For language-agnostic rules see `coding_guidelines.md`.
 
-## 1. Spring `@ConfigurationProperties` — Setter Injection Bypasses Constructor Validation
+## 1. Spring `@ConfigurationProperties`: Setter Injection Bypasses Constructor Validation
 
 `@ConfigurationProperties` classes with mutable fields (setter injection) run the no-arg
 constructor first with field defaults, then Spring sets properties via setters. Validation in
-constructors, `init {}` blocks, or field initializers sees defaults — not the configured values.
+constructors, `init {}` blocks, or field initializers sees defaults, not the configured values.
 
 Use JSR-303 `@Validated` with constraints on fields, or `@PostConstruct` for cross-field
 validation. Never rely on constructor-time validation for setter-injected config properties.
@@ -34,9 +34,9 @@ public record MyProps(@Min(1) long windowHours) {}
 // Or with setter injection + @PostConstruct for cross-field validation
 ```
 
-## 2. Spring `@ConfigurationProperties` — Use `Duration` for Duration Fields
+## 2. Spring `@ConfigurationProperties`: Use `Duration` for Duration Fields
 
-Use `Duration` as the field type for any `@ConfigurationProperties` duration property — not
+Use `Duration` as the field type for any `@ConfigurationProperties` duration property, not
 `Long`/`Int` with a unit suffix (e.g. `windowHours`, `maxIdleMinutes`). Spring Boot parses
 human-readable strings automatically via `DurationStyle`.
 
@@ -49,7 +49,7 @@ human-readable strings automatically via `DurationStyle`.
 | `1d` | `Duration.ofDays(1)` |
 | `PT8H` | ISO-8601, also supported |
 
-Validate positivity in a startup `SmartInitializingSingleton` — not in `init {}` or
+Validate positivity in a startup `SmartInitializingSingleton`, not in `init {}` or
 constructors (see rule #1).
 
 **Kotlin:**
@@ -87,7 +87,7 @@ separate startup validator, such as an allowed local-time window or a requiremen
 for a region-based zone ID. Test configured strings through Spring Boot's `Binder`
 and test policy constraints separately.
 
-## 3. Spring Cloud Config — Do Not Bundle `spring.application.name`
+## 3. Spring Cloud Config: Do Not Bundle `spring.application.name`
 
 In any Spring Boot service that uses Spring Cloud Config, do not set
 `spring.application.name` in the bundled `application.yml` (or any resource file packaged in
@@ -98,18 +98,18 @@ settings, namespace-scoped service discovery entries).
 
 Supply the name externally only (K8s env var, Helm values, `bootstrap.properties`).
 
-**Observed failure:** `my-service` on UAT — Feign URL override for `my-dependency`
+**Observed failure:** `my-service` on UAT: Feign URL override for `my-dependency`
 was dropped, causing `UnknownHostException` (wrong K8s namespace) and bet placement timeouts.
 
 **Correct pattern (both languages):**
 ```yaml
-# application.yml — do NOT add spring.application.name here
+# application.yml: do NOT add spring.application.name here
 your-company:
   deployment:
     app-id: my-service
 ```
 ```properties
-# bootstrap.properties / K8s SPRING_APPLICATION_NAME env var — correct location
+# bootstrap.properties / K8s SPRING_APPLICATION_NAME env var: correct location
 spring.application.name=my-service-tz
 ```
 
@@ -118,32 +118,32 @@ spring.application.name=my-service-tz
 
 See also: `company-guidelines.md #46`.
 
-## 4. Mocking Reactive Types (Mono/Flux) — Return Error Signals, Don't Throw
+## 4. Mocking Reactive Types (Mono/Flux): Return Error Signals, Don't Throw
 
 When stubbing a method that returns `Mono<T>` or `Flux<T>` (R2DBC repository,
 Redis/Lettuce operation, WebClient call), return the error as a reactive signal
-(`Mono.error(...)`, `Flux.error(...)`) — never throw synchronously.
+(`Mono.error(...)`, `Flux.error(...)`), never throw synchronously.
 
 A synchronous throw propagates before returning any reactive type, bypassing all reactive
 error handlers (`onErrorResume`, `onErrorReturn`, `.catch {}`).
 
 **Kotlin (MockK):**
 ```kotlin
-// Wrong — bypasses reactive pipeline:
+// Wrong: bypasses reactive pipeline:
 every { redisOps.get(key) } throws RuntimeException("redis error")
-// Correct — error arrives as reactive signal:
+// Correct: error arrives as reactive signal:
 every { redisOps.get(key) } returns Mono.error(RuntimeException("redis error"))
 ```
 
 **Java (Mockito):**
 ```java
-// Wrong — throws synchronously, bypasses reactive pipeline:
+// Wrong: throws synchronously, bypasses reactive pipeline:
 when(repository.findById(id)).thenThrow(new RuntimeException("db error"));
-// Correct — error arrives as reactive signal:
+// Correct: error arrives as reactive signal:
 when(repository.findById(id)).thenReturn(Mono.error(new RuntimeException("db error")));
 ```
 
-## 5. Async Fire-and-Forget Test Assertions — Poll, Don't Sleep
+## 5. Async Fire-and-Forget Test Assertions: Poll, Don't Sleep
 
 When testing a production method that delegates to an async executor or fire-and-forget
 coroutine, do not use fixed sleeps (`Thread.sleep(N)`, `delay(N)`) before verifying.
@@ -154,23 +154,23 @@ registry until the expected call count is recorded or the timeout expires.
 
 **Kotlin (MockK):**
 ```kotlin
-// Wrong — timing-dependent:
+// Wrong: timing-dependent:
 runBlocking { sut.publishAsync(event); delay(200) }
 coVerify(exactly = 1) { collaborator.doWork(any()) }
 
-// Correct — deterministic polling:
+// Correct: deterministic polling:
 runBlocking { sut.publishAsync(event) }
 coVerify(timeout = 1000, exactly = 1) { collaborator.doWork(any()) }
 ```
 
 **Java (Mockito):**
 ```java
-// Wrong — timing-dependent:
+// Wrong: timing-dependent:
 sut.publishAsync(event);
 Thread.sleep(200);
 verify(collaborator, times(1)).doWork(any());
 
-// Correct — deterministic polling:
+// Correct: deterministic polling:
 sut.publishAsync(event);
 verify(collaborator, timeout(1000).times(1)).doWork(any());
 ```
@@ -178,31 +178,31 @@ verify(collaborator, timeout(1000).times(1)).doWork(any());
 For **zero-call assertions** (`exactly = 0` / `times(0)`), distinguish two cases:
 
 - **Structurally guaranteed non-call**: the production code path provably never invokes the
-  method regardless of async state. Assert immediately — no wait needed.
+  method regardless of async state. Assert immediately; no wait needed.
 - **Timing-uncertain non-call**: the async work *might* call the method. A fixed sleep is
-  imperfect but acceptable. Polling `timeout(T).times(0)` is **not** a substitute — it passes
+  imperfect but acceptable. Polling `timeout(T).times(0)` is **not** a substitute; it passes
   immediately because zero calls exist at check time.
 
-## 6. SLF4J Logging — Always Pass the Exception Object, Not `e.message`
+## 6. SLF4J Logging: Always Pass the Exception Object, Not `e.message`
 
 Pass the exception object (`Throwable`) as the **last** argument to `log.error(...)` /
 `log.warn(...)`. SLF4J detects a trailing `Throwable` and appends the full stack trace.
-Passing `e.message` (a `String`) loses the stack trace entirely — diagnosing the failure
+Passing `e.message` (a `String`) loses the stack trace entirely; diagnosing the failure
 then requires reproducing it.
 
 **Both Kotlin and Java:**
 ```kotlin
-// Wrong — stack trace lost
+// Wrong: stack trace lost
 log.error("Failed for userId={}: {}", userId, e.message)
 
-// Correct — full stack trace preserved
+// Correct: full stack trace preserved
 log.error("Failed for userId={}", userId, e)
 ```
 
 This applies even in intentionally fail-open catch blocks: an infrastructure error is still
 an ERROR, and the stack trace is the primary debugging signal.
 
-## 7. Request DTO Validation — Do Not Duplicate Bean Validation Constraints
+## 7. Request DTO Validation: Do Not Duplicate Bean Validation Constraints
 
 When Jakarta Bean Validation annotations on a request DTO already express a constraint
 (`@NotNull`, `@Size`, `@Pattern`, etc.), do not re-implement the same check in a controller,
@@ -212,7 +212,7 @@ In company-scoped repos see `company-guidelines.md` #12. In contract-first OpenA
 services see the owning repo's `project-guidelines.md` input validation trust boundary rule
 for schema-as-source and test guardrails.
 
-## 8. Spring Boot 3.5 — Register `EnvironmentPostProcessor` in `spring.factories`
+## 8. Spring Boot 3.5: Register `EnvironmentPostProcessor` in `spring.factories`
 
 On Spring Boot 3.5, `META-INF/spring/org.springframework.boot.env.EnvironmentPostProcessor`
 alone does **not** load custom `EnvironmentPostProcessor` implementations. Boot still discovers

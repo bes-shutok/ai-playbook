@@ -9,6 +9,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import plan_readiness
+
 SCRIPT = Path(__file__).resolve().parent / "plan_readiness.py"
 PLAN_REL = "docs/history/plans/2026-11-23-demo.md"
 QDIR = "docs/history/questions"
@@ -155,6 +157,75 @@ class PlanReadinessTests(unittest.TestCase):
     def test_usage_error_is_tool_error(self):
         proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 3)
+
+
+class LatestReviewRoundTests(unittest.TestCase):
+    """Selector fixtures at the function boundary: accepted forms, exclusions, tie-break."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.reviews = Path(self._tmp.name)
+
+    def select(self, slug="demo"):
+        return plan_readiness.latest_review_round(self.reviews, slug)
+
+    def test_run_id_infix_round_outranks_an_older_canonical_round(self):
+        canonical = self.reviews / "2026-11-20-plan-review-demo-r1.md"
+        infix = self.reviews / "2026-11-21-plan-review-demo-pab355b0f-r3.md"
+        canonical.write_text("ready=yes\n")
+        infix.write_text("ready=yes\n")
+        self.assertEqual(self.select(), infix)
+        # multi-digit numeric ordering within the infix form (a string compare would pick r2)
+        r10 = self.reviews / "2026-11-25-plan-review-demo-p1234abcd-r10.md"
+        (self.reviews / "2026-11-24-plan-review-demo-p1234abcd-r2.md").write_text("ready=yes\n")
+        r10.write_text("ready=yes\n")
+        self.assertEqual(self.select(), r10)
+
+    def test_canonical_series_kept_and_foreign_names_excluded(self):
+        keep = self.reviews / "2026-11-20-plan-review-demo-r2.md"
+        (self.reviews / "2026-11-19-plan-review-demo-r1.md").write_text("ready=yes\n")
+        keep.write_text("ready=yes\n")
+        excluded = [
+            "2026-11-23-plan-review-demo-pXYZ-r4.md",        # malformed token
+            "2026-11-23-plan-review-demo-p1234abc-r5.md",    # token too short
+            "2026-11-23-plan-review-demo-p1234abcd5-r6.md",  # token too long
+            "2026-11-23-plan-review-demo-pAB355B0F-r7.md",   # token not lowercase
+            "2026-11-23-plan-review-demo-anything-r8.md",    # arbitrary infix
+            "2026-11-23-plan-review-demo-r2-p1234abcd.md",   # token after the round
+            "2026-11-23-plan-review-demo-r2.md.bak",         # backup
+            "2026-11-23-plan-review-demo2-r9.md",            # neighboring slug prefix
+            "2026-11-23-plan-review-demo-extra-r10.md",      # slug prefix, not exact
+        ]
+        for name in excluded:
+            (self.reviews / name).write_text("ready=yes\n")
+        self.assertEqual(self.select(), keep)
+        # the neighboring slug stays selectable for its own slug
+        self.assertEqual(self.select("demo2"),
+                         self.reviews / "2026-11-23-plan-review-demo2-r9.md")
+
+    def test_only_excluded_names_select_nothing(self):
+        (self.reviews / "2026-11-23-plan-review-demo-anything-r2.md").write_text("ready=yes\n")
+        self.assertIsNone(self.select())
+
+    def test_same_round_tie_picks_greatest_filename(self):
+        infix = self.reviews / "2026-11-24-plan-review-demo-p1234abcd-r2.md"
+        canonical = self.reviews / "2026-11-24-plan-review-demo-r2.md"
+        infix.write_text("ready=yes\n")
+        canonical.write_text("ready=yes\n")
+        self.assertEqual(self.select(), canonical)
+
+    def test_regex_metacharacter_slug_selects_exactly(self):
+        exact = self.reviews / "2026-11-24-plan-review-demo.v2-r1.md"
+        exact.write_text("ready=yes\n")
+        (self.reviews / "2026-11-25-plan-review-demoxv2-r5.md").write_text("ready=yes\n")
+        self.assertEqual(self.select("demo.v2"), exact)
+
+    def test_directory_shaped_record_name_is_skipped(self):
+        keep = self.reviews / "2026-11-20-plan-review-demo-r1.md"
+        keep.write_text("ready=yes\n")
+        (self.reviews / "2026-11-25-plan-review-demo-p1234abcd-r5.md").mkdir()
+        self.assertEqual(self.select(), keep)
 
 
 class CauseGateTests(unittest.TestCase):

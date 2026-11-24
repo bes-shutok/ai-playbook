@@ -1,10 +1,10 @@
 #!/bin/bash
-# show-image.sh — display an image inside the current agterm session.
+# show-image.sh: display an image inside the current agterm session.
 #
 # usage: bash show-image.sh <image> [size-percent]
 #
 # opens an agterm overlay (a real terminal surface with a pty) and renders the image there via the
-# kitty graphics protocol, which ghostty — agterm's engine — draws natively. no kitty binary and no
+# kitty graphics protocol, which ghostty, agterm's engine, draws natively. no kitty binary and no
 # external image viewer are involved; the encoder is plain base64 + printf. this is the reliable way
 # for a coding agent to show an image: emitting graphics escapes to the agent's own tool stdout does
 # not work (the harness escapes the control bytes), and an image viewer cannot run in the agent's

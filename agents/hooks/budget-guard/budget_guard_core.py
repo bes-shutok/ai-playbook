@@ -375,7 +375,7 @@ def _decide(args: argparse.Namespace, flag_path: pathlib.Path,
 
     if fired_path.is_file():
         # The marker binds to the flag's window: content is the reset epoch the
-        # block fired for. A marker left over from an older window is stale —
+        # block fired for. A marker left over from an older window is stale:
         # remove it and fall through so the new window gets its single block.
         try:
             marker = fired_path.read_text(encoding="utf-8").strip()

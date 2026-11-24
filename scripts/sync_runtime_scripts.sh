@@ -98,8 +98,8 @@ while IFS= read -r name || [ -n "$name" ]; do
   case "$name" in
     '' | '#'*) continue ;;
   esac
-  dep="$DEPLOYED/$name"
-  canon_entry="$CANON/$name"
+  dep="$DEPLOYED/${name##*/}"
+  canon_entry="$CANON/${name##*/}"
 
   if [ -L "$dep" ]; then
     # BSD readlink -f prints the resolved path but exits 1 when the final
@@ -145,7 +145,7 @@ while IFS= read -r name || [ -n "$name" ]; do
     else
       compare_outcome="digest-drifted"
     fi
-    git_outcome="$(canonical_git_state "$name")"
+    git_outcome="$(canonical_git_state "${name##*/}")"
     bak="$dep.bak-$(date +%Y%m%d)"
     # -L catches a dangling .bak symlink too: existence must not follow links.
     if [ -e "$bak" ] || [ -L "$bak" ]; then

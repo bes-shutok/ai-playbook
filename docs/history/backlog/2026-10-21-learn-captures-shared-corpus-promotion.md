@@ -1,6 +1,6 @@
 ---
-worth: later
-reason: migrated, not re-triaged
+worth: yes
+reason: re-triaged 2026-11-25: neither canonical home carries the promoted text (python_guidelines stdlib-provenance 0 hits, user corpus mutation-matrix 0 hits); promotion still owed
 where: docs/maintenance/development_lessons.md
 added: 2026-10-21
 ---

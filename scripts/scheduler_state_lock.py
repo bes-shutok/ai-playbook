@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Short, process-visible lock for scheduler-state read/modify/replace writes.
+
+The lock file is stable and must not be deleted: flock ownership is attached
+to its open file description. Metadata is diagnostic; the kernel lock decides
+whether the state file is held. A process exit releases the lock even if the
+metadata still says ``held``.
+"""
+
+from __future__ import annotations
+
+import errno
+import fcntl
+import json
+import math
+import os
+import stat
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+DEFAULT_LOCK_TIMEOUT_SECONDS = 2.0
+LOCK_FILENAME = "scheduler-state.lock"
+
+
+class StateWriteLockTimeout(TimeoutError):
+    """Raised when another state writer keeps the lock past the short bound."""
+
+    def __init__(self, lock_path: Path, timeout: float, owner: dict | None):
+        self.lock_path = lock_path
+        self.timeout = timeout
+        self.owner = owner
+        detail = ""
+        if owner:
+            detail = "; last recorded metadata pid={} operation={} since={}".format(
+                owner.get("pid", "unknown"),
+                owner.get("operation", "unknown"),
+                owner.get("started_at", "unknown"),
+            )
+        super().__init__(
+            "scheduler state lock timed out after {:.3f}s at {}{}".format(
+                timeout, lock_path, detail
+            )
+        )
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+def _read_metadata(lock_path: Path) -> dict | None:
+    try:
+        value = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _write_metadata(fd: int, metadata: dict) -> None:
+    payload = (json.dumps(metadata, sort_keys=True) + "\n").encode("utf-8")
+    os.ftruncate(fd, 0)
+    os.lseek(fd, 0, os.SEEK_SET)
+    view = memoryview(payload)
+    while view:
+        written = os.write(fd, view)
+        view = view[written:]
+
+
+@contextmanager
+def scheduler_state_write_lock(
+    state_path: str | os.PathLike[str],
+    *,
+    operation: str,
+    timeout: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
+):
+    """Hold the scheduler-state lock across the final reread and atomic write.
+
+    Keep the protected body to the state reread, mutation, and replacement.
+    Long surveys, model work, and scheduling calls must happen outside it.
+    On timeout, raise without permitting the caller to write.
+    """
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout < 0
+        or timeout > DEFAULT_LOCK_TIMEOUT_SECONDS
+    ):
+        raise ValueError("timeout must be finite and between 0 and 2 seconds")
+    state_path = Path(state_path).expanduser()
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = state_path.parent / LOCK_FILENAME
+    fd = os.open(
+        lock_path,
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+        0o600,
+    )
+    acquired = False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EPERM, "scheduler state lock is not a regular file", lock_path)
+        if info.st_uid != os.geteuid() or info.st_nlink != 1:
+            raise OSError(errno.EPERM, "scheduler state lock has unsafe ownership or links", lock_path)
+        os.fchmod(fd, 0o600)
+        deadline = time.monotonic() + timeout
+        first_attempt = True
+        while True:
+            if not first_attempt and time.monotonic() >= deadline:
+                raise StateWriteLockTimeout(
+                    lock_path, timeout, _read_metadata(lock_path)
+                )
+            first_attempt = False
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                if time.monotonic() >= deadline:
+                    owner = _read_metadata(lock_path)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    acquired = False
+                    raise StateWriteLockTimeout(lock_path, timeout, owner)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise StateWriteLockTimeout(
+                        lock_path, timeout, _read_metadata(lock_path)
+                    )
+                time.sleep(min(0.025, remaining))
+
+        started_at = _utc_now()
+        _write_metadata(
+            fd,
+            {
+                "status": "held",
+                "pid": os.getpid(),
+                "operation": operation,
+                "started_at": started_at,
+            },
+        )
+        yield lock_path
+    finally:
+        if acquired:
+            try:
+                _write_metadata(
+                    fd,
+                    {
+                        "status": "released",
+                        "pid": os.getpid(),
+                        "operation": operation,
+                        "started_at": started_at,
+                        "released_at": _utc_now(),
+                    },
+                )
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)

@@ -23,6 +23,7 @@ import quota_window_probe
 import rearm_on_touch
 
 DECISIONS = (ROOT / "agents/skills/maintenance/decisions.md").read_text(encoding="utf-8")
+STATE_FILE = (ROOT / "agents/skills/maintenance/state-file.md").read_text(encoding="utf-8")
 MAINTENANCE = (ROOT / "agents/skills/maintenance/SKILL.md").read_text(encoding="utf-8")
 DIRECTIVES = (ROOT / "docs/maintenance/operator-directives.md").read_text(encoding="utf-8")
 AUTHORING = (ROOT / "agents/skills/maintenance/template-authoring.md").read_text(encoding="utf-8")
@@ -30,6 +31,7 @@ GUARDS = (ROOT / "agents/skills/maintenance/guards.md").read_text(encoding="utf-
 SURVEY_ARMS = (ROOT / "agents/skills/maintenance/survey-arms.md").read_text(encoding="utf-8")
 FAILURE_CAP = (ROOT / "agents/skills/maintenance/failure-cap.md").read_text(encoding="utf-8")
 TEMPLATE_EXECUTION = (ROOT / "agents/skills/maintenance/template-execution.md").read_text(encoding="utf-8")
+TEMPLATE_UNBLOCK = (ROOT / "agents/skills/maintenance/template-unblock.md").read_text(encoding="utf-8")
 
 
 def heading_section(text: str, heading: str) -> str:
@@ -67,11 +69,27 @@ SELF_HEAL_INTEGRATION = bullet(
 D17 = bullet(heading_section(DIRECTIVES, "## D-17: maintenance autopilot continues across picks without user turns"), "- directive:")
 D6 = bullet(heading_section(DIRECTIVES, "## D-6: executing and authoring lanes continue unless the 5h limit is low"), "- directive:")
 D1_EXECUTE = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- `D1 (execute)`")
+QUOTA_DECISION = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- Quota-aware lane decisions")
+RATE_PRESSURE = D1_EXECUTE[D1_EXECUTE.index("Rate-pressure defer:"):]
+OCCUPIED_DEFER_RETENTION = D1_EXECUTE[D1_EXECUTE.index("Occupied-defer retention ("):]
+EXECUTION_QUEUE = paragraph(STATE_FILE, "`execution_queue` is")
+SCHEDULER_WRITERS = paragraph(STATE_FILE, "  - Scheduler turns,")
+STATE_CARRY_FORWARD = paragraph(STATE_FILE, "  Every state-file replacement takes `scheduler_state_write_lock`")
 D2_AUTHOR = bullet(heading_section(DECISIONS, "### Step 3: decision"), "- `D2 (author)`")
 LOOP_LIVENESS = bullet(MAINTENANCE, "- User-directed maintenance payload duties")
 HELD_FILTER = bullet(SURVEY_ARMS, "- Held filter")
 NEEDS_OPERATOR_CARVE_OUT = bullet(FAILURE_CAP, "- Needs-operator carve-out")
 PRE_STEP = paragraph(TEMPLATE_EXECUTION, "PRE-STEP")
+AUTHORING_RESUME_ARM = paragraph(AUTHORING, "QUOTA-PAUSE RESUME-ARM DUTY")
+EXECUTION_RESUME_ARM = paragraph(TEMPLATE_EXECUTION, "QUOTA-PAUSE RESUME-ARM DUTY")
+UNBLOCK_CLOSING_PARK = paragraph(TEMPLATE_UNBLOCK, "CLOSING PARK DISCHARGE DUTY")
+AUTHORING_CLOSING_PARK = paragraph(AUTHORING, "CLOSING PARK DISCHARGE DUTY")
+EXECUTION_CLOSING_PARK = paragraph(TEMPLATE_EXECUTION, "CLOSING PARK DISCHARGE DUTY")
+PENDING_DISPATCH_FIELD = paragraph(STATE_FILE, "`pending_dispatch` is an object")
+CHILD_REARM_WRITERS = bullet(STATE_FILE, "  - A child's re-arm FIRST ACTION")
+UNBLOCK_RESUME_ARM = paragraph(TEMPLATE_UNBLOCK, "QUOTA-PAUSE RESUME-ARM DUTY")
+SURVEY_DISCHARGE = bullet(SURVEY_ARMS, "- Parked-intent discharge")
+PENDING_DISPATCH_READER = bullet(SURVEY_ARMS, "- Pending dispatch:")
 STEP_ZERO = heading_section(MAINTENANCE, "### Step 0: context load")
 
 SITES = {
@@ -86,8 +104,24 @@ SITES = {
     "authoring_child_rearm": AUTHORING,
     "held_filter": HELD_FILTER,
     "d1_execute": D1_EXECUTE,
+    "quota_defer": QUOTA_DECISION,
+    "rate_pressure": RATE_PRESSURE,
+    "defer_retention": OCCUPIED_DEFER_RETENTION,
+    "queue_head": D1_EXECUTE,
+    "scheduler_writers": SCHEDULER_WRITERS,
+    "execution_queue": EXECUTION_QUEUE,
     "needs_operator_carve_out": NEEDS_OPERATOR_CARVE_OUT,
     "pre_step": PRE_STEP,
+    "authoring_resume_arm": AUTHORING_RESUME_ARM,
+    "execution_resume_arm": EXECUTION_RESUME_ARM,
+    "unblock_resume_arm": UNBLOCK_RESUME_ARM,
+    "survey_discharge": SURVEY_DISCHARGE,
+    "pending_dispatch_field": PENDING_DISPATCH_FIELD,
+    "child_rearm_writers": CHILD_REARM_WRITERS,
+    "authoring_closing_park": AUTHORING_CLOSING_PARK,
+    "execution_closing_park": EXECUTION_CLOSING_PARK,
+    "unblock_closing_park": UNBLOCK_CLOSING_PARK,
+    "pending_dispatch_reader": PENDING_DISPATCH_READER,
 }
 
 # Each row states only the clauses that own that scenario; keys make the
@@ -192,6 +226,118 @@ SCENARIOS = {
         },
         "fixture": "usable primary quota; required parent-carrier listing capability absent; consult self-heal once, then continue independent survey and guarded lane decision without asserting carrier live or guessing re-arm",
     },
+    "occupied_integrity_defer_retention": {
+        "sites": {
+            "quota_defer": (
+                "Near-reset branch",
+                "occupied execution park follows the retention rule below",
+            ),
+            "rate_pressure": (
+                "Rate-pressure defer:",
+                "rate_limited",
+                "pending_dispatch",
+                "execution_queue",
+                "if occupied, use the rule below",
+            ),
+            "defer_retention": (
+                "Occupied-defer retention (near-reset quota/rate pressure)",
+                "if D1 defers a selected target while `pending_dispatch` is occupied",
+                "leave it unchanged",
+                "append the target path exactly once to path-only `execution_queue` only when absent",
+                "re-read the queue",
+                "retry once on outside drift",
+                "append in order",
+                "target, defer reason, and decision time",
+                "D1 rechecks normal guards at queue head",
+                "Merge-lock holds precede D1 selection",
+                "shared lock",
+            ),
+            "queue_head": (
+                "its head is the selection candidate, still through the guards",
+                "certification oracle",
+                "skip rules",
+            ),
+            "scheduler_writers": (
+                "scheduler-turn targeted append",
+                "near-reset quota",
+                "rate pressure",
+            ),
+            "execution_queue": (
+                "path-only",
+                "scheduler-turn targeted append",
+                "Step 6",
+                "latest locked value",
+                "shared state-write lock",
+                "queue-append lock timeout",
+                "no write occurs",
+                "report the last-recorded metadata",
+                "open",
+                "outside the queue",
+                "without queue priority",
+                "later selection is not guaranteed",
+                "Do not claim it was queued",
+            ),
+        },
+        "fixture": "quota and rate-pressure defers with an occupied pending_dispatch keep that entry, append once after a successful locked read, report a lock timeout that leaves the target open outside the queue without guaranteed priority or later selection, and recheck ordinary guards at queue head",
+    },
+    "quota_pause_resume_arm": {
+        "sites": {
+            "authoring_resume_arm": (
+                "QUOTA-PAUSE RESUME-ARM DUTY",
+                "quota-pause-resume",
+                "Reduced-toolset terminal (rung 4)",
+                "park-with-payload route defined above",
+                "displaced-park discipline",
+                "this lane's own live resume carrier",
+                "append-first one-line entry",
+                "never fires into a standing wall",
+                "one arming answer per wall (the classifier",
+            ),
+            "execution_resume_arm": (
+                "QUOTA-PAUSE RESUME-ARM DUTY paragraph (agents/skills/maintenance/template-authoring.md)",
+                "the arming actor and the reduced-toolset terminal follow that paragraph exactly",
+            ),
+            "unblock_resume_arm": (
+                "QUOTA-PAUSE RESUME-ARM DUTY paragraph (agents/skills/maintenance/template-authoring.md)",
+                "the arming actor and the reduced-toolset terminal follow that paragraph exactly, and this lane owns no boundary probe",
+            ),
+            "survey_discharge": (
+                "quota-pause-resume",
+                "stop-before-exhaustion",
+                "whose quota probe reads fresh",
+                "no fresh activity since the park",
+                "whose created_at or requested_at read as an offset-bearing instant",
+                "never in the session that wrote the park",
+            ),
+            "pending_dispatch_reader": (
+                "quota-pause-resume",
+                "retain-and-honor, never a normal dispatch",
+            ),
+            "pending_dispatch_field": (
+                "the quota-pause resume-arm duty's pausing session",
+                "quota-pause-resume",
+            ),
+            "child_rearm_writers": (
+                "the quota-pause resume-arm duty's three `pending_dispatch` park writes",
+            ),
+            "authoring_closing_park": (
+                "quota-pause-resume",
+                "never a fresh dispatch",
+                "stop-before-exhaustion",
+            ),
+            "execution_closing_park": (
+                "quota-pause-resume",
+                "never a fresh dispatch",
+                "stop-before-exhaustion",
+            ),
+            "unblock_closing_park": (
+                "quota-pause-resume",
+                "never a fresh dispatch",
+                "stop-before-exhaustion",
+            ),
+        },
+        "fixture": "mid-mandate quota pause arms a reset-anchored one-shot carrier; a refused create or missing reset source parks pending_dispatch carrying quota-pause-resume; token-keyed parks discharge resume-shaped, never a fresh dispatch, never into a standing wall, a live lineage, or the parking session's own fresh park",
+    },
 }
 
 
@@ -259,6 +405,9 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
         )
         self._assert_scenario("in_session_authoring_without_child_automation")
 
+    def test_quota_pause_resume_arm_spans_pinned(self) -> None:
+        self._assert_scenario("quota_pause_resume_arm")
+
     def test_site_mapping_is_explicit_and_region_scoped(self) -> None:
         expected_sites = {
             "routine_blocker_with_another_pick": {"blocker_recovery", "self_heal_integration", "continue_loop"},
@@ -271,6 +420,8 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
             "user_only_blocker": {"blocker_recovery"},
             "missing_parent_carrier_capability": {"step_zero", "blocker_recovery", "cycle_gate"},
             "held_work_stays_out_of_selection": {"held_filter", "d1_execute", "d2_author", "needs_operator_carve_out", "pre_step"},
+            "occupied_integrity_defer_retention": {"quota_defer", "rate_pressure", "defer_retention", "queue_head", "scheduler_writers", "execution_queue"},
+            "quota_pause_resume_arm": {"authoring_resume_arm", "execution_resume_arm", "unblock_resume_arm", "survey_discharge", "pending_dispatch_reader", "pending_dispatch_field", "child_rearm_writers", "authoring_closing_park", "execution_closing_park", "unblock_closing_park"},
         }
         self.assertEqual({name: set(row["sites"]) for name, row in SCENARIOS.items()}, expected_sites)
         for name in SCENARIOS:
@@ -288,6 +439,14 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
         # the certification arm sends a needs-operator refusal to held, not to needs-recert
         certification = bullet(SURVEY_ARMS, "- Certification:")
         self.assertIn("marks the plan held, not needs-recert", certification)
+
+    def test_occupied_quota_and_rate_defers_retain_queue_targets(self) -> None:
+        self._assert_scenario("occupied_integrity_defer_retention")
+        self.assertIn("occupied execution park follows the retention rule below", QUOTA_DECISION)
+        self.assertIn("if occupied, use the rule below", RATE_PRESSURE)
+        self.assertIn("scheduler-turn targeted append", SCHEDULER_WRITERS)
+        self.assertIn("latest queue value it observed", STATE_CARRY_FORWARD)
+        self.assertIn("A two-second timeout", STATE_CARRY_FORWARD)
 
     def test_missing_parent_carrier_capability_recovers_into_independent_lane_decision(self) -> None:
         self.assertIn("turn-start carrier re-arm", STEP_ZERO)

@@ -347,33 +347,59 @@ def _daily_log_files(logs_dir: Path, warnings: list):
 
 def _scan_logs(logs_dir: Path, last_file: str, warnings: list):
     """Mine every daily log file whose day is strictly after the watermark
-    file's day. The watermark advances only to the newest COMPLETE UTC day
-    among them: today's partially grown file is mined now but never recorded
-    as fully processed, so the next run re-mines it in full and aggregates
-    its later appended tail. Returns (file_day_pairs, new_last_file) where
-    file_day_pairs is a list of (day, [line_dict_or_None]) in file order."""
+    file's day, streaming: each line is parsed, histogrammed in place, and
+    released before the next line is read, so peak memory is the per-line
+    parse plus the accumulated per-day histograms of distinct event
+    strings; no day's file content or parsed line objects is ever held in
+    full (the retained whole-corpus shape held every unprocessed day fully
+    parsed and breached the 1 GiB process ceiling on a multi-hundred-MB
+    day; witness incident 2026-11-25T19:07Z, the audit lane's
+    deterministic soft failure). The watermark advances only to the newest
+    COMPLETE UTC day among them: today's partially grown file is mined now
+    but never recorded as fully processed, so the next run re-mines it in
+    full and aggregates its later appended tail. Returns (daily_events,
+    new_last_file, log_lines, log_files): daily_events is the
+    noise-filtered per-day histogram map, the shape counts.json's
+    daily_events field holds, folded into this scan so the raw line dicts
+    are never retained; log_lines counts every non-blank line, noise and
+    unparseable included, matching the old whole-corpus shape's count.
+    Accepted divergence from that shape: line iteration uses universal
+    newlines (LF, CR, CRLF), a narrower splitter than str.splitlines,
+    which also cut VT, FF, NEL, and U+2028/U+2029 separators; a physical
+    line containing those is counted once with its real event instead of
+    as unparseable fragments."""
     today = _utcnow().strftime("%Y-%m-%d")
     last_day = last_file[LOG_DAY_START:LOG_DAY_END] if len(last_file) >= LOG_DAY_END else ""
-    processed = []
+    daily = {}
     new_last = last_file or ""
+    log_lines = 0
+    log_files = 0
     for path in _daily_log_files(logs_dir, warnings):
         day = path.name[LOG_DAY_START:LOG_DAY_END]
         if last_day and day <= last_day:
             continue
-        lines = []
-        text = path.read_text(encoding="utf-8", errors="replace")
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                lines.append(json.loads(stripped))
-            except json.JSONDecodeError:
-                lines.append(None)
-        processed.append((day, lines))
+        bucket = daily.setdefault(day, Counter())
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                log_lines += 1
+                try:
+                    parsed = json.loads(stripped)
+                except json.JSONDecodeError:
+                    parsed = None
+                if parsed is None:
+                    event = UNPARSEABLE_EVENT_CLASS
+                else:
+                    event = str(parsed.get("event", UNPARSEABLE_EVENT_CLASS))
+                if _is_noise(event):
+                    continue
+                bucket[event] += 1
+        log_files += 1
         if day < today:
             new_last = path.name
-    return processed, new_last
+    return {day: dict(sorted(bucket.items())) for day, bucket in sorted(daily.items())}, new_last, log_lines, log_files
 
 
 def _aggregate_tools(rows) -> dict:
@@ -398,23 +424,6 @@ def _aggregate_tools(rows) -> dict:
             "message_classes": dict(sorted(entry["message_classes"].items())),
         }
     return out
-
-
-def _aggregate_logs(file_day_pairs) -> dict:
-    """Noise-filtered per-day histograms. The noise filter runs before any
-    counting, so noise lines never reach the histogram."""
-    daily = {}
-    for day, lines in file_day_pairs:
-        bucket = daily.setdefault(day, Counter())
-        for line in lines:
-            if line is None:
-                event = UNPARSEABLE_EVENT_CLASS
-            else:
-                event = str(line.get("event", UNPARSEABLE_EVENT_CLASS))
-            if _is_noise(event):
-                continue
-            bucket[event] += 1
-    return {day: dict(sorted(bucket.items())) for day, bucket in sorted(daily.items())}
 
 
 def _aggregate_provider_codes(rows) -> dict:
@@ -537,16 +546,14 @@ def run_audit(db: Path, logs_dir: Path, out_dir: Path, since: str, cadence_days:
 
     tu_rows = _scan_tool_usage(db, since_dt, tu_floor, warnings)
     si_rows = _scan_session_input(db, since_dt, si_floor, warnings)
-    file_day_pairs, new_last_file = _scan_logs(
+    daily_events, new_last_file, log_lines, log_files = _scan_logs(
         logs_dir, logs_wm.get("last_file") or "", warnings
     )
 
     tools = _aggregate_tools(tu_rows)
-    daily_events = _aggregate_logs(file_day_pairs)
     provider_codes = _aggregate_provider_codes(tu_rows)
     candidates = _correction_candidates(si_rows)
 
-    log_lines = sum(len(lines) for _day, lines in file_day_pairs)
     completed = _utcnow()
     next_due = completed + timedelta(days=cadence_days)
 
@@ -573,7 +580,7 @@ def run_audit(db: Path, logs_dir: Path, out_dir: Path, since: str, cadence_days:
         "rows_processed": {
             "tool_usage": len(tu_rows),
             "session_input": len(si_rows),
-            "log_files": len(file_day_pairs),
+            "log_files": log_files,
             "log_lines": log_lines,
         },
         "watermarks": watermarks,

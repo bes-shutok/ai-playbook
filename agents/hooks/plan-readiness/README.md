@@ -76,7 +76,8 @@ it rather than re-implementing its conditions.
 
 ## Verdict representation
 
-The check reads the latest round file `*-plan-review-<slug>-r<N>.md` under
+The check reads the latest round file
+`*-plan-review-<slug>[-p<8-lowercase-hex>]-r<N>.md` under
 `{reviews_dir}`. The LAST `ready=yes` or `ready=no` token in the file decides.
 A review record is a plain markdown file; there is no sidecar, digest, or seal.
 

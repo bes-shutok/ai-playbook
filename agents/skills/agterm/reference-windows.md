@@ -44,7 +44,7 @@
   `off` are idempotent and only `toggle` (the default) flips. Both positionals are optional and a window
   address is always a hex UUID prefix or `active`, so `window minimize on` is understood as the active
   window. The window must be open, and a window in NATIVE FULL SCREEN is rejected
-  (`cannot minimize a full-screen window — window.fullscreen it first`) because AppKit no-ops miniaturize
+  (`cannot minimize a full-screen window; window.fullscreen it first`) because AppKit no-ops miniaturize
   there. Restoring puts the window back on screen without making it key, use `window select` to restore
   and raise in one step. This
   is the control half of ⌘M, the yellow traffic-light button, and the Minimize title-bar double-click

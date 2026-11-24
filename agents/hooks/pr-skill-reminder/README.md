@@ -2,8 +2,8 @@
 
 A Claude-only `UserPromptSubmit` hook. When the user prompt references a
 GitHub pull request, the hook injects a reminder to decide which code-review
-skill applies — `doing-code-review` for active review, `receiving-review`
-for passive review — before responding. The hook never blocks the prompt and
+skill applies (`doing-code-review` for active review, `receiving-review`
+for passive review) before responding. The hook never blocks the prompt and
 exits 0 unconditionally.
 
 ## Behavior

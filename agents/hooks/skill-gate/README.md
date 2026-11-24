@@ -233,7 +233,7 @@ The agy host `~/.gemini/antigravity-cli/hooks.json` ships `timeout: 10`; the
 have a wired doctor check for the host timeout field, so the value is
 HAND-SYNCED at install time against this recipe.
 
-### Consult-path load measurement — incident regime NOT reached (2026-11-09; note arm, plan 2026-11-09-hook-timeout-recurrence-diagnostic)
+### Consult-path load measurement: incident regime NOT reached (2026-11-09; note arm, plan 2026-11-09-hook-timeout-recurrence-diagnostic)
 
 Measured disposition, NOT an accepted-cost record: the profiling run did not
 reach the incident regime, so no stage verdict is drawn and no cost is priced
@@ -244,7 +244,7 @@ clean-sample floor of 20 met everywhere, keying branch uniformly `empty`, zero
 degraded samples), the worse run (loaded repeat 0) measured loaded end-to-end
 p95/max of 1.464 s / 2.033 s (allow) and 1.865 s / 2.223 s (block). The run's
 all-sample loaded max, 2.223 s (block), sits below half the 10 s per-hook host
-timeout — the 5.0 s incident-regime threshold — so the regime was NOT reached
+timeout (the 5.0 s incident-regime threshold), so the regime was NOT reached
 and no stage verdict is drawn from this run. The block-class emission-off
 spot-check measured p95 0.823 s beside the emission-on block p95 1.865 s;
 repeat-to-repeat variance at matched ambient load is of the same order, so the

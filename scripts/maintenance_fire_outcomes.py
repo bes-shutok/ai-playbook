@@ -65,6 +65,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+from scheduler_state_lock import StateWriteLockTimeout, scheduler_state_write_lock
+
 NOTE_PREFIX = "one-shot-fire-outcome|"
 CORRECTION_PREFIX = "fire-outcome-correction|"
 TERMINAL_OUTCOMES = frozenset({"succeeded", "failed"})
@@ -1022,27 +1024,38 @@ def _atomic_write(path, payload_bytes):
 
 
 def _targeted_notes_edit(state_path, mutate):
-    """One targeted notes[] edit under the existing writer rule: read,
-    decide, re-read immediately before the atomic replace, retry once on
-    drift, and report a second drift as a recorded loss without writing.
+    """One targeted notes[] edit under the shared state-write lock: acquire,
+    read, decide, re-read immediately before replace, and retry once on drift.
+    On lock timeout, report unknown without writing.
 
     ``mutate(state_dict) -> (new_notes, outcome_dict) | None`` returns the
     new notes array and the outcome to report, or None when the decision is
     a no-op under the freshly read state (idempotent reuse, conflicting
     data, absent target).
     """
-    for _attempt in (0, 1):
-        raw, state = _load_state(state_path)
-        decision = mutate(state)
-        if decision is None:
-            return None
-        new_notes, outcome = decision
-        fresh_raw, _ = _load_state(state_path)
-        if fresh_raw != raw:
-            continue  # drift: retry the whole decision against fresh bytes
-        payload = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
-        _atomic_write(state_path, payload.encode("utf-8"))
-        return outcome
+    try:
+        with scheduler_state_write_lock(
+            state_path, operation="fire-outcome-notes"
+        ):
+            for _attempt in (0, 1):
+                raw, state = _load_state(state_path)
+                decision = mutate(state)
+                if decision is None:
+                    return None
+                new_notes, outcome = decision
+                fresh_raw, _ = _load_state(state_path)
+                if fresh_raw != raw:
+                    continue  # retry against fresh bytes while still locked
+                payload = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
+                _atomic_write(state_path, payload.encode("utf-8"))
+                return outcome
+    except StateWriteLockTimeout as exc:
+        return {
+            "status": "unknown",
+            "reason": "state-write-lock-timeout",
+            "wait_seconds": exc.timeout,
+            "last_recorded_lock_metadata": exc.owner,
+        }
     return {
         "status": "unknown",
         "reason": "state-drift-unresolved",

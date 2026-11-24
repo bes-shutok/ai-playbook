@@ -1,9 +1,6 @@
 ---
 asked: 2026-11-23
 for:
-  - docs/history/prompts/plan/2026-11-23-lessons-corpus-consumption-pipeline.md
-  - docs/history/backlog/2026-11-23-lessons-corpus-past-whole-read-cap.md
-  - docs/history/backlog/2026-11-23-lessons-recall-unwired-in-fleet-runtime.md
 answer: "Row fixes now, redesign later (Recommended): hold the consumption redesign for a later session; the reading-path choice below stays open until then."
 ---
 # Question: How should agents read the oversized lessons corpus now that it no longer fits a single read?
@@ -45,3 +42,4 @@ The standard pre-pick vetting cleared the entry: the fix is a consumption design
 - era split: dividing the corpus into per-era files behind a numbered index.
 - locator recipe: a documented recipe naming how to locate and read a specific lesson without a whole-file read.
 - recurrence count: the number of backlog rows and plans under docs/history that name a surface within 60 days; 3 or more is the repository's recurrence trigger.
+- Pruned for-list members on 2026-11-24 (plan task 3): docs/history/prompts/plan/2026-11-23-lessons-corpus-consumption-pipeline.md, docs/history/backlog/2026-11-23-lessons-corpus-past-whole-read-cap.md, docs/history/backlog/2026-11-23-lessons-recall-unwired-in-fleet-runtime.md.

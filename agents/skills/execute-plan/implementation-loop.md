@@ -89,9 +89,9 @@ Launch exactly one host-native worker for the current task using the **Implement
 
 The worker implements only the active task, returns its structured status and evidence, and writes its append-only log before returning. The parent verifies fresh command output, selected tests, changed paths against the task scope, and coverage for every implement-owned acceptance criterion. `Commit:` and other landing actions stay parent-owned.
 
-**Pre-prompt scope record:** before dispatch, the parent records the plan digest and the task's `Files:` paths in the session manifest, so a later check can compare the changed paths with the declared scope.
+**Pre-prompt scope record:** before dispatch, the parent records the plan digest, the task's `Files:` paths, and the task's launch digest derived with `scripts/plan_task_span.py --spans-only` in the session manifest, so a later check can compare the changed paths with the declared scope and the recomputed task-scope digest with the recorded launch digest.
 
-After any task launches, Step 1.3 changes only that task's checkboxes in the plan, then recomputes its task-scope digest with the helper and requires equality with the recorded launch digest before the light boundary; mismatch stops without accepting the task.
+After any task launches, Step 1.3 recomputes that task's task-scope digest with `scripts/plan_task_span.py --spans-only` (its `task-span` sha256 line is the re-derivation target the recorded launch digest is checked against) and requires equality with the recorded launch digest before the light boundary and before changing that task's checkboxes in the plan; mismatch stops without accepting the task.
 
 **Inline fallback:** Use inline work only when native delegation is unavailable before launch or a timed-out worker is verified terminal. If liveness is unknown, do not edit task paths or launch a duplicate; stop for operator disposition.
 
@@ -117,7 +117,7 @@ Runs between Step 1.2 exit verification and Step 1.3 checkbox marking so review 
 
 ### Step 1.3: Mark plan progress
 
-After verification passes, apply **Plan-file edits (skill-gate)**, then use preserve-task mode before updating the plan file: change every completed `- [ ]` to `- [x]` for **that task's clauses only**. A verification checkbox is ticked only with its receipt recorded (command plus head) beside the tick, matching how stack evidence already binds task evidence to a commit SHA. Recompute and verify the recorded `task_scope_digest` before the light boundary. An admitted exception is complete only when its named `completion evidence` exists.
+After verification passes, apply **Plan-file edits (skill-gate)**, then use preserve-task mode before updating the plan file: first recompute the task's task-scope digest with `scripts/plan_task_span.py --spans-only` and require equality with the launch digest the pre-prompt scope record recorded (its `task-span` sha256 line is the derivation of record); mismatch stops without accepting the task. After the equality holds, change every completed `- [ ]` to `- [x]` for **that task's clauses only**. A verification checkbox is ticked with its receipt recorded in the boundary's durable records (the implement log's commands and head, the `task_boundary:` manifest row), never as plan-body text beside the tick, per lesson 486's convention of record. An admitted exception is complete only when its named `completion evidence` exists.
 
 **Never** bulk-update checkboxes across tasks (`replace_all`, scripted sweep, or marking Tasks 1, N in one edit). Incomplete tasks must keep `- [ ]` until their own Step 1.4 succeeds.
 

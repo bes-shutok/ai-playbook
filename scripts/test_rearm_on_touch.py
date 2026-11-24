@@ -226,6 +226,57 @@ def test_class_ghost_pending_does_not_suppress_darkness(tmp_path):
     assert verdict["bookkeeping"] is None
 
 
+def test_pause_record_note_surfaced_beside_verdict(tmp_path):
+    """[class: REPOSITORY_TEST] A notes[] entry carrying the structured
+    `parent-paused-empty-queue|` prefix without a disposition suffix surfaces
+    the deliberate-pause note beside the verdict (no new verdict class, the
+    existing vocabulary unchanged); a dispositioned pause record and a plain
+    absent parent surface no such note."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    pause_record_text = (
+        "parent-paused-empty-queue|automation_id=parent-live-1|queue_depths=0,0"
+    )
+    paused = [{"at": iso_z(now - timedelta(hours=3)),
+               "note": pause_record_text}]
+    write_state(tmp_path, parent_automation_id="parent-live-1",
+                parent_absent_since=iso_z(now - timedelta(hours=3)),
+                notes=paused)
+
+    proc = run_check(root)
+
+    assert proc.returncode == 0
+    verdict = parse_verdict(proc)
+    assert verdict["class"] == "darkness-rearm-required"
+    assert verdict["rearm_required"] is True
+    assert any("parent-paused-empty-queue" in n for n in verdict["notes"])
+    assert any("deliberate pause" in n for n in verdict["notes"])
+
+    # A dispositioned pause record (the consuming re-arm recorded its suffix)
+    # is consumed: no deliberate-pause note.
+    dispositioned_dir = tmp_path / "dispositioned"
+    dispositioned = [{"at": iso_z(now - timedelta(hours=3)),
+                      "note": pause_record_text + "|disposition=deleted"}]
+    write_state(dispositioned_dir, parent_automation_id="parent-live-1",
+                parent_absent_since=iso_z(now - timedelta(hours=3)),
+                notes=dispositioned)
+    proc_done = run_check(str(dispositioned_dir))
+    assert proc_done.returncode == 0
+    verdict_done = parse_verdict(proc_done)
+    assert verdict_done["class"] == "darkness-rearm-required"
+    assert not any("parent-paused-empty-queue" in n for n in verdict_done["notes"])
+
+    # A plain absent parent (no pause record): no note at all.
+    plain_dir = tmp_path / "plain"
+    write_state(plain_dir, parent_automation_id="parent-live-1",
+                parent_absent_since=iso_z(now - timedelta(hours=3)))
+    proc_plain = run_check(str(plain_dir))
+    assert proc_plain.returncode == 0
+    verdict_plain = parse_verdict(proc_plain)
+    assert verdict_plain["class"] == "darkness-rearm-required"
+    assert verdict_plain["notes"] == []
+
+
 def test_class_fresh_absence_listing_required(tmp_path):
     """[class: REPOSITORY_TEST] Absent parent, no live pending child, and
     parent_absent_since younger than one cadence period: class
@@ -683,7 +734,14 @@ def test_bookkeeping_edit_atomic_no_other_field(tmp_path, monkeypatch, capsys):
     assert src != dst
     assert os.path.dirname(src) == os.path.dirname(dst)
     assert not os.path.exists(src), "temp file survived the replace"
-    assert sorted(p.name for p in state.parent.iterdir()) == [state.name], "leftover files"
+    assert sorted(p.name for p in state.parent.iterdir()) == sorted(
+        [state.name, "scheduler-state.lock"]
+    ), "unexpected state-write files"
+    lock_metadata = json.loads(
+        (state.parent / "scheduler-state.lock").read_text(encoding="utf-8")
+    )
+    assert lock_metadata["status"] == "released"
+    assert lock_metadata["operation"] == "rearm-on-touch-listing-edit"
     # Only the named fields changed; every other line is byte-identical.
     raw_after = state.read_text(encoding="utf-8")
     expected = with_field_value(raw_before, "parent_automation_id", '"parent-B"')
@@ -700,6 +758,48 @@ def test_bookkeeping_edit_atomic_no_other_field(tmp_path, monkeypatch, capsys):
         "parent_automation_id", "parent_absent_since", "rearm_note"
     }
     assert verdict["class"] == "parent-ok"
+
+
+def test_bookkeeping_lock_timeout_refuses_without_writing(tmp_path, monkeypatch):
+    state = write_state(tmp_path, parent_automation_id="parent-A")
+    before = state.read_bytes()
+
+    def refuse(*args, **kwargs):
+        raise rearm_on_touch.StateWriteLockTimeout(
+            tmp_path / "scheduler-state.lock",
+            2.0,
+            {"pid": 4321, "operation": "peer-edit", "started_at": "now"},
+        )
+
+    monkeypatch.setattr(rearm_on_touch, "scheduler_state_write_lock", refuse)
+    with pytest.raises(
+        rearm_on_touch.RearmError,
+        match="last-recorded metadata pid=4321, operation=peer-edit",
+    ):
+        rearm_on_touch.apply_bookkeeping(state, {"parent_automation_id": "parent-B"})
+    assert state.read_bytes() == before
+
+
+def test_listing_lock_timeout_refuses_without_writing(tmp_path, monkeypatch):
+    state = write_state(tmp_path, parent_automation_id="parent-A")
+    before = state.read_bytes()
+
+    def refuse(*args, **kwargs):
+        raise rearm_on_touch.StateWriteLockTimeout(
+            tmp_path / "scheduler-state.lock",
+            2.0,
+            {"pid": 4321, "operation": "peer-edit", "started_at": "now"},
+        )
+
+    monkeypatch.setattr(rearm_on_touch, "scheduler_state_write_lock", refuse)
+    with pytest.raises(
+        rearm_on_touch.RearmError,
+        match="last-recorded metadata pid=4321, operation=peer-edit",
+    ):
+        rearm_on_touch.classify_with_listing(
+            {}, state, [], str(tmp_path), datetime.now(timezone.utc), False, []
+        )
+    assert state.read_bytes() == before
 
 
 def test_pre_field_state_file_self_heals_structural_insert(tmp_path):

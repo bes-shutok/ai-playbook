@@ -50,6 +50,7 @@ Two legs.
 - The plan's review log (docs/tmp/execute-plan/automation-run-terminal-outcome-contradicts-session-store/review-log.md on the branch): two five-lens waves dead pre-report ~07:0x, concurrency hypothesis recorded there is corrected by this row.
 - Host memory diagnostics (zcode-cli memory-diagnostics, 06:45 instance): 13 live sessions, state budget-exceeded, heap Used climbing ~30 MB per 15 s sample before GC.
 - Live surfaces at the digest: the four agent memory-index MEMORY.md files absent on this host; the store the only large member.
+- 2026-11-25 (friction-audit delta, review-window evidence for 2027-02-21): the guard's first breach under real audit load. `friction_audit_quant.py`'s log-mining phase over the 24-day app-log delta (dir 660 MB; single day up to 98 MB) killed at 1351 MiB group RSS vs the 1024 MiB cap (incident line 2026-11-25T19:14:45+0000, `.ai-playbook/memory-guard/incidents.jsonl`); the store pass completed and advanced its watermarks, the log phase cannot complete under the default cap (deterministic, delta-sized). Operator ack (`~/.ai-playbook/memory-guard-acks.json` + `--operator-ack`, hard 4 GiB ceiling) or a bounded log-mining mode owed. Caught as designed: kill plus incident record, no silent overrun.
 
 ## Acceptance
 

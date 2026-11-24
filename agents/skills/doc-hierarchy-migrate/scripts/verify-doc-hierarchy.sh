@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# verify-doc-hierarchy.sh — migration gates for doc-hierarchy-migrate
+# verify-doc-hierarchy.sh: migration gates for doc-hierarchy-migrate
 # Usage: verify-doc-hierarchy.sh [step2|step3|step4|step5|step6|audit|full|self-test|stale-bootstrap-test]
 # Note: step6 and full are aliases (both run gate_step6); prefer full in skill docs.
 # Env: REPO_ROOT (default .), REQUIRE_CALLER_CATALOG (0|1), CLASSIFIED_COMPANY_GUIDELINES (0|1)
@@ -43,7 +43,7 @@ if [ "$PHASE" != self-test ] && [ "$PHASE" != stale-bootstrap-test ] && [ "${VER
 fi
 
 if [ "$PHASE" != self-test ] && [ "$PHASE" != stale-bootstrap-test ] && [ ! -d docs ]; then
-  echo "FATAL: REPO_ROOT has no docs/ directory — likely not a service repo ($REPO_TOP)" >&2
+  echo "FATAL: REPO_ROOT has no docs/ directory, likely not a service repo ($REPO_TOP)" >&2
   exit 2
 fi
 
@@ -182,7 +182,7 @@ validate_opening_toml_facts() {
 }
 
 gate_step5_runtime() {
-  echo "=== Step 5 gate (local runtime — run bootstrap after Step 5b) ==="
+  echo "=== Step 5 gate (local runtime: run bootstrap after Step 5b) ==="
   test -f .ai-playbook/facts.md || fail ".ai-playbook/facts.md missing (complete Step 5b + bootstrap-ai-playbook)"
   git check-ignore -q .ai-playbook/ 2>/dev/null || fail ".ai-playbook/ not gitignored"
   git check-ignore -q .ai-playbook/facts.md 2>/dev/null || fail ".ai-playbook/facts.md not gitignored"
@@ -308,10 +308,10 @@ bootstrap_fixture_expected_mini() {
 
 ## Documentation Hierarchy
 
-- **Start here:** `docs/README.md` (Layer 1 — concise service overview; not a file catalog).
+- **Start here:** `docs/README.md` (Layer 1: concise service overview; not a file catalog).
 - **Facts / guidelines:** `repo_facts_rel` → `.ai-playbook/facts.md` (gitignored repo agent runtime); `project_guidelines_rel` → `docs/maintenance/project-guidelines.md`.
-- **Shared knowledge:** `docs/architecture/`, `docs/maintenance/` (Layer 2) — update in the same PR/session when behavior, contracts, integrations, or ops change; see `docs/maintenance/project-guidelines.md` Documentation Hierarchy section.
-- **Historical context:** `docs/history/` (Layer 3) — reference only; active plans under `docs/history/plans/`, archives under `docs/history/plans/completed/`.
+- **Shared knowledge:** `docs/architecture/`, `docs/maintenance/` (Layer 2), update in the same PR/session when behavior, contracts, integrations, or ops change; see `docs/maintenance/project-guidelines.md` Documentation Hierarchy section.
+- **Historical context:** `docs/history/` (Layer 3), reference only; active plans under `docs/history/plans/`, archives under `docs/history/plans/completed/`.
 - **LLM-only:** `docs/tmp/` at root; gitignored `.ai-playbook/reviews/`, not canonical human Layer 2.
 - **Wire catalogs (Layer 2):** `docs/maintenance/api-reference.md` when the service exposes HTTP APIs; other wire contracts under `docs/maintenance/` (BFF, sync, admin FE shapes). Do not recreate a separate examples tree or per-endpoint files under `maintenance/`; use `maintenance/api-reference.md` for caller samples.
 - **Doc path resolution:** Other skills resolve `{plans_dir}`, `{reviews_dir}`, `{tmp_dir}`, `{backlog_dir}`, `{proposals_dir}`, `{rfcs_dir}`, `{caller_catalog}` from `.ai-playbook/facts.md` TOML (via `using-skills` Step 0) and project guidelines, not from hardcoded skill defaults.
@@ -330,7 +330,7 @@ bootstrap_version = "1"
 
 ## Related Jira tasks
 
-- FIXTURE-1 — self-test fixture ledger entry
+- FIXTURE-1: self-test fixture ledger entry
 EOF
   cat > "$root/docs/README.md" <<'EOF'
 # fixture-service
@@ -501,7 +501,7 @@ bootstrap_version = "1"
 
 ## Related Jira tasks
 
-- STALE-1 — prose below opening fence must survive refresh
+- STALE-1: prose below opening fence must survive refresh
 
 ## Inline code fence edge case
 
@@ -763,7 +763,7 @@ gate_self_test() {
   local committed_facts_work instructions_repo out_guard
   committed_facts_work="$SELF_TEST_TMP_ROOT/committed-maintenance-facts"
   prepare_self_test_worktree "$committed_facts_work" expected || return 1
-  echo '# Legacy committed facts (fixture — should fail step5)' > "$committed_facts_work/docs/maintenance/facts.md"
+  echo '# Legacy committed facts (fixture: should fail step5)' > "$committed_facts_work/docs/maintenance/facts.md"
   git -C "$committed_facts_work" add -f docs/maintenance/facts.md 2>/dev/null
   commit_self_test_worktree "$committed_facts_work" "add committed docs/maintenance/facts.md" || return 1
   if out=$(REPO_ROOT="$committed_facts_work" "$script_dir/verify-doc-hierarchy.sh" step5 2>&1); then
@@ -776,7 +776,7 @@ gate_self_test() {
 
   root_facts_work="$SELF_TEST_TMP_ROOT/committed-root-facts"
   prepare_self_test_worktree "$root_facts_work" expected || return 1
-  echo '# Legacy root facts (fixture — should fail step5-committed)' > "$root_facts_work/docs/facts.md"
+  echo '# Legacy root facts (fixture: should fail step5-committed)' > "$root_facts_work/docs/facts.md"
   git -C "$root_facts_work" add -f docs/facts.md 2>/dev/null
   commit_self_test_worktree "$root_facts_work" "add committed docs/facts.md" || return 1
   if out=$(REPO_ROOT="$root_facts_work" "$script_dir/verify-doc-hierarchy.sh" step5-committed 2>&1); then
