@@ -6,10 +6,8 @@
 # further loop-consumed names join by one-line manifest edits.
 # The ten currently-deployed symlinks among the loop-consumed set:
 harness_detection.py
-friction_audit_quant.py
 tool_runtime_stats.py
 test_harness_detection.py
-test_friction_audit_quant.py
 test_tool_runtime_stats.py
 plan_readiness.py
 quota_window_probe.py

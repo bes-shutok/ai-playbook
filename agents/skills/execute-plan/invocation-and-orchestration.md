@@ -116,7 +116,7 @@ Do not start Phase 1 until execute-plan is chosen (invocation signal or gate opt
 
 | Anti-pattern | Why it violates the skill |
 |--------------|---------------------------|
-| Skip Phase 0 and start Phase 1 immediately | Complete setup for the resolved placement: create/adopt a worktree; skipping it leaves placement unverified |
+| Skip Phase 0 and start Phase 1 immediately | Complete setup for the resolved placement: create/adopt a worktree under the worktrees resolution, or record the primary checkout's task-branch claim under the primary resolution; skipping it leaves placement unverified |
 | Show three-way gate when message contains `execute` + plan path | `execute docs/.../plans/foo.md` is shorthand invocation, not path-only |
 | Show three-way gate when message contains `execute plan` + plan path | `execute plan docs/.../foo.md` is invocation + argument, not path-only |
 | Show three-way gate when execute-plan skill is attached or `/execute-plan` was used | Skill attachment and slash invocation already mean execute-plan; the gate is only for bare plan-path references |

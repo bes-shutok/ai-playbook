@@ -41,3 +41,18 @@ dispatchable again (class record:
 - Joint introduction: both sentences first appear in the same landing commit of the 2026-11-22 model change (verified with a pickaxe search over both paths; both counts 1 at the tip).
 - The same night's landed practice: origin rows standing as covered-pending-execution with dispatch entries pruned (the scheduler state file's 2026-11-20 and 2026-11-22 turn notes).
 - The selection machinery's dependency: the authoring covered/gone gate and the pre-provision actionability probe read standing origin rows and plans-root coverage.
+
+## Second witness (2026-11-29, execution pick)
+
+The alignment still stands unlanded and the conflict re-fired on the plans lane's own product: the
+lessons-corpus scoping plan's authoring child pruned the plan's origin row at its authoring landing
+(ea59a47e7, "riders deleted the origin row and the dispatch entry") although the plan's own
+Disposition assigns the row deletion to the execution landing ("the exec lane closes the row in the
+archive commit"). The dead row left the plan header's `Cause evidence:` token unresolvable, so the
+exec pick's certification oracle refused `needs-operator: Cause evidence ... does not resolve` and
+held the plan at survey time; the 05:00 WET exec carrier repaired the drift by restoring the row
+verbatim from git history on the run branch (commit 64a816f0e) to keep the certified plan bytes
+untouched, with the row's real deletion now riding the run's own archive commit as the plan orders.
+Sharper consequence versus the first witness: beyond the covered-state reads, the premature deletion
+now breaks the plan header's evidence tokens and converts the next dispatchable plan into a
+needs-operator hold at pick time.

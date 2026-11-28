@@ -110,7 +110,7 @@ class ActivePlanReferralContractTest(unittest.TestCase):
             "reviewed task-scope change",
             "reviewed task `files:` widening",
             "plans skill's active-plan referral placement",
-            "in the existing run and worktree",
+            "in the existing run and its recorded placement",
             "before the next task claim",
             "terminal result",
         ):

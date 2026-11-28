@@ -2,6 +2,7 @@
 """Behavior tests for scripts/cause_check.py (seen, answered, held, lint-question, digest, lean-check)."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -351,7 +352,7 @@ class DigestTests(TempRepoCase):
     def test_digest_prints_open_questions_only(self):
         asked = (date.today() - timedelta(days=5)).isoformat()
         self.write("open.md", GOOD.replace("asked: 2026-11-22", "asked: " + asked))
-        self.write("done.md", GOOD.replace('answer: ""', 'answer: "yes"'))
+        self.write("answered/done.md", GOOD.replace('answer: ""', 'answer: "yes"'))
         proc = run("digest", "--repo", str(self.repo.root))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Should agents ask before they add a new rule?", proc.stdout)
@@ -365,6 +366,206 @@ class DigestTests(TempRepoCase):
         proc = run("digest", "--repo", str(self.repo.root))
         self.assertEqual(proc.returncode, 0)
         self.assertIn("no open questions", proc.stdout)
+
+
+class ResidueAndDualFolderTests(TempRepoCase):
+    """The answered-residue digest view and question lookups that resolve both folders."""
+
+    def write(self, rel, text):
+        path = self.repo.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def digest(self):
+        return run("digest", "--repo", str(self.repo.root))
+
+    def answered(self, path=PLAN):
+        return run("answered", "--repo", str(self.repo.root), path)
+
+    def test_digest_lists_answered_file_in_open_folder_as_residue(self):
+        self.write(QDIR + "/done.md", question('"yes"'))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("answered residue", proc.stdout)
+        self.assertIn(QDIR + "/done.md", proc.stdout)
+        self.assertNotIn("Keep it?", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_residue_omits_a_file_after_its_move_to_the_answered_folder(self):
+        self.write(QDIR + "/done.md", question('"yes"'))
+        standing = self.digest()
+        self.assertIn("answered residue", standing.stdout)
+        self.write(QDIR + "/answered/.keep", "\n")
+        (self.repo.root / QDIR / "done.md").rename(self.repo.root / QDIR / "answered" / "done.md")
+        moved = self.digest()
+        self.assertEqual(moved.returncode, 0, moved.stderr)
+        self.assertNotIn("answered residue", moved.stdout)
+        self.assertNotIn("done.md", moved.stdout)
+        self.assertEqual(outcome(moved), "OUTCOME: pass")
+
+    def test_answered_lookup_resolves_a_file_in_the_answered_folder(self):
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_facts_key_questions_answered_dir_overrides_the_answered_folder(self):
+        self.write(
+            ".ai-playbook/facts.md",
+            "```toml\nquestions_answered_dir = \"" + QDIR + "/done\"\n```\n",
+        )
+        self.write(QDIR + "/done/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
+        digest = self.digest()
+        self.assertNotIn("answered residue", digest.stdout)
+        self.assertNotIn("moved.md", digest.stdout)
+
+    def test_facts_without_the_key_uses_the_default_answered_folder(self):
+        self.write(".ai-playbook/facts.md", "```toml\ntmp_dir = \"docs/tmp/\"\n```\n")
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("answered: yes", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_residue_stays_silent_about_an_unanswered_files_plan_path(self):
+        self.write(QDIR + "/open.md", question('""'))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("answered residue", proc.stdout)
+        self.assertNotIn(PLAN, proc.stdout)
+
+    def test_digest_stays_blind_free_when_the_key_names_the_open_folder(self):
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = \"" + QDIR + "\"\n```\n")
+        self.write(QDIR + "/open.md", question('""'))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("open.md", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_escaping_facts_key_is_ignored_and_the_default_folder_governs(self):
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = \"../outside\"\n```\n")
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_in_repo_ancestor_key_binds_and_is_scanned_for_questions(self):
+        # Verified acceptance shape of the guards: a value inside the repo that is not
+        # the open folder binds, so a top-level docs/*.md front-matter file enters
+        # lookups (reachable only by misconfiguration).
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = \"docs\"\n```\n")
+        self.write("docs/stray.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
+
+    def test_digest_partition_ignores_an_existing_ancestor_facts_key(self):
+        # An in-repo ancestor of the open folder that exists as a directory must
+        # not mask the open folder: the digest partition is folder membership,
+        # not a string prefix.
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = \"docs\"\n```\n")
+        self.write(QDIR + "/open.md", question('""'))
+        digest = self.digest()
+        self.assertEqual(digest.returncode, 0, digest.stderr)
+        self.assertIn("open.md", digest.stdout)
+        self.assertNotIn("no open questions", digest.stdout)
+
+    def test_unparseable_file_in_the_answered_folder_is_skipped(self):
+        # A file without front matter in the answered folder is not a question
+        # file: lookups skip it silently and the digest keeps the open view.
+        self.write(QDIR + "/answered/broken.md", "plain text with no front matter\n")
+        self.write(QDIR + "/open.md", question('""'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("answered: no", proc.stdout)
+        self.assertEqual(proc.stderr, "")
+        digest = self.digest()
+        self.assertEqual(digest.returncode, 0, digest.stderr)
+        self.assertIn("open.md", digest.stdout)
+        self.assertNotIn("broken.md", digest.stdout)
+
+    def test_non_canonical_facts_spelling_still_excludes_answered_residue(self):
+        self.write(
+            ".ai-playbook/facts.md",
+            "```toml\nquestions_answered_dir = \"docs/history//questions/answered\"\n```\n",
+        )
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        digest = self.digest()
+        self.assertEqual(digest.returncode, 0, digest.stderr)
+        self.assertNotIn("answered residue", digest.stdout)
+        self.assertNotIn("moved.md", digest.stdout)
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
+
+    def test_single_quoted_facts_key_binds(self):
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = '" + QDIR + "/kept'\n```\n")
+        self.write(QDIR + "/kept/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
+        digest = self.digest()
+        self.assertNotIn("answered residue", digest.stdout)
+
+    def test_same_answered_basename_in_both_folders_lists_only_the_open_copy(self):
+        self.write(QDIR + "/twin.md", question('"yes"'))
+        self.write(QDIR + "/answered/twin.md", question('"yes"'))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("answered residue: 1", proc.stdout)
+        self.assertIn(QDIR + "/twin.md", proc.stdout)
+        self.assertNotIn(QDIR + "/answered/twin.md", proc.stdout)
+
+    def test_placeholder_answer_in_the_answered_folder_is_omitted_but_held(self):
+        self.write(QDIR + "/answered/draft.md", question('""'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("answered: no", proc.stdout)
+        digest = self.digest()
+        self.assertNotIn("draft.md", digest.stdout)
+        self.assertNotIn("answered residue", digest.stdout)
+        held = run("held", "--repo", str(self.repo.root))
+        self.assertEqual(held.returncode, 0, held.stderr)
+        self.assertIn(PLAN, held.stdout)
+
+    def test_facts_key_outside_a_toml_fence_is_ignored(self):
+        self.write(".ai-playbook/facts.md", "questions_answered_dir = \"" + QDIR + "/elsewhere\"\n")
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("answered: yes", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_existing_escaping_key_is_rejected_and_the_default_governs(self):
+        sibling = self.repo.root.parent / (self.repo.root.name + "-out")
+        sibling.mkdir()
+        self.addCleanup(shutil.rmtree, sibling, True)
+        (sibling / "moved.md").write_text(question('"yes"'))
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = \"../answered-out\"\n```\n")
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("answered: yes", proc.stdout)
+
+    def test_nonexistent_in_repo_key_falls_back_to_the_default_folder(self):
+        self.write(".ai-playbook/facts.md", "```toml\nquestions_answered_dir = \"" + QDIR + "/missing\"\n```\n")
+        self.write(QDIR + "/answered/moved.md", question('"yes"'))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("answered: yes", proc.stdout)
+        digest = self.digest()
+        self.assertNotIn("answered residue", digest.stdout)
+
+    def test_norm_strips_wrapping_quotes_from_for_list_entries(self):
+        self.write(QDIR + "/answered/moved.md", question('"yes"', for_=("'" + PLAN + "'",)))
+        proc = self.answered()
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("answered: yes", proc.stdout)
 
 
 def plan_text(triggers="T1 yes, T2 no, T3 no, T4 no", resolution="lean", surface="scripts/foo.py, agents/skills/foo/SKILL.md",

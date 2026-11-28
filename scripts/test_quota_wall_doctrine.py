@@ -842,6 +842,14 @@ SANCTIONED_LANDING_SHAS = (
     # post-landing rider (the run manifest's closeout disposition,
     # precedent 35dbeea14).
     "f3b9023b86aaefb7bb35f734e6d5ac994a7f11ff",
+    # 5894df8c1 (context-safe-carrier-handoff-and-question-guard
+    # execution landing): rewrote D-18 (the no-dark-exit directive)
+    # while archiving the executed plan; its constant join was
+    # missed at landing. Sanctioned by the operator's interactive
+    # direction (2026-11-28, "self-heal to complete, use workarounds
+    # if needed") through the interactive operator-directed ad-hoc
+    # arm after the red blocked a peer parked execution landing.
+    "5894df8c177dda9078e829fe224784207238f431",
 )
 
 
@@ -1555,3 +1563,51 @@ def test_witness_committed_preamble_rewrite_is_rejected_in_fixture(tmp_path):
         )
         for finding in unjoined
     )
+
+
+# --- Work-conservation continuation duty: the wall leg's reset-anchored
+# --- successor pin (plan 2026-11-28-carrier-work-conservation-and-strand-death-recovery).
+
+# The duty's definition home: the authoring blueprint carries the
+# WORK-CONSERVATION CONTINUATION DUTY paragraph and the execution blueprint
+# defers by reference, so this pin reads the authoring file as its text
+# source.
+TEMPLATE_AUTHORING = REPO_ROOT / "agents" / "skills" / "maintenance" / "template-authoring.md"
+WORK_CONSERVATION_DUTY_MARKER = "WORK-CONSERVATION CONTINUATION DUTY"
+
+
+def _work_conservation_duty_paragraph() -> str:
+    """The WORK-CONSERVATION CONTINUATION DUTY paragraph from its home.
+
+    Its absence is the RED arm: the wall-leg pin refuses to evaluate while
+    the duty text is absent from the authoring blueprint.
+    """
+    text = TEMPLATE_AUTHORING.read_text(encoding="utf-8")
+    marker_at = text.find(WORK_CONSERVATION_DUTY_MARKER)
+    if marker_at == -1:
+        pytest.fail(
+            "WORK-CONSERVATION CONTINUATION DUTY paragraph absent from "
+            "agents/skills/maintenance/template-authoring.md"
+        )
+    start = text.rfind("\n", 0, marker_at) + 1
+    end = text.find("\n\n", start)
+    block = text[start:] if end == -1 else text[start:end]
+    assert block.startswith(WORK_CONSERVATION_DUTY_MARKER), (
+        "pin bound a non-definition occurrence of the duty marker, not the duty paragraph"
+    )
+    return block
+
+
+def test_work_conservation_wall_leg_pins_the_reset_anchored_successor():
+    block = _work_conservation_duty_paragraph()
+    # The wall leg writes both standing parks before the exit.
+    assert "quota-pause-resume" in block
+    assert "stop-before-exhaustion" in block
+    # The reset-plus-margin arming literals (the landed arming shape).
+    assert "reset_at_epoch plus the standing 10-minute arming margin" in block
+    assert "reset-anchored successor" in block
+    assert (
+        "agents/skills/maintenance/zcode-scheduling-primitives.md" in block
+    )
+    # The wall leg arms before the exit, never after it.
+    assert "before the exit" in block

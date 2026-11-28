@@ -45,7 +45,7 @@ Landing helper (override with `LAND_SQUASH_SCRIPT` for local testing):
 
 ## Where the run commits
 
-Agents never commit in the primary checkout. Every run, including a direct-to-base writer (an investigate entry, a backlog capture, a learn artifact, a plan checkpoint), works on its own branch in its own worktree and lands the same way. A run that started on the base branch in the primary checkout creates a task branch and a worktree before its first edit. A subagent or worker at its work boundary returns its learnings and issues to the parent session in its result. It edits no tracked corpus and commits nothing; the parent captures the learnings through `learn` and commits them.
+The run's placement resolves from the project facts' persisted `worktree_policy` key under the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`): under the worktrees resolution agents never commit in the primary checkout, and every run, including a direct-to-base writer (an investigate entry, a backlog capture, a learn artifact, a plan checkpoint), works on its own branch in its own worktree and lands the same way; under the primary resolution the primary checkout is the placement root on the run's task branch, one run holding it at a time. A run that started on the base branch in the primary checkout creates a task branch, and a worktree under the worktrees resolution, before its first edit. A subagent or worker at its work boundary returns its learnings and issues to the parent session in its result. It edits no tracked corpus and commits nothing; the parent captures the learnings through `learn` and commits them.
 
 ## Step 1: Run Learn
 
@@ -60,7 +60,7 @@ Invoke the `learn` skill. Learn may commit its own artifacts (skills-repo backlo
 
 ## Step 2: Commit on the task branch
 
-Run from the task worktree, never from the primary checkout.
+Run from the placement root the Project worktree policy resolves: the task worktree under the worktrees resolution, never the primary checkout; the primary checkout on the run's task branch under the primary resolution.
 
 1. Run `git status --short` (untracked included). List the paths this session created or changed.
 2. Stage by explicit path only. Never use a directory-wide add. Never stage a gitignored file (use `git rm --cached -- <path>` to untrack a force-tracked one). Never stage or commit another session's paths.
@@ -82,7 +82,7 @@ land_squash.sh land <task-branch> --test-cmd "<test command>" [--primary <path>]
 
 - Give the test command the repository's own required tests for the changed paths.
 - If the base branch moved, the primary checkout is dirty on a landed path, or the merge refuses, the helper releases the lock, rebases, tests again, and retries once. After the second failure it stops and reports the branch. Report that branch to the operator. Never force, never retry in a loop, and never edit in the primary checkout.
-- A failed run deletes its worktree and keeps its branch. Report the kept branch name and the reason.
+- A failed run deletes its worktree under the worktrees resolution only after the run's gitignored artifacts are transferred out and verified per the worktree-first standard's transfer-out step; when that transfer cannot be verified, the worktree remains alongside the kept branch. Report the kept branch name and the reason.
 - On `needs-operator: lean-check <plan> <measure>` (ask condition A5 of the `root-cause` skill), write or extend the surface's question file with the measured values in `## What I tried`, and run `lint-question` on it. Land that file alone on a `q/<slug>-<date>-<n>` branch through this helper, with a fresh `<n>` for each attempt (that branch carries no plan, so the lean check skips it). After the operator answers, switch the plan to `Resolution: operator` and land again.
 - Never hand-release another process's merge-lock hold. If the helper reports a held lock, wait or report `blocked` with the holder evidence.
 - A personal or pet project is local only (see the global rules): the helper lands on the local base branch. Do not fetch or push.
@@ -119,7 +119,7 @@ During a `release` run, done neither commits nor pushes. The release run commits
 - Always run learn before committing. Never skip learn even if the user says "just commit".
 - Stage by explicit path only. Never commit a gitignored file.
 - Never commit a new or substantially edited project lesson whose scope audit has not passed.
-- Never commit in the primary checkout. Land only with `land_squash.sh`. Never force a landing.
+- Under the worktrees resolution never commit in the primary checkout; under the primary resolution commit in the placement root on the run's task branch. Land only with `land_squash.sh`, run from the placement root. Never force a landing.
 - **Visible blocking questions:** print any question that blocks the work in the run output before the workflow depends on the answer. Answer from records when the records can answer.
 - Never hardcode personal paths, org domains, or project-specific identifiers in skill files.
 - No silent gate-satisfying rewrites of human-authored prose. When a gate fails on prose the user wrote, make only the narrow edit the gate requires, only inside lines this run changed, and report it. When no minimal edit exists, stop and ask. Text you wrote this run is yours to fix.

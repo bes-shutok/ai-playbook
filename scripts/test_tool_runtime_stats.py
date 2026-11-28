@@ -1111,5 +1111,75 @@ class BashAttributionTests(StatsFixtureMixin, unittest.TestCase):
         self.assertEqual(rows, [("Bash", "real.py")])
 
 
+
+class MemoryShapeTests(StatsFixtureMixin, unittest.TestCase):
+    """Memory-shape witnesses: the streamed reads hold one row, not the result."""
+
+    def test_bash_join_peak_stays_under_bound(self):
+        """3,000 Bash rows with 8 KiB parts: the join peak stays under 8 MiB."""
+        store = self.tmpdir / "store-memshape.sqlite"
+        output = "x" * 8192
+        tool_rows, part_rows = [], []
+        for i in range(3000):
+            call_id = f"c{i}"
+            session_id = f"s{i}"
+            tool_rows.append(
+                (f"tu{i}", session_id, f"t{i}", call_id, "Bash", "completed",
+                 self.base + i * 1000, self.base + i * 1000 + 100, 100, None)
+            )
+            part = json.dumps(
+                {"type": "tool", "callID": call_id, "tool": "Bash",
+                 "state": {"input": {"command": "echo ok"}, "status": "completed",
+                           "output": output}}
+            )
+            part_rows.append((f"p{i}", f"m{i}", session_id, part, i))
+        _build_store(store, tool_rows, part_rows=part_rows)
+        conn = sqlite3.connect(store)
+        try:
+            import tracemalloc
+
+            tracemalloc.start()
+            slugs, degraded = self.module.bash_command_slugs(conn, (self.tmpdir,))
+            _current, peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+        finally:
+            conn.close()
+        self.assertEqual(len(slugs), 3000)
+        self.assertEqual(degraded, 0)
+        self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_tool_row_read_peak_stays_under_bound(self):
+        """60,000 non-Bash rows over 1,000 turns: the row-read peak stays under 12 MiB."""
+        store = self.tmpdir / "store-memshape-rows.sqlite"
+        tool_rows, turn_rows = [], []
+        for turn in range(1000):
+            sid = ("s" * 56) + f"{turn:04d}"
+            tid = ("t" * 43) + f"{turn:04d}"
+            turn_rows.append(
+                (sid, tid, self.base + turn * 60000, "completed", 60, 600, 900, 1500)
+            )
+            for k in range(60):
+                tool_rows.append(
+                    (("r" * 98) + f"{turn:04d}{k:03d}", sid, tid, f"c{turn:04d}{k:03d}",
+                     "Read" if k % 2 == 0 else "Edit", "completed",
+                     self.base + turn * 60000 + k * 100,
+                     self.base + turn * 60000 + k * 100 + 50, 50, None)
+                )
+        _build_store(store, tool_rows, turn_rows=turn_rows)
+        conn = sqlite3.connect(store)
+        try:
+            import tracemalloc
+
+            tracemalloc.start()
+            rows, degraded = self.module.collect_day_rows(conn, self.tmpdir)
+            _current, peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+        finally:
+            conn.close()
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(degraded, 0)
+        self.assertLess(peak, 12 * 1024 * 1024)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2169,6 +2169,7 @@ class RequiredTestSuiteRunner:
         monitor_task = asyncio.create_task(self._process_context_monitor()) if self.capture_process_context else None
         queued = time.monotonic()
         classifications = {path: _scheduling_class(path) for path in selected}
+        _clear_stale_report(self.json_report, self.root)
         execution_order = _safe_first_schedule(selected, classifications)
         tasks = [asyncio.create_task(
             self._run_suite(path, queued, classifications[path])
@@ -2245,10 +2246,10 @@ class RequiredTestSuiteRunner:
     def write_report(self, report: dict[str, Any]) -> None:
         if self.json_report is None:
             return
-        if str(self.json_report) == "-":
+        target = _resolve_report_destination(self.json_report, self.root)
+        if target is None:
             sys.stdout.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
             return
-        target = self.json_report if self.json_report.is_absolute() else self.root / self.json_report
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(target.name + f".tmp-{os.getpid()}")
         payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
@@ -2356,6 +2357,34 @@ def _write_json_atomic(target: Path, payload: dict[str, Any]) -> None:
     os.replace(temporary, target)
 
 
+def _resolve_report_destination(json_report: str | Path | None,
+                                repo_root: str | Path) -> Path | None:
+    """Resolve the report file destination by the one publication rule.
+
+    Absolute paths are used as-is; relative paths anchor under the repository
+    root, matching publication. Returns None for a stdout ("-") or absent
+    (None) destination, which never names a file.
+    """
+    if json_report is None or str(json_report) == "-":
+        return None
+    target = Path(json_report)
+    if not target.is_absolute():
+        target = Path(repo_root).resolve() / target
+    return target
+
+
+def _clear_stale_report(json_report: str | Path | None, repo_root: str | Path) -> None:
+    """Remove a previous report at the selected file destination before work begins.
+
+    A missing file is normal; a real removal error propagates to the caller's
+    startup error handling before any suite starts. Stdout destinations and
+    internal workers clear nothing.
+    """
+    target = _resolve_report_destination(json_report, repo_root)
+    if target is not None:
+        target.unlink(missing_ok=True)
+
+
 def _run_matched_campaign(args: argparse.Namespace, focused_ids: dict[str, list[str]]) -> dict[str, Any]:
     if args.campaign_timeout <= 0 or args.campaign_timeout > 300:
         raise ValueError("campaign-timeout must be greater than zero and no more than 300 seconds")
@@ -2410,6 +2439,7 @@ def _run_matched_campaign(args: argparse.Namespace, focused_ids: dict[str, list[
             "path": _relative(first.root, witness_path) if witness_path.is_relative_to(first.root) else str(witness_path),
             "sha256": _sha256(witness_path),
         })
+    _clear_stale_report(args.json_report, args.repo_root)
     rounds: list[dict[str, Any]] = []
     complete = True
     for round_number, order in enumerate(MATCHED_WORKER_ORDERS, start=1):
@@ -2548,10 +2578,10 @@ def main(argv: list[str] | None = None) -> int:
         focused_ids = _parse_test_id_selectors(args.test_id)
         if args.matched_workers:
             report = _run_matched_campaign(args, focused_ids)
-            report_path = Path(args.json_report)
-            if str(report_path) != "-" and not report_path.is_absolute():
-                report_path = Path(args.repo_root).resolve() / report_path
-            _write_json_atomic(report_path, report)
+            _write_json_atomic(
+                _resolve_report_destination(args.json_report, args.repo_root) or Path("-"),
+                report,
+            )
             if args.json_report != "-":
                 print(json.dumps({
                     "status": report["status"], "report": str(args.json_report),

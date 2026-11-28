@@ -23,7 +23,7 @@ Before a retry after a refused launch or interrupted wait, record the branch tip
 
 ## Hard Gates
 
-1. **Run setup before implementation**; Phase 0 must complete before Phase 1 begins, using the Worktree-first standard's resolved placement. Create or validly adopt the run worktree, verify its dedicated non-detached branch, and transfer inputs in; a setup failure stands the run down.  Never work on a detached HEAD.
+1. **Run setup before implementation**; Phase 0 must complete before Phase 1 begins, using the Worktree-first standard's resolved placement. Under the worktrees resolution create or validly adopt the run worktree, verify its dedicated non-detached branch, and transfer inputs in; under the primary resolution record the primary checkout on the claimed task branch as the placement root. A setup failure stands the run down.  Never work on a detached HEAD.
 2. **No checkbox without green tests**; never mark `- [x]` before validation passes.
 3. **Sequential implementation:** launch one native implement worker at a time in plan order; do not batch tasks, parallelize implementation, or fan out review-fix workers. Parallel review panels remain allowed.
 4. **Light boundary after every task:** run the parent-owned Step 1.4 light boundary (plain commit, then learn, then the record mirror, then the manifest row) and verify its commit before launching the next task. A worker result never substitutes for the boundary.
@@ -65,13 +65,13 @@ Classify the interruption state first, then apply the standing guidance below in
 | Worker returned but checkpoint is not recorded | Worker result and append-only task log | Verify the result and validation, record the checkpoint, proceed. |
 | Failed, partial, timed-out, or cancelled worker | Result/log plus current worker liveness | Use bounded retry or inline fallback only after verified termination. Unknown liveness: stop for operator disposition. |
 | Retry needed | Same plan digest and task identity | Retry the same task and scope; never widen scope or alter the plan to retry. |
-| Resume routing | Session manifest, plan digest, task logs, review state, task branch | Resume the same run and worktree. |
+| Resume routing | Session manifest, plan digest, task logs, review state, task branch | Resume the same run and placement (the worktree under the worktrees resolution, the primary checkout on its task branch under the primary resolution). |
 
 ### Active-plan referral
 
 When a user requests a scope change and names the plan bound to this active run, classify it as an active-plan referral and bind it to the manifest's recorded plan path. Before plan authoring, record each referral in the manifest as `Active-plan referral: plan_path=<...>; run_session_id=<...>; backlog_origin=<...>; request=<...>; decision=<...>; next_action=<...>`; the covered-origin gate requires the matching entry and current session. An explicit stop, pause, or abort takes precedence and leaves the referral pending until resume.
 
-**Reviewed task-scope change (reviewed task `Files:` widening):** the same referral, processed before the next task claim via the plans skill's Active-plan referral placement in the existing run and worktree, live workers observed to a terminal result. Changed plan bytes stay pending until a fresh `ready=yes` review plus full and pre-implementation readiness pass and the new digest is recorded in the same run's manifest and briefing; completed task boundaries are preserved; the run resumes at the first incomplete task. Unexpected pre-edit drift, unknown worker state, a held lock, or failed review or readiness leaves the referral pending, nothing edited, retried, or claimed.
+**Reviewed task-scope change (reviewed task `Files:` widening):** the same referral, processed before the next task claim via the plans skill's Active-plan referral placement in the existing run and its recorded placement, live workers observed to a terminal result. Changed plan bytes stay pending until a fresh `ready=yes` review plus full and pre-implementation readiness pass and the new digest is recorded in the same run's manifest and briefing; completed task boundaries are preserved; the run resumes at the first incomplete task. Unexpected pre-edit drift, unknown worker state, a held lock, or failed review or readiness leaves the referral pending, nothing edited, retried, or claimed.
 
 | Referral state | Evidence | Required action |
 |---|---|---|

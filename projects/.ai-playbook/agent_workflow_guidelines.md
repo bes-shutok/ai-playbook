@@ -970,6 +970,8 @@ Behavioral rules to reduce common LLM coding mistakes. Biases toward caution ove
 
 57.1.5. When asking the user to choose, explain the decision and its context in plain language; give a concrete example, summarize each option's main benefit and cost, and recommend one.
 
+57.1.6. When an optional configuration key is missing but a sensible default exists, use the default and move on. Do not stop the work or ask the user to create the value; ask only when no default exists and the choice is truly the user's.
+
 ### 57.2 Simplicity first
 
 57.2.1. Write the minimum code that solves the problem. Nothing speculative.
@@ -1143,3 +1145,11 @@ Each project's facts document carries that project's priority profile under a `#
 **Consultation rule.** On a company-profile project, priority conflicts that would defer security or correctness findings are consulted with the user each time rather than decided silently; the mirror case, folding a security or correctness finding on a personal-profile project, is consulted the same way. The operationalization (classification before severity, deferral routing, cross-profile consultation procedure) lives in the receiving-review skill's `## Triage class (real vs formal)` section; the maintenance survey and selection apply it per guidelines and record each item's class.
 
 **Witnesses.** The origin backlog item `docs/history/backlog/2026-09-21-project-priority-profiles.md` and the 2026-09-12 amendment note in section 64 are this rule's witnesses: the same finding is defer-by-default on a personal repo and fix-by-default on a company repo, and the global-only ranking had wrongly parked code-quality items.
+
+## 69. Answer a Review Ask With the Document Text, Not a Path
+
+69.1. When the user asks to see, check, or approve a document the session wrote or changed, put the current text (or the exact changed part) in the chat reply. A file path or a summary alone does not answer the ask. Do not make the user open a file to follow the work.
+
+69.2. The summary + file path convention for large outputs (repo Skill Design Guidelines) governs output nobody asked for. It does not cover a review ask: sign-off material travels in the reply. Skills that forbid copying a draft into chat keep that rule for copies nobody asked for.
+
+Witnessed 2026-11-28 (playbook repo, plan authoring run): the session reworded the plan in the file and reported the path only; the operator had to ask for the text ("you forgot to show me the updated plan. I can't read your mind on it, you know").

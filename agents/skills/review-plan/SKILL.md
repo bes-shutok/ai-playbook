@@ -46,7 +46,7 @@ Declaration findings are ordinary (non-blocking) when the plan misses its drivin
 5. **Closure check per task:** the task names its primary production classes and paths, states an observable witness for each behavior, names the invariants it keeps and the state transitions it adds, and holds any external release condition as Ship-when prose with a closure condition. Every task `Files:` path appears in the Review Scope inventory.
 6. **Open decisions:** flag a task that implements one of several plausible designs with no recorded decision, and a cleanup plan with open ownership or history choices and no scope ledger.
 7. **Tracker sources:** when the plan names a tracker issue, it records which sources were read. A deliverable that comes only from a linked ticket needs a recorded scope decision.
-8. **Cause inputs:** read the origin backlog row, the investigate entry, the output of `python3 scripts/cause_check.py seen --repo . --until <plan date> <surface>...` for the plan's surfaces, the plan's `Cause evidence:`, and its question file when `Resolution: operator`, and pass them to the workers; the `design-simplicity` worker applies `architecture#symptom-vs-cause`.
+8. **Cause inputs:** read the origin backlog row, the investigate entry, the output of the `root-cause` skill's Seen command for the plan's surfaces (`python3 scripts/cause_check.py seen --repo . --until <plan date> <surface>...`; the Seen definition owns the counting semantics), the plan's `Cause evidence:`, and its question file when `Resolution: operator`, and pass them to the workers; the `design-simplicity` worker applies `architecture#symptom-vs-cause`.
 
 ## Step 2: Launch workers
 

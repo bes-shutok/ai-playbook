@@ -55,9 +55,32 @@ def paragraph(text: str, prefix: str) -> str:
     return "\n".join(lines[start:end])
 
 
+def paragraph_or_absent(text: str, prefix: str) -> str:
+    """Return the prefix's paragraph, or "" while the paragraph is absent.
+
+    The empty span keeps a not-yet-written duty's scenario RED at its own
+    tokens instead of failing the whole module at import time.
+    """
+    if not any(line.startswith(prefix) for line in text.splitlines()):
+        return ""
+    return paragraph(text, prefix)
+
+
 def bullet(text: str, prefix: str) -> str:
     """Return the line-prefix-scoped bullet, following the established test precedent."""
     return next(line for line in text.splitlines() if line.startswith(prefix))
+
+
+def bullet_or_absent(text: str, prefix: str) -> str:
+    """Return the line-prefix-scoped bullet, or "" while the bullet is absent.
+
+    The empty span keeps a not-yet-written arm's scenario RED at its own
+    tokens instead of failing the whole module at import time.
+    """
+    for line in text.splitlines():
+        if line.startswith(prefix):
+            return line
+    return ""
 
 
 BLOCKER_RECOVERY = heading_section(DECISIONS, "### Blocker recovery")
@@ -82,6 +105,8 @@ NEEDS_OPERATOR_CARVE_OUT = bullet(FAILURE_CAP, "- Needs-operator carve-out")
 PRE_STEP = paragraph(TEMPLATE_EXECUTION, "PRE-STEP")
 AUTHORING_RESUME_ARM = paragraph(AUTHORING, "QUOTA-PAUSE RESUME-ARM DUTY")
 EXECUTION_RESUME_ARM = paragraph(TEMPLATE_EXECUTION, "QUOTA-PAUSE RESUME-ARM DUTY")
+AUTHORING_WORK_CONSERVATION = paragraph_or_absent(AUTHORING, "WORK-CONSERVATION CONTINUATION DUTY")
+EXECUTION_WORK_CONSERVATION = paragraph_or_absent(TEMPLATE_EXECUTION, "WORK-CONSERVATION CONTINUATION DUTY")
 UNBLOCK_CLOSING_PARK = paragraph(TEMPLATE_UNBLOCK, "CLOSING PARK DISCHARGE DUTY")
 AUTHORING_CLOSING_PARK = paragraph(AUTHORING, "CLOSING PARK DISCHARGE DUTY")
 EXECUTION_CLOSING_PARK = paragraph(TEMPLATE_EXECUTION, "CLOSING PARK DISCHARGE DUTY")
@@ -90,6 +115,7 @@ CHILD_REARM_WRITERS = bullet(STATE_FILE, "  - A child's re-arm FIRST ACTION")
 UNBLOCK_RESUME_ARM = paragraph(TEMPLATE_UNBLOCK, "QUOTA-PAUSE RESUME-ARM DUTY")
 SURVEY_DISCHARGE = bullet(SURVEY_ARMS, "- Parked-intent discharge")
 PENDING_DISPATCH_READER = bullet(SURVEY_ARMS, "- Pending dispatch:")
+STRAND_LIVENESS_CONSULT = bullet_or_absent(SURVEY_ARMS, "- Strand-liveness consult")
 STEP_ZERO = heading_section(MAINTENANCE, "### Step 0: context load")
 
 SITES = {
@@ -114,6 +140,8 @@ SITES = {
     "pre_step": PRE_STEP,
     "authoring_resume_arm": AUTHORING_RESUME_ARM,
     "execution_resume_arm": EXECUTION_RESUME_ARM,
+    "authoring_work_conservation": AUTHORING_WORK_CONSERVATION,
+    "execution_work_conservation": EXECUTION_WORK_CONSERVATION,
     "unblock_resume_arm": UNBLOCK_RESUME_ARM,
     "survey_discharge": SURVEY_DISCHARGE,
     "pending_dispatch_field": PENDING_DISPATCH_FIELD,
@@ -122,6 +150,7 @@ SITES = {
     "execution_closing_park": EXECUTION_CLOSING_PARK,
     "unblock_closing_park": UNBLOCK_CLOSING_PARK,
     "pending_dispatch_reader": PENDING_DISPATCH_READER,
+    "strand_liveness_consult": STRAND_LIVENESS_CONSULT,
 }
 
 # Each row states only the clauses that own that scenario; keys make the
@@ -338,6 +367,88 @@ SCENARIOS = {
         },
         "fixture": "mid-mandate quota pause arms a reset-anchored one-shot carrier; a refused create or missing reset source parks pending_dispatch carrying quota-pause-resume; token-keyed parks discharge resume-shaped, never a fresh dispatch, never into a standing wall, a live lineage, or the parking session's own fresh park",
     },
+    "work_conserving_continuation": {
+        "sites": {
+            "authoring_work_conservation": (
+                "WORK-CONSERVATION CONTINUATION DUTY",
+                "re-run the lane's selection",
+                "the lane's landed selection rule",
+                "the eligible set is non-empty",
+                "no pause and below the stop threshold per the Quota leg's deferral vocabulary",
+                "no merge or rebase is in progress and the done lock is free",
+                "pauses conservation for the boundary",
+                "park-with-payload route by reference",
+                "no operator-gated refusal",
+                "no failure cap is tripped",
+                "the full pre-work gate set at its own start",
+                "a hard session boundary only when the ask states one",
+                "the landed D-18 one-unit handoff direction",
+                "conservation governs",
+                "quota-pause-resume",
+                "stop-before-exhaustion",
+                "reset-anchored successor",
+                "reset_at_epoch plus the standing 10-minute arming margin",
+            ),
+            "execution_work_conservation": (
+                "WORK-CONSERVATION CONTINUATION DUTY paragraph (agents/skills/maintenance/template-authoring.md)",
+                "applied by reference",
+                "the execution lane's own Exec-mode selection rule re-run",
+                "re-run, urgency-first",
+                "D1's ordering by reference for its plans segment",
+                "the successor-dispatch duty composing unchanged",
+            ),
+        },
+        "fixture": "a carrier whose unit landed, skipped, declined, or stood down re-runs its lane's selection and keeps taking units while every stop condition holds; an uncapped ask conserves, an ask that states a unit cap ends at the cap under the D-18 one-unit handoff direction; a wall or pause boundary during conservation writes the standing parks (quota-pause-resume, stop-before-exhaustion) and arms the reset-anchored successor at the probe's reset time plus the standing arming margin before the exit; the execution lane runs the same continuation through its by-reference defer with its own Exec-mode selection rule re-run, urgency-first (D1's ordering by reference for its plans segment), and the successor-dispatch duty composing unchanged",
+    },
+    "strand_liveness_consult": {
+        "sites": {
+            "strand_liveness_consult": (
+                "--operation strand-liveness",
+                "whose claim branch or recorded worktree still stands",
+                "report-only in the survey output",
+                "durable record home",
+                "dispatches nothing and blocks nothing",
+                "the joined task-index row reads a terminal error status",
+                "zero content-bearing assistant records since the strand's dispatch instant",
+                "the grace window elapsed since the strand's dispatch instant",
+                "resume-shaped recovery",
+                "quota-pause resume-carrier pairing",
+                "reload-and-re-derive payload",
+                "never a fresh dispatch into the still-held claim",
+                "park-discharge duty's resume-shaped discharge guard set applying with the strand substituted for the park",
+                "a probe-fresh boundary",
+                "no fresh activity in the strand's lineage since the strand's dispatch instant",
+                "a nonterminal entry stamp or a claim-branch commit strictly after it",
+                "the target still valid on disk",
+                "never in the consult's own session",
+                "a stale-by-time or unknown claim still routes report-to-operator per the Branch-claim consult arm's fence",
+                "authorized for verified-dead strands",
+                "reset-anchored when the state file's `rate_limited_events` carry a rate-limit event for the strand's target",
+                "within the last 24 hours",
+                "otherwise at the first probe-fresh boundary",
+                "matching prior dispatches by the recognition shape",
+                "the strand's session id beside the lane marker",
+                "strand-resume-recovery",
+                "a pending `children[]` entry minted by the consult's own prior dispatches for the strand stands",
+                "recognized by the entry's additive note member",
+                "the strand's own standing entry never counts",
+                "an ENABLED armed resume carrier stands",
+                "a fired resume carrier whose lineage still shows activity or lacks terminal evidence",
+                "the fired carrier's own task row going terminal",
+                "the strand's entry going terminal",
+                "releasing the guard",
+                "re-enters detection through the pinned predicate",
+                "re-passing the grace window and bounding the rate to one dispatch per window",
+                "recognition is never by ENABLED status alone",
+                "a standing park record naming the strand holds the dispatch",
+                "records its `children[]` entry through the survey's normal dispatch path",
+                "the `children[]` record write per Step 6",
+                "carrying the additive note member with the `strand-resume-recovery` token beside the strand's session id",
+                "never read as an all-clear for the errored candidates",
+            ),
+        },
+        "fixture": "a survey consult reads the strand-liveness operation over standing exec strands and records the verdicts report-only in the survey output; a stranded verdict dispatches the quota-pause resume-carrier pairing's reload-and-re-derive recovery in place under the park-discharge guard set with the strand substituted for the park (a probe-fresh boundary, no fresh activity in the strand's lineage since the strand's dispatch instant, the target still valid on disk, never in the consult's own session), reset-anchored when the state file's rate_limited_events carry a rate-limit event for the strand's target and otherwise at the first probe-fresh boundary, a stale-by-time or unknown claim still routing report-to-operator per the Branch-claim consult arm's fence; the dedup guard matches prior dispatches by the recognition shape (the strand's session id beside the lane marker, the strand-resume-recovery token) and counts a pending children[] entry, an ENABLED armed resume carrier, and a fired resume carrier whose lineage still shows activity or lacks terminal evidence, so a fired resume carrier whose lineage still shows activity dispatches no second resume (the re-consult case), while terminal evidence (the fired carrier's own task row going terminal or the strand's entry going terminal) releases the guard and the re-stranded lineage re-enters detection through the pinned predicate and re-dispatches (the re-death case), each attempt re-passing the grace window and bounding the rate to one dispatch per window; live and unknown verdicts dispatch nothing and block nothing",
+    },
 }
 
 
@@ -408,6 +519,61 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
     def test_quota_pause_resume_arm_spans_pinned(self) -> None:
         self._assert_scenario("quota_pause_resume_arm")
 
+    def test_strand_liveness_consult_spans_pinned(self) -> None:
+        self._assert_scenario("strand_liveness_consult")
+        # Ordering pins inside the arm: the fired-carrier recognition
+        # (the re-consult case's holding arm) precedes the terminal-evidence
+        # reads, and the terminal-evidence reads precede the re-detection
+        # route (the re-death case's release arm).
+        span = SITES["strand_liveness_consult"]
+        for earlier, later in (
+            (
+                "a fired resume carrier whose lineage still shows activity or lacks terminal evidence",
+                "the fired carrier's own task row going terminal",
+            ),
+            (
+                "the strand's entry going terminal",
+                "re-enters detection through the pinned predicate",
+            ),
+        ):
+            self.assertLess(span.index(earlier), span.index(later))
+
+    def test_work_conserving_continuation_spans_pinned(self) -> None:
+        self._assert_scenario("work_conserving_continuation")
+        # Placement pin: the duty paragraph sits after the
+        # QUOTA-PAUSE RESUME-ARM DUTY paragraph, inside the fenced prompt
+        # block, so a relocation outside the fence fails this pin.
+        lines = AUTHORING.splitlines()
+        fences = [i for i, line in enumerate(lines) if line.strip() == "```"]
+        duty_at = next(
+            (i for i, line in enumerate(lines) if line.startswith("WORK-CONSERVATION CONTINUATION DUTY")),
+            None,
+        )
+        resume_at = next(
+            (i for i, line in enumerate(lines) if line.startswith("QUOTA-PAUSE RESUME-ARM DUTY")),
+            None,
+        )
+        self.assertTrue(len(fences) >= 2, "authoring blueprint carries no fenced prompt block")
+        self.assertIsNotNone(duty_at, "duty paragraph absent from the authoring blueprint")
+        self.assertIsNotNone(resume_at, "quota-pause paragraph absent from the authoring blueprint")
+        self.assertLess(resume_at, duty_at, "duty must sit after the QUOTA-PAUSE RESUME-ARM DUTY paragraph")
+        self.assertGreater(duty_at, fences[0], "duty must sit inside the fenced prompt block")
+        self.assertLess(duty_at, fences[-1], "duty must sit inside the fenced prompt block")
+        between = [line for line in lines[resume_at + 1 : duty_at] if line.strip()]
+        self.assertEqual(
+            between,
+            [],
+            "duty must sit immediately after the QUOTA-PAUSE RESUME-ARM DUTY paragraph",
+        )
+        tail = [
+            line
+            for line in lines[duty_at + 1 : fences[-1]]
+            if line.strip() and line.strip() != "```"
+        ]
+        self.assertEqual(
+            tail, [], "duty must sit at the duty block's tail before the closing fence"
+        )
+
     def test_site_mapping_is_explicit_and_region_scoped(self) -> None:
         expected_sites = {
             "routine_blocker_with_another_pick": {"blocker_recovery", "self_heal_integration", "continue_loop"},
@@ -422,6 +588,8 @@ class MaintenanceD17ScenarioAgreementTest(unittest.TestCase):
             "held_work_stays_out_of_selection": {"held_filter", "d1_execute", "d2_author", "needs_operator_carve_out", "pre_step"},
             "occupied_integrity_defer_retention": {"quota_defer", "rate_pressure", "defer_retention", "queue_head", "scheduler_writers", "execution_queue"},
             "quota_pause_resume_arm": {"authoring_resume_arm", "execution_resume_arm", "unblock_resume_arm", "survey_discharge", "pending_dispatch_reader", "pending_dispatch_field", "child_rearm_writers", "authoring_closing_park", "execution_closing_park", "unblock_closing_park"},
+            "work_conserving_continuation": {"authoring_work_conservation", "execution_work_conservation"},
+            "strand_liveness_consult": {"strand_liveness_consult"},
         }
         self.assertEqual({name: set(row["sites"]) for name, row in SCENARIOS.items()}, expected_sites)
         for name in SCENARIOS:
@@ -499,7 +667,7 @@ class MaintenanceD17GuardCompositionTest(unittest.TestCase):
         )
         self.assertEqual((headroom_verdict, headroom_reasons), ("continue", []))
         quota_clause_by_verdict = {
-            "continue": ("abundant and tightening continue the loop", CONTINUE_LOOP),
+            "continue": ("abundant, tightening, and constrained continue the loop", CONTINUE_LOOP),
             "pause": ("primary five-hour quota pause", D17),
         }
         self.assertIn(*quota_clause_by_verdict[headroom_verdict])

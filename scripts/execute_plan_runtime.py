@@ -773,9 +773,415 @@ def _carrier_liveness_core(payload: Mapping[str, Any], root: Path, now_epoch: fl
     )
 
 
+_STRAND_LIVENESS_OPERATION = "strand-liveness"
+# The strand grace window mirrors CARRIER_LIVENESS_GRACE_WINDOW_SECONDS
+# (plan 2026-11-28-carrier-work-conservation-and-strand-death-recovery
+# Task 2): a strand whose dispatch instant is younger than this is never
+# classified stranded, because its owning session may still be inside its
+# first turns and its store rows may still lag the dispatch. Bounded
+# default: two hours.
+STRAND_LIVENESS_GRACE_WINDOW_SECONDS = CARRIER_LIVENESS_GRACE_WINDOW_SECONDS
+# The state file's recorded nonterminal outcome set (the strand set's
+# outcome half, per the plan's strand term).
+_STRAND_NONTERMINAL_OUTCOMES = frozenset({"pending", "progress", "in_progress"})
+
+
+def _strand_liveness_verdict(status: str, reason: str, **extra: Any) -> dict[str, Any]:
+    result = {"status": status, "reason": reason}
+    result.update(extra)
+    return result
+
+
+def _strand_claim_stands(root: Path, entry: Mapping[str, Any]) -> tuple[bool, bool, bool]:
+    """The strand set's claim half: ``(stands, probe_failed, unevaluable)``.
+    The entry's recorded worktree still a directory on disk, or a local
+    ``exec/*`` claim branch naming the entry's target stem still listing
+    (the Branch-claim consult's occupancy notion). A probe failure (git
+    missing, non-repository root, nonzero exit, timeout) reads
+    not-standing with ``probe_failed`` set; a target that reduces to an
+    empty stem is unevaluable, so an unresolvable or unnameable claim
+    never invents a strand and the consult can report its own blindness."""
+    worktree = entry.get("worktree")
+    if isinstance(worktree, str) and worktree.strip():
+        candidate = Path(worktree).expanduser()
+        if candidate.is_dir():
+            return True, False, False
+    target = entry.get("target")
+    # Dispatch targets can carry annotations (" (idle leg)", " (resume:
+    # ...; worktree exec/<slug>-t1)") whose text may contain slashes, so
+    # cut the annotation on the full target string before taking the
+    # basename; then strip the ".md" suffix and the plan's date prefix so
+    # the stem matches the canonical exec/<slug>-t<N> claim branch shape.
+    stem = str(target or "").split(" (", 1)[0]
+    stem = Path(stem).name
+    if stem.endswith(".md"):
+        stem = stem[: -len(".md")]
+    if (
+        len(stem) > 11
+        and stem[4] == "-"
+        and stem[7] == "-"
+        and stem[:4].isdigit()
+        and stem[5:7].isdigit()
+        and stem[8:10].isdigit()
+    ):
+        stem = stem[11:]
+    if not stem:
+        return False, False, True
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "branch", "--list", "exec/*"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, True, False
+    if result.returncode != 0:
+        return False, True, False
+    for line in result.stdout.splitlines():
+        name = line.strip()
+        if name.startswith("* ") or name.startswith("+ "):
+            name = name[2:]
+        name = name.strip()
+        if name.startswith("exec/"):
+            body = name[len("exec/"):]
+            tail = body[len(stem):] if body.startswith(stem) else None
+            if tail is not None and (tail == "" or (tail.startswith("-t") and tail[2:].isdigit())):
+                return True, False, False
+    return False, False, False
+
+
+def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str) -> dict[str, Any]:
+    """The read-only strand-liveness consult verdict (plan
+    2026-11-28-carrier-work-conservation-and-strand-death-recovery Task 2).
+
+    Reads the scheduler state file (payload key ``state_path``, default
+    ``<repo-root>/.ai-playbook/scheduler-state.json``), selects every
+    ``children[]`` entry of kind execute whose outcome reads nonterminal
+    (``pending``, ``progress``, or ``in_progress``) and whose claim branch
+    or recorded worktree still stands, resolves each strand's owning
+    session by the fire-ledger join (``automation_runs.automation_id`` to
+    ``session_id``; the task row join is ``tasks.task_id =
+    automation_runs.session_id``, the zero-turn census's join), reads the
+    session store (payload key ``session_db_path``, then the facts
+    document's ``session_store_path`` key, then the home default), and
+    returns per-strand verdicts ``live``, ``stranded``, or ``unknown``
+    with reasons. The deadness predicate is pinned: ``stranded`` requires
+    the census's witnessed conjunction (the joined task-index row reads a
+    terminal error status AND zero content-bearing assistant records
+    since the strand's dispatch instant, per
+    ``_zero_turn_session_content_after``) AND the grace window elapsed
+    since the strand's dispatch instant
+    (``STRAND_LIVENESS_GRACE_WINDOW_SECONDS``, mirroring
+    ``CARRIER_LIVENESS_GRACE_WINDOW_SECONDS``); a session with no
+    terminal-status row reads ``live`` or ``unknown``, never ``stranded``;
+    an absent session row reads ``unknown``. Fail-open with the census
+    and post-fire verification demotion families: a missing store
+    (``missing-database``), schema drift (``missing-table`` /
+    ``missing-columns``), no resolvable session
+    (``session-store-missing-session``), or a session joined to multiple
+    retained rows (``session-store-reuse-ambiguous``) each read
+    ``unknown`` with the named reason and dispatch nothing.
+
+    Read-only: every connection opens ``file:...?mode=ro`` with
+    ``uri=True`` and nothing is written. Optional payload keys:
+    ``state_path``, ``db_path`` (default the store
+    ``maintenance_fire_outcomes`` resolves), ``session_db_path``, and
+    ``now_epoch`` (epoch seconds; default the current time, so tests and
+    re-derivations pin the clock). Warning-only report data; the consumer
+    (the survey's Strand-liveness consult arm) decides."""
+    root = Path(repo_root or Path.cwd()).resolve()
+    raw_now = payload.get("now_epoch")
+    if raw_now is None:
+        now_epoch = datetime.now(timezone.utc).timestamp()
+    elif isinstance(raw_now, (int, float)) and not isinstance(raw_now, bool):
+        now_epoch = float(raw_now)
+    else:
+        raise ValueError("strand-liveness now_epoch must be an epoch-seconds number")
+    context = {
+        "grace_window_seconds": STRAND_LIVENESS_GRACE_WINDOW_SECONDS,
+        "now_epoch": now_epoch,
+    }
+    state_path = Path(str(payload.get("state_path") or (root / ".ai-playbook" / "scheduler-state.json")))
+    context["state_path"] = str(state_path)
+    try:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return _strand_liveness_verdict("unknown", "state-unreadable", strands=[], detail=str(exc), **context)
+    if not isinstance(state, Mapping):
+        return _strand_liveness_verdict(
+            "unknown", "state-unreadable", strands=[], detail="state file is not a JSON object", **context
+        )
+    children = state.get("children")
+    if not isinstance(children, list):
+        return _strand_liveness_verdict("unknown", "missing-children", strands=[], **context)
+    strand_entries: list[Mapping[str, Any]] = []
+    claim_probe_errors = 0
+    unevaluable_claim_candidates = 0
+    candidates_seen = 0
+    for entry in children:
+        if (
+            not isinstance(entry, Mapping)
+            or entry.get("kind") != "execute"
+            or entry.get("outcome") not in _STRAND_NONTERMINAL_OUTCOMES
+        ):
+            continue
+        candidates_seen += 1
+        stands, probe_failed, unevaluable = _strand_claim_stands(root, entry)
+        if probe_failed:
+            claim_probe_errors += 1
+        if unevaluable:
+            unevaluable_claim_candidates += 1
+        if stands:
+            strand_entries.append(entry)
+    context["claim_probe_errors"] = claim_probe_errors
+    context["unevaluable_claim_candidates"] = unevaluable_claim_candidates
+    if not strand_entries:
+        if candidates_seen and claim_probe_errors + unevaluable_claim_candidates == candidates_seen:
+            # Every candidate's claim was probe-failed or unevaluable: the
+            # consult was fully blind, so an all-clear label would mask the
+            # strand population it exists to catch.
+            return _strand_liveness_verdict("unknown", "claim-probe-blind", strands=[], **context)
+        return _strand_liveness_verdict("ok", "no-standing-strands", strands=[], **context)
+
+    import maintenance_fire_outcomes as fire_outcomes
+
+    task_db_path = fire_outcomes.resolve_db_path(payload.get("db_path"))
+    if not task_db_path.is_file():
+        return _strand_liveness_verdict(
+            "unknown", "missing-database", strands=[], store="task-index", db_path=str(task_db_path), **context
+        )
+    session_db_path, store_reason = _zero_turn_census_session_store(payload, root)
+    if session_db_path is None:
+        return _strand_liveness_verdict(
+            "unknown", store_reason or "unresolvable-session-store", strands=[], **context
+        )
+    if not session_db_path.is_file():
+        return _strand_liveness_verdict(
+            "unknown", "missing-database", strands=[], store="session-store", db_path=str(session_db_path), **context
+        )
+    try:
+        task_conn = sqlite3.connect("file:%s?mode=ro" % task_db_path.resolve().as_posix(), uri=True)
+    except sqlite3.Error as exc:
+        return _strand_liveness_verdict(
+            "unknown", "db-error", strands=[], store="task-index", db_path=str(task_db_path), detail=str(exc), **context
+        )
+    try:
+        session_conn = sqlite3.connect("file:%s?mode=ro" % session_db_path.resolve().as_posix(), uri=True)
+    except sqlite3.Error as exc:
+        task_conn.close()
+        return _strand_liveness_verdict(
+            "unknown", "db-error", strands=[], store="session-store", db_path=str(session_db_path), detail=str(exc), **context
+        )
+    rows: list[dict[str, Any]] = []
+    try:
+        try:
+            run_columns = {row[1] for row in task_conn.execute("PRAGMA table_info(automation_runs)").fetchall()}
+            task_columns = {row[1] for row in task_conn.execute("PRAGMA table_info(tasks)").fetchall()}
+        except sqlite3.Error as exc:
+            return _strand_liveness_verdict(
+                "unknown", "db-error", strands=[], store="task-index", db_path=str(task_db_path), detail=str(exc), **context
+            )
+        required_run = {"run_id", "automation_id", "session_id", "created_at"}
+        if not run_columns:
+            return _strand_liveness_verdict(
+                "unknown", "missing-table", strands=[], store="task-index", table="automation_runs", db_path=str(task_db_path), **context
+            )
+        if not required_run.issubset(run_columns):
+            return _strand_liveness_verdict(
+                "unknown", "missing-columns", strands=[], store="task-index", table="automation_runs",
+                missing=sorted(required_run - run_columns), db_path=str(task_db_path), **context,
+            )
+        if not task_columns:
+            return _strand_liveness_verdict(
+                "unknown", "missing-table", strands=[], store="task-index", table="tasks", db_path=str(task_db_path), **context
+            )
+        if not {"task_id", "task_status"}.issubset(task_columns):
+            return _strand_liveness_verdict(
+                "unknown", "missing-columns", strands=[], store="task-index", table="tasks",
+                missing=sorted({"task_id", "task_status"} - task_columns), db_path=str(task_db_path), **context,
+            )
+        try:
+            session_columns = {row[1] for row in session_conn.execute("PRAGMA table_info(session)").fetchall()}
+            message_columns = {row[1] for row in session_conn.execute("PRAGMA table_info(message)").fetchall()}
+            part_columns = {row[1] for row in session_conn.execute("PRAGMA table_info(part)").fetchall()}
+            usage_columns = {row[1] for row in session_conn.execute("PRAGMA table_info(model_usage)").fetchall()}
+        except sqlite3.Error as exc:
+            return _strand_liveness_verdict(
+                "unknown", "db-error", strands=[], store="session-store", db_path=str(session_db_path), detail=str(exc), **context
+            )
+        if not session_columns:
+            return _strand_liveness_verdict(
+                "unknown", "missing-table", strands=[], store="session-store", table="session", db_path=str(session_db_path), **context
+            )
+        if not {"id"}.issubset(session_columns):
+            return _strand_liveness_verdict(
+                "unknown", "missing-columns", strands=[], store="session-store", table="session",
+                missing=sorted({"id"} - session_columns), db_path=str(session_db_path), **context,
+            )
+        if not message_columns:
+            return _strand_liveness_verdict(
+                "unknown", "missing-table", strands=[], store="session-store", table="message", db_path=str(session_db_path), **context
+            )
+        if not {"id", "session_id", "time_created", "data"}.issubset(message_columns):
+            return _strand_liveness_verdict(
+                "unknown", "missing-columns", strands=[], store="session-store", table="message",
+                missing=sorted({"id", "session_id", "time_created", "data"} - message_columns), db_path=str(session_db_path), **context,
+            )
+        if part_columns and not {"message_id", "data"}.issubset(part_columns):
+            return _strand_liveness_verdict(
+                "unknown", "missing-columns", strands=[], store="session-store", table="part",
+                missing=sorted({"message_id", "data"} - part_columns), db_path=str(session_db_path), **context,
+            )
+        if usage_columns and not {"session_id", "completed_at", "output_tokens"}.issubset(usage_columns):
+            return _strand_liveness_verdict(
+                "unknown", "missing-columns", strands=[], store="session-store", table="model_usage",
+                missing=sorted({"session_id", "completed_at", "output_tokens"} - usage_columns), db_path=str(session_db_path), **context,
+            )
+        for entry in strand_entries:
+            rows.append(_strand_liveness_row(
+                task_conn, session_conn, entry,
+                task_db_path=task_db_path, session_db_path=session_db_path,
+                now_epoch=now_epoch,
+            ))
+    finally:
+        task_conn.close()
+        session_conn.close()
+    return _strand_liveness_verdict("ok", "consult-complete", strands=rows, **context)
+
+
+def _strand_liveness_row(
+    task_conn: "sqlite3.Connection",
+    session_conn: "sqlite3.Connection",
+    entry: Mapping[str, Any],
+    *,
+    task_db_path: Path,
+    session_db_path: Path,
+    now_epoch: float,
+) -> dict[str, Any]:
+    """One strand's verdict row; every failure demotes to ``unknown`` with
+    the census or post-fire verification demotion family's named reason,
+    never raising (the consult stays fail-open and report-only)."""
+    target = entry.get("target")
+    outcome = entry.get("outcome")
+    row: dict[str, Any] = {
+        "verdict": "unknown",
+        "reason": "unresolved",
+        "automation_id": None,
+        "session_id": None,
+        "target": target if isinstance(target, str) else None,
+        "outcome": outcome if isinstance(outcome, str) else None,
+    }
+    automation_id = entry.get("automation_id")
+    if not isinstance(automation_id, str) or not automation_id.strip():
+        row.update({"verdict": "unknown", "reason": "missing-automation-id"})
+        return row
+    row["automation_id"] = automation_id
+    # The fire-ledger join: automation-id to session-id resolution through
+    # the task-index fire ledger.
+    try:
+        runs = task_conn.execute(
+            "SELECT run_id, session_id, created_at FROM automation_runs WHERE automation_id = ?",
+            (automation_id,),
+        ).fetchall()
+    except sqlite3.Error as exc:
+        row.update({"reason": "db-error", "detail": str(exc), "db_path": str(task_db_path)})
+        return row
+    if not runs:
+        row.update({"reason": "session-store-missing-session", "absent_side": "ledger"})
+        return row
+    session_ids = sorted({r[1] for r in runs if isinstance(r[1], str) and r[1].strip()})
+    if not session_ids:
+        # Run rows exist but none carries a session id: the ledger side
+        # cannot resolve the owning session (the census family's
+        # missing-session reason, not reuse-ambiguity).
+        row.update({
+            "reason": "session-store-missing-session",
+            "absent_side": "ledger",
+            "matched_run_ids": sorted(str(r[0]) for r in runs),
+        })
+        return row
+    if len(session_ids) > 1:
+        row.update({
+            "reason": "session-store-reuse-ambiguous",
+            "matched_run_ids": sorted(str(r[0]) for r in runs),
+        })
+        return row
+    session_id = session_ids[0]
+    row["session_id"] = session_id
+    # A session joined to multiple retained run rows is reuse-ambiguous by
+    # construction (the post-fire verification arm's demotion shape).
+    try:
+        joined = task_conn.execute(
+            "SELECT run_id FROM automation_runs WHERE session_id = ?", (session_id,)
+        ).fetchall()
+    except sqlite3.Error as exc:
+        row.update({"reason": "db-error", "detail": str(exc), "db_path": str(task_db_path)})
+        return row
+    if len(joined) > 1:
+        row.update({
+            "reason": "session-store-reuse-ambiguous",
+            "matched_run_ids": sorted(str(r[0]) for r in joined),
+        })
+        return row
+    dispatch_ms_values = [
+        r[2] for r in runs
+        if isinstance(r[2], (int, float)) and not isinstance(r[2], bool)
+    ]
+    if not dispatch_ms_values:
+        row["reason"] = "unparseable-dispatch-instant"
+        return row
+    dispatch_ms = int(max(dispatch_ms_values))
+    dispatch_epoch = dispatch_ms / 1000
+    row["dispatch_instant_epoch"] = dispatch_epoch
+    # The session row's presence in the session store: an absent session
+    # row reads unknown, never stranded.
+    try:
+        present = session_conn.execute(
+            "SELECT 1 FROM session WHERE id = ?", (session_id,)
+        ).fetchone()
+    except sqlite3.Error as exc:
+        row.update({"reason": "db-error", "detail": str(exc), "db_path": str(session_db_path)})
+        return row
+    if present is None:
+        row.update({"reason": "session-store-missing-session", "absent_side": "store"})
+        return row
+    # The joined task-index row (tasks.task_id = automation_runs.session_id,
+    # the zero-turn census's join): a row with no terminal error status
+    # reads live, never stranded.
+    try:
+        task_row = task_conn.execute(
+            "SELECT task_status FROM tasks WHERE task_id = ?", (session_id,)
+        ).fetchone()
+    except sqlite3.Error as exc:
+        row.update({"reason": "db-error", "detail": str(exc), "db_path": str(task_db_path)})
+        return row
+    if task_row is None:
+        row["reason"] = "missing-task-row"
+        return row
+    task_status = task_row[0] if isinstance(task_row[0], str) else None
+    if task_status != "error":
+        row.update({"verdict": "live", "reason": "task-row-not-terminal-error", "task_status": task_status})
+        return row
+    content_after = _zero_turn_session_content_after(session_conn, session_id, dispatch_ms)
+    if content_after:
+        row.update({"verdict": "live", "reason": "session-content-after-dispatch"})
+        return row
+    if now_epoch < dispatch_epoch + STRAND_LIVENESS_GRACE_WINDOW_SECONDS:
+        row.update({"verdict": "live", "reason": "dispatch-inside-grace-window"})
+        return row
+    row.update({"verdict": "stranded", "reason": "silent-wall-death"})
+    return row
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--operation", choices=("precondition", _CARRIER_LIVENESS_OPERATION), required=True)
+    parser.add_argument(
+        "--operation",
+        choices=("precondition", _CARRIER_LIVENESS_OPERATION, _STRAND_LIVENESS_OPERATION),
+        required=True,
+    )
     parser.add_argument("--predecessors-file", type=Path)
     parser.add_argument(
         "--input",
@@ -783,7 +1189,9 @@ def main(argv: list[str] | None = None) -> int:
         "for carrier-liveness the object keys are all optional: state_path "
         "(default <repo-root>/.ai-playbook/scheduler-state.json), db_path "
         "(default the task-index store maintenance_fire_outcomes resolves), "
-        "and now_epoch (epoch seconds; default the current time)",
+        "and now_epoch (epoch seconds; default the current time); "
+        "for strand-liveness the keys are the same plus session_db_path "
+        "(the session store; default the census's resolution chain)",
     )
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
@@ -821,6 +1229,18 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(payload, Mapping):
                 raise ValueError("carrier-liveness input must be a JSON object")
             result = _carrier_liveness_operation(payload, args.repo_root)
+        elif args.operation == _STRAND_LIVENESS_OPERATION:
+            # The strand-liveness dispatch branch (plan
+            # 2026-11-28-carrier-work-conservation-and-strand-death-recovery
+            # Task 2): a read-only verdict beside carrier-liveness, no
+            # state_path requirement and no authoring adapter; the payload
+            # keys are optional injection points so tests can pin the
+            # state file, both stores, and the clock. Warning-only: the
+            # verdict exits 0 and its consumer (the survey's
+            # Strand-liveness consult arm) decides.
+            if not isinstance(payload, Mapping):
+                raise ValueError("strand-liveness input must be a JSON object")
+            result = _strand_liveness_operation(payload, args.repo_root)
         print(json.dumps(result, sort_keys=True))
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         print(f"execute-plan runtime operation failed: {exc}", file=sys.stderr)

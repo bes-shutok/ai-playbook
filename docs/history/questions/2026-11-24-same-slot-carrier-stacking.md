@@ -2,6 +2,7 @@
 asked: 2026-11-24
 for:
   - docs/history/backlog/2026-11-24-same-slot-carrier-race-third-witness.md
+  - docs/history/plans/2026-11-29-carrier-select-next-parallel-create-window.md
 answer: "List before arming (2026-11-25, interactive): every scheduling ask pays a lookup covering at least the live claim branches and worktrees, and the automation listing, so same-slot twins stop racing and the witnessed wasted-window cost goes away. This retires the standing no-lookup preference; the operator will drop the don't-look-up-duplicates phrase from future asks on the stated condition that a duplicate at work time never forces a stand-down while other eligible work remains - the fired session skips the claimed task and selects the next available one, which is the standing availability-pass and branch-claim consult behavior, and a stand-down stays correct only when no eligible work remains at all. The original intent - sessions should not stand down merely because another session appears to own the work - is preserved on the other leg too: the operator personally clears stale branches and worktrees, so a live claim the lookup finds is genuine coverage, not stale residue. Answered interactively 2026-11-25."
 ---
 # Question: Should the scheduler keep stacking same-slot carrier asks without a duplicate lookup, accepting the redundant-session races?

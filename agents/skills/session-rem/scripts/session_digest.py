@@ -1,0 +1,1629 @@
+#!/usr/bin/env python3
+"""Session digest reader for the session-rem skill.
+
+Reads every agent's session store through per-store adapters, filters a
+pinned window, and writes one day folder with three files: digest.md (the
+reading surface), records.jsonl (one common session record per line), and
+coverage.json (the coverage lines as data).
+
+Contracts this module owns:
+
+- Exit codes: 0 for a completed run (also with missing stores, skipped
+  sessions, or an empty window), 1 for a genuine defect (an unexpected
+  failure, an unwritable output root, or a refused output root), 2 for bad
+  arguments.
+- The output root is refused (exit 1, before any write) when it lies inside
+  a git repository whose rules do not ignore it; outside any repository the
+  write proceeds. The test is git's own: git check-ignore, asked about a
+  file path under the day folder so directory-only ignore rules behave as
+  git behaves toward the files the run actually writes.
+- The day-folder and monthly-report files are written by replace (a temp
+  file plus os.replace), never in place; a failed run leaves no partial
+  folder, and a failed rerun restores the previous files byte-identical.
+- Stores are opened read-only by the adapters. A missing store, an
+  unreadable store, a store with no sessions in the window, and records
+  of unrecognized shape are coverage lines, never errors.
+- Caps: a per-record ceiling of 64 KB (a larger record is skipped and
+  counted, never cut) and head-and-tail caps of at most 20 first and 20
+  last messages per session, each cut to 2,000 characters.
+
+All three store adapters and the monthly distill pass are installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, Sequence
+
+# caps
+RECORD_CEILING_BYTES = 64 * 1024
+HEAD_MESSAGES = 20
+TAIL_MESSAGES = 20
+MESSAGE_CHARS = 2000
+HEAD_TAIL_TOTAL = HEAD_MESSAGES + TAIL_MESSAGES
+
+AGENT_ORDER = ("zcode", "codex", "claude-code")
+
+DEFAULT_ZCODE_STORE = Path.home() / ".zcode" / "cli" / "db" / "db.sqlite"
+DEFAULT_CODEX_DIR = Path.home() / ".codex" / "sessions"
+DEFAULT_CLAUDE_DIR = Path.home() / ".claude" / "projects"
+
+# per store: the flag name on the parser, the facts key, the built-in default
+STORE_SPECS = {
+    "zcode": {"flag": "zcode_db", "facts_key": "session_store_path", "default": DEFAULT_ZCODE_STORE},
+    "codex": {"flag": "codex_dir", "facts_key": "codex_sessions_dir", "default": DEFAULT_CODEX_DIR},
+    "claude-code": {"flag": "claude_dir", "facts_key": "claude_projects_dir", "default": DEFAULT_CLAUDE_DIR},
+}
+
+DEFAULT_OUT_ROOT = Path(".ai-playbook") / "metrics"  # anchored at the repository root
+OUT_ROOT_FACTS_KEY = "metrics_dir"
+FACTS_RELATIVE = Path(".ai-playbook") / "facts.md"
+DIGEST_DIR_NAME = "session-rem"
+
+# The adapter callable per store: (path, start, end) -> (records,
+# child_runs, skipped, oversize). All three adapters install themselves
+# below; a None value means no adapter is installed and the store reports
+# "adapter not installed".
+ADAPTERS: dict[str, Callable | None] = {"zcode": None, "codex": None, "claude-code": None}
+
+
+class UsageError(Exception):
+    """Bad arguments; the exit contract maps this to exit 2."""
+
+
+class DigestError(Exception):
+    """A genuine defect; the exit contract maps this to exit 1."""
+
+
+# ---------------------------------------------------------------------------
+# caps
+
+
+def cut_message(text: str) -> str:
+    """Cut one message to the per-message character cap."""
+    if len(text) <= MESSAGE_CHARS:
+        return text
+    return text[:MESSAGE_CHARS]
+
+
+def cap_messages(messages: Sequence[str]) -> tuple[list[str], list[str], int]:
+    """Apply the head-and-tail caps to a session's messages.
+
+    Returns (head, tail, dropped): at most the first 20 and the last 20
+    messages, each cut to 2,000 characters. A session of 40 messages or
+    fewer comes back as the head list alone, so a card prints every message
+    once; a longer session drops its middle messages, and dropped counts
+    them.
+    """
+    texts = [cut_message(message) for message in messages]
+    if len(texts) <= HEAD_TAIL_TOTAL:
+        return texts, [], 0
+    dropped = len(texts) - HEAD_TAIL_TOTAL
+    return texts[:HEAD_MESSAGES], texts[-TAIL_MESSAGES:], dropped
+
+
+def over_record_ceiling(size_bytes: int) -> bool:
+    """A record of exactly the ceiling still reads; one byte more is skipped."""
+    return size_bytes > RECORD_CEILING_BYTES
+
+
+# ---------------------------------------------------------------------------
+# timestamps
+
+
+def parse_timestamp(text: str) -> datetime:
+    """Parse an ISO 8601 timestamp; a missing zone reads as UTC."""
+    raw = text.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        raise UsageError(f"not an ISO 8601 timestamp: {text!r}") from None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def format_utc(moment: datetime) -> str:
+    """Canonical UTC ISO string; record start and end use this shape."""
+    return moment.astimezone(timezone.utc).isoformat()
+
+
+# ---------------------------------------------------------------------------
+# common session record
+
+
+# The common session record keys, in the Terms order: agent, session and
+# parent identifiers, project directory, start and end time, the user asks,
+# the last outcome, tool failures, turn count, the commands run, head text,
+# tail text.
+RECORD_KEYS = (
+    "agent",
+    "session_id",
+    "parent_id",
+    "project_dir",
+    "start",
+    "end",
+    "asks",
+    "last_outcome",
+    "tool_failures",
+    "turn_count",
+    "commands",
+    "head_text",
+    "tail_text",
+)
+
+
+@dataclass
+class SessionRecord:
+    """One session in the common shape, whatever store it came from.
+
+    start and end are UTC ISO 8601 strings. asks, commands, tool_failures,
+    head_text, and tail_text are JSON-ready lists; the adapter capped the
+    message lists through cap_messages and skipped whole records over the
+    per-record ceiling before building this record.
+    """
+
+    agent: str
+    session_id: str
+    parent_id: str | None = None
+    project_dir: str | None = None
+    start: str = ""
+    end: str = ""
+    asks: list = field(default_factory=list)
+    last_outcome: str | None = None
+    tool_failures: list = field(default_factory=list)
+    turn_count: int = 0
+    commands: list = field(default_factory=list)
+    head_text: list = field(default_factory=list)
+    tail_text: list = field(default_factory=list)
+
+    def to_json_dict(self) -> dict:
+        return {key: getattr(self, key) for key in RECORD_KEYS}
+
+
+@dataclass
+class StoreOutcome:
+    """What one store contributed: its records and its coverage facts.
+
+    oversize counts records skipped for being over the per-record ceiling,
+    kept apart from skipped, which counts sessions dropped for an
+    unrecognized shape; the two phrases never fold into one line word.
+    """
+
+    agent: str
+    path: Path
+    records: list = field(default_factory=list)
+    listed: int = 0
+    child_runs: int = 0
+    skipped: int = 0
+    oversize: int = 0
+    missing: bool = False
+    unreadable: bool = False
+    no_adapter: bool = False
+
+    def line(self) -> str:
+        if self.no_adapter:
+            return f"{self.agent}: adapter not installed"
+        if self.missing:
+            return f"{self.agent}: store missing at {self.path}"
+        if self.unreadable:
+            return f"{self.agent}: store unreadable at {self.path}"
+        parts = []
+        if self.listed:
+            parts.append(f"{self.listed} sessions listed")
+        elif not self.skipped and not self.oversize:
+            parts.append("0 sessions in window")
+        if self.child_runs:
+            parts.append(f"{self.child_runs} child runs counted")
+        if self.oversize:
+            parts.append(f"{self.oversize} records skipped on size")
+        if self.skipped:
+            parts.append(f"{self.skipped} sessions skipped on unrecognized shape")
+        return f"{self.agent}: " + ", ".join(parts)
+
+    def as_coverage(self) -> dict:
+        if self.missing:
+            status = "missing"
+        elif self.no_adapter:
+            status = "no_adapter"
+        elif self.unreadable:
+            status = "unreadable"
+        else:
+            status = "ok"
+        return {
+            "agent": self.agent,
+            "path": str(self.path),
+            "status": status,
+            "listed": self.listed,
+            "child_runs": self.child_runs,
+            "skipped": self.skipped,
+            "oversize": self.oversize,
+            "line": self.line(),
+        }
+
+
+class _StoreUnreadable(Exception):
+    """A whole store could not be opened: a corrupt database file, a store
+    path that is not the kind its adapter expects (a file where a folder
+    is expected), or a folder or file the process cannot read. The
+    adapters raise it and read_store turns it into the store's own
+    coverage line."""
+
+
+def read_store(agent: str, path: Path, reader, start: datetime, end: datetime) -> StoreOutcome:
+    """Read one store through its adapter, never failing for absent data.
+
+    reader is the adapter callable (path, start, end) -> (records,
+    child_runs, skipped, oversize); None means no adapter is installed for
+    the store. An adapter that raises _StoreUnreadable becomes the store's
+    "store unreadable" coverage line; any other adapter failure is a
+    genuine defect and propagates.
+    """
+    if reader is None:
+        return StoreOutcome(agent=agent, path=path, no_adapter=True)
+    if not path.exists():
+        return StoreOutcome(agent=agent, path=path, missing=True)
+    try:
+        records, child_runs, skipped, oversize = reader(path, start, end)
+    except _StoreUnreadable:
+        return StoreOutcome(agent=agent, path=path, unreadable=True)
+    return StoreOutcome(
+        agent=agent,
+        path=path,
+        records=list(records),
+        listed=len(records),
+        child_runs=int(child_runs),
+        skipped=int(skipped),
+        oversize=int(oversize),
+    )
+
+
+# ---------------------------------------------------------------------------
+# ZCode adapter (one SQLite database)
+
+
+class _ZcodeShapeError(Exception):
+    """A ZCode record no longer matches the shape the adapter expects."""
+
+
+# The part kinds the ZCode store carries; anything else is a shape change.
+ZCODE_PART_TYPES = frozenset(
+    {"tool", "text", "reasoning", "step-start", "step-finish", "timeline", "compaction"}
+)
+
+
+def _epoch_ms(moment: datetime) -> int:
+    """A UTC moment as epoch milliseconds, the ZCode store's time unit."""
+    return int((moment - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(milliseconds=1))
+
+
+def _ms_to_utc(value: int) -> str:
+    """Epoch milliseconds back to the canonical UTC ISO string."""
+    return format_utc(datetime.fromtimestamp(value / 1000, tz=timezone.utc))
+
+
+def _open_zcode_readonly(path: Path) -> sqlite3.Connection:
+    """Open the store read-only through a SQLite URI.
+
+    mode=ro, never immutable=1: a live store may carry a write-ahead log,
+    and immutable=1 would hide it.
+    """
+    uri = Path(path).resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
+
+
+def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize_box):
+    """One top-level session's common record from its transcript rows.
+
+    Reads the session's messages and parts only (each read names the
+    session identifier); oversize_box[0] counts the parts whose serialized
+    form is over the per-record ceiling, a count that survives a later
+    shape error in the same session. Raises _ZcodeShapeError when any
+    record of the session does not match.
+    """
+    message_rows = conn.execute(
+        "SELECT id, time_created, data FROM message WHERE session_id = ?"
+        " ORDER BY time_created, id",
+        (sid,),
+    ).fetchall()
+    part_rows = conn.execute(
+        "SELECT message_id, time_created, data FROM part WHERE session_id = ?"
+        " ORDER BY time_created, id",
+        (sid,),
+    ).fetchall()
+    parts_by_message: dict = {}
+    for message_id, _part_time, part_data in part_rows:
+        if not isinstance(part_data, str):
+            raise _ZcodeShapeError(f"part data is not text in session {sid}")
+        if over_record_ceiling(len(part_data.encode("utf-8"))):
+            oversize_box[0] += 1
+            continue
+        try:
+            part = json.loads(part_data)
+        except ValueError:
+            raise _ZcodeShapeError(f"part data is not JSON in session {sid}") from None
+        if not isinstance(part, dict) or "type" not in part:
+            raise _ZcodeShapeError(f"part shape unrecognized in session {sid}")
+        parts_by_message.setdefault(message_id, []).append(part)
+    asks: list = []
+    failures: list = []
+    chain: list = []
+    turn_count = 0
+    for message_id, _time, message_data in message_rows:
+        if not isinstance(message_data, str):
+            raise _ZcodeShapeError(f"message data is not text in session {sid}")
+        try:
+            message = json.loads(message_data)
+        except ValueError:
+            raise _ZcodeShapeError(f"message data is not JSON in session {sid}") from None
+        role = message.get("role") if isinstance(message, dict) else None
+        if role not in ("user", "assistant"):
+            raise _ZcodeShapeError(f"message role unrecognized in session {sid}")
+        pieces: list = []
+        for part in parts_by_message.get(message_id, ()):
+            kind = part["type"]
+            if kind == "text":
+                text = part.get("text")
+                if not isinstance(text, str):
+                    raise _ZcodeShapeError(f"text part without text in session {sid}")
+                pieces.append(text)
+            elif kind == "tool":
+                tool = part.get("tool")
+                state = part.get("state")
+                status = state.get("status") if isinstance(state, dict) else None
+                if not isinstance(tool, str) or not isinstance(status, str):
+                    raise _ZcodeShapeError(f"tool part without tool or status in session {sid}")
+                if status != "completed":
+                    failures.append(f"{tool}: {status}")
+            elif kind in ZCODE_PART_TYPES:
+                pass  # reasoning, step, and bookkeeping parts carry no message text
+            else:
+                raise _ZcodeShapeError(f"part type {kind!r} unrecognized in session {sid}")
+        text = "".join(pieces)
+        if role == "user":
+            if message.get("synthetic"):
+                continue  # a synthetic user message is bookkeeping, not an ask
+            turn_count += 1
+            if text:
+                asks.append(cut_message(text))
+        if text:
+            chain.append(text)
+    head, tail, _ = cap_messages(chain)
+    record = SessionRecord(
+        agent="zcode",
+        session_id=str(sid),
+        parent_id=None,
+        project_dir=directory,
+        start=_ms_to_utc(created),
+        end=_ms_to_utc(updated),
+        asks=asks,
+        last_outcome=last_outcome,
+        tool_failures=failures,
+        turn_count=turn_count,
+        commands=[],
+        head_text=head,
+        tail_text=tail,
+    )
+    return record
+
+
+def read_zcode(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int]:
+    """ZCode store adapter: (path, start, end) -> (records, child_runs, skipped, oversize).
+
+    The store is one SQLite database opened read-only. A session is listed
+    when its [time_created, time_updated] span meets the window; a child
+    run (a parent_id, or the subagent_child task type) is counted and its
+    transcript is never read. Every transcript read names a session
+    identifier, so no session outside the selection has a row read. A
+    session whose records no longer match the shape is skipped and
+    counted, never fatal. A whole-store open failure (a file that is not
+    a database, or a store file the process cannot read) raises
+    _StoreUnreadable.
+    """
+    records: list = []
+    child_runs = 0
+    skipped = 0
+    oversize = 0
+    try:
+        conn = _open_zcode_readonly(path)
+    except (sqlite3.DatabaseError, OSError):
+        raise _StoreUnreadable(f"cannot open {path}") from None
+    try:
+        try:
+            sessions = conn.execute(
+                "SELECT id, parent_id, task_type, directory, time_created, time_updated,"
+                " last_outcome FROM session"
+                " WHERE time_created < ? AND time_updated >= ?"
+                " ORDER BY time_created, id",
+                (_epoch_ms(end), _epoch_ms(start)),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            # The session table itself lost its shape: count what is there.
+            try:
+                rows = conn.execute("SELECT id FROM session").fetchall()
+            except sqlite3.Error:
+                rows = []
+            return [], 0, len(rows), 0
+        except sqlite3.DatabaseError:
+            # a file that is not a database announces itself at the first read
+            raise _StoreUnreadable(f"cannot open {path}") from None
+        for sid, parent_id, task_type, directory, created, updated, last_outcome in sessions:
+            if parent_id is not None or task_type == "subagent_child":
+                child_runs += 1
+                continue
+            oversize_box = [0]
+            try:
+                record = _zcode_record(
+                    conn, sid, directory, created, updated, last_outcome, oversize_box
+                )
+            except (sqlite3.OperationalError, _ZcodeShapeError):
+                # the session is skipped, but its oversize parts still count
+                skipped += 1
+                oversize += oversize_box[0]
+                continue
+            oversize += oversize_box[0]
+            records.append(record)
+    finally:
+        conn.close()
+    return records, child_runs, skipped, oversize
+
+
+ADAPTERS["zcode"] = read_zcode
+
+
+# ---------------------------------------------------------------------------
+# Codex adapter (one JSON-lines rollout file per session, under dated folders)
+
+
+class _CodexShapeError(Exception):
+    """A Codex rollout record no longer matches the shape the adapter expects."""
+
+
+# The rollout file name pattern under the sessions folder's YYYY/MM/DD pages.
+CODEX_ROLLOUT_GLOB = "rollout-*.jsonl"
+
+
+def _parse_iso_utc(text):
+    """An ISO 8601 timestamp as a UTC moment, or None.
+
+    Shared by the two file-store adapters. A trailing Z and fractional
+    seconds both parse; anything else returns None and the caller treats
+    the record as an unrecognized shape.
+    """
+    raw = text.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _codex_content_text(item, path_name):
+    """The text of one message item's content list of text items."""
+    content = item.get("content")
+    if not isinstance(content, list):
+        raise _CodexShapeError(f"message item without a content list in {path_name}")
+    pieces = []
+    for piece in content:
+        text = piece.get("text") if isinstance(piece, dict) else None
+        if not isinstance(text, str):
+            raise _CodexShapeError(f"content item without text in {path_name}")
+        pieces.append(text)
+    return "".join(pieces)
+
+
+def _codex_session_record(path, start, end, oversize_box):
+    """One rollout file's common record.
+
+    Reads the file line by line, never whole. A line over the per-record
+    ceiling is skipped and counted into oversize_box[0], never parsed; a
+    line that is not JSON, a first record that is not session_meta, an
+    event_msg whose payload is not an object, and a required record
+    without a usable timestamp all raise _CodexShapeError, which skips the whole
+    session while the oversize lines already counted survive in the box.
+
+    Returns (record, in_window); in_window says whether any record of the
+    session carries a timestamp inside [start, end).
+    """
+    path_name = path.name
+    chain: list = []
+    asks: list = []
+    commands: list = []
+    failures: list = []
+    moments: list = []
+    outcome = None
+    turn_count = 0
+    session_id = None
+    project_dir = None
+    parent_thread_id = None
+    first = True
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for raw_line in handle:
+            line = raw_line.rstrip("\r\n")  # newline characters only, never text
+            if over_record_ceiling(len(line.encode("utf-8"))):
+                oversize_box[0] += 1
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                raise _CodexShapeError(f"rollout line is not JSON in {path_name}") from None
+            if not isinstance(record, dict):
+                raise _CodexShapeError(f"rollout record is not an object in {path_name}")
+            kind, stamp = record.get("type"), record.get("timestamp")
+            moment = _parse_iso_utc(stamp) if isinstance(stamp, str) else None
+            if moment is None and kind in ("session_meta", "event_msg"):
+                raise _CodexShapeError(f"rollout record without a usable timestamp in {path_name}")
+            if moment is not None:
+                moments.append(moment)
+            payload = record.get("payload")
+            if first:
+                first = False
+                if kind != "session_meta" or not isinstance(payload, dict):
+                    raise _CodexShapeError(f"first record is not session_meta in {path_name}")
+                session_id = payload.get("id")
+                if not isinstance(session_id, str) or not session_id:
+                    raise _CodexShapeError(f"session_meta without an id in {path_name}")
+                project_dir = payload.get("cwd")
+                parent_thread_id = payload.get("parent_thread_id")
+                continue
+            if kind != "event_msg":
+                continue  # other record kinds carry no ask, command, or message text
+            if not isinstance(payload, dict):
+                raise _CodexShapeError(f"event_msg without a payload object in {path_name}")
+            event_type = payload.get("type")
+            if event_type == "item_completed":
+                item = payload.get("item")
+                if not isinstance(item, dict):
+                    raise _CodexShapeError(f"item_completed without an item in {path_name}")
+                item_type = item.get("type")
+                if item_type == "UserMessage":
+                    text = _codex_content_text(item, path_name)
+                    turn_count += 1
+                    if text:
+                        asks.append(cut_message(text))
+                        chain.append(text)
+                elif item_type == "AgentMessage":
+                    text = _codex_content_text(item, path_name)
+                    if text:
+                        chain.append(text)
+                elif item_type == "CommandExecution":
+                    command = item.get("command")
+                    if not isinstance(command, str) or not command:
+                        raise _CodexShapeError(f"CommandExecution without a command in {path_name}")
+                    commands.append(command)
+                    if item.get("status") == "failed":
+                        code = item.get("exit_code")
+                        failures.append(
+                            f"{command}: exit {code}" if code is not None else f"{command}: failed"
+                        )
+                # any other item kind carries no ask, command, or message text
+            elif event_type == "task_complete":
+                message = payload.get("last_agent_message")
+                if isinstance(message, str):
+                    outcome = message  # the last task_complete wins
+    if session_id is None:
+        raise _CodexShapeError(f"no session_meta in {path_name}")  # an empty file
+    head, tail, _ = cap_messages(chain)
+    record = SessionRecord(
+        agent="codex",
+        session_id=session_id,
+        parent_id=parent_thread_id,
+        project_dir=project_dir,
+        start=format_utc(min(moments)),
+        end=format_utc(max(moments)),
+        asks=asks,
+        last_outcome=outcome,
+        tool_failures=failures,
+        turn_count=turn_count,
+        commands=commands,
+        head_text=head,
+        tail_text=tail,
+    )
+    in_window = any(start <= moment < end for moment in moments)
+    return record, in_window
+
+
+def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int]:
+    """Codex store adapter: (path, start, end) -> (records, child_runs, skipped, oversize).
+
+    The store is a folder tree of dated subfolders holding one JSON-lines
+    rollout file per session. Files are filtered by modification time
+    first: a file modified before the window start is never read. Among
+    the files read, a session is listed when any of its records carries a
+    timestamp inside the window; a session_meta with a non-null
+    parent_thread_id is a child run and is counted, never listed. A file
+    whose records no longer match the shape, or that cannot be read, is
+    skipped and counted, never fatal; an out-of-window file contributes
+    neither a listed session nor oversize lines. A store path that is not
+    a folder, or a folder that cannot be scanned, raises _StoreUnreadable.
+    """
+    records: list = []
+    child_runs = 0
+    skipped = 0
+    oversize = 0
+    if not Path(path).is_dir():
+        raise _StoreUnreadable(f"not a directory: {path}")
+    try:
+        rollouts = sorted(Path(path).rglob(CODEX_ROLLOUT_GLOB))
+    except OSError:
+        raise _StoreUnreadable(f"cannot scan {path}") from None
+    for rollout in rollouts:
+        oversize_box = [0]
+        try:
+            modified = datetime.fromtimestamp(rollout.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            skipped += 1  # an entry whose own stat fails is one skipped session
+            continue
+        if modified < start:
+            continue  # modified before the window start: not read at all
+        try:
+            record, in_window = _codex_session_record(rollout, start, end, oversize_box)
+        except (_CodexShapeError, OSError):
+            # the session is skipped, but its oversize lines still count
+            skipped += 1
+            oversize += oversize_box[0]
+            continue
+        if not in_window:
+            continue  # an out-of-window file contributes neither listed nor oversize
+        oversize += oversize_box[0]
+        if record.parent_id is not None:
+            child_runs += 1
+            continue
+        records.append(record)
+    records.sort(key=lambda record: (record.start, record.session_id))
+    return records, child_runs, skipped, oversize
+
+
+ADAPTERS["codex"] = read_codex
+
+
+# ---------------------------------------------------------------------------
+# Claude Code adapter (one JSON-lines transcript per session, under a folder per project)
+
+
+class _ClaudeShapeError(Exception):
+    """A Claude Code transcript record no longer matches the shape the adapter expects."""
+
+
+# Every transcript file under the store root: <project>/<session>.jsonl,
+# with child-run transcripts also under <project>/subagents/.
+CLAUDE_TRANSCRIPT_GLOB = "*.jsonl"
+
+
+def _claude_content_items(message, path_name):
+    """The message.content list of one assistant record.
+
+    Anything but a list raises _ClaudeShapeError: an assistant record
+    without a content list is an unrecognized shape.
+    """
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, list):
+        raise _ClaudeShapeError(f"assistant message.content is not a list in {path_name}")
+    return content
+
+
+def _claude_session_record(path, start, end, oversize_box):
+    """One transcript file's common record.
+
+    Reads the file line by line, never whole. A line over the per-record
+    ceiling is skipped and counted into oversize_box[0], never parsed; a
+    line that is not JSON, a required record without a usable timestamp, a user
+    record without message.content, and an assistant content list holding
+    a text item without text or a Bash tool_use without a command all
+    raise _ClaudeShapeError, which skips the whole session while the
+    oversize lines already counted survive in the box.
+
+    Returns (record, in_window, sidechain); in_window says whether any
+    record of the transcript carries a timestamp inside [start, end);
+    sidechain says the transcript belongs to a child run: any record
+    carrying isSidechain true, or a file under a subagents subfolder.
+    """
+    path_name = path.name
+    chain: list = []
+    asks: list = []
+    commands: list = []
+    failures: list = []
+    moments: list = []
+    outcome = None
+    turn_count = 0
+    session_id = None
+    project_dir = None
+    sidechain = path.parent.name == "subagents"
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for raw_line in handle:
+            line = raw_line.rstrip("\r\n")  # newline characters only, never text
+            if over_record_ceiling(len(line.encode("utf-8"))):
+                oversize_box[0] += 1
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                raise _ClaudeShapeError(f"transcript line is not JSON in {path_name}") from None
+            if not isinstance(record, dict):
+                raise _ClaudeShapeError(f"transcript record is not an object in {path_name}")
+            if record.get("isSidechain") is True:
+                sidechain = True
+            kind, stamp = record.get("type"), record.get("timestamp")
+            moment = _parse_iso_utc(stamp) if isinstance(stamp, str) else None
+            if moment is None and kind in ("user", "assistant"):
+                raise _ClaudeShapeError(f"transcript record without a usable timestamp in {path_name}")
+            if moment is not None:
+                moments.append(moment)
+            if session_id is None:
+                candidate = record.get("sessionId")
+                if isinstance(candidate, str) and candidate:
+                    session_id = candidate
+            if project_dir is None and isinstance(record.get("cwd"), str):
+                project_dir = record["cwd"]
+            if kind == "user":
+                # A user record's content is the ask string itself, or a
+                # list of tool_result items carrying no ask.
+                message = record.get("message")
+                content = message.get("content") if isinstance(message, dict) else None
+                if isinstance(content, str):
+                    turn_count += 1
+                    if content:
+                        asks.append(cut_message(content))
+                        chain.append(content)
+                elif isinstance(content, list):
+                    for item in content:
+                        if not isinstance(item, dict) or item.get("type") != "tool_result":
+                            continue
+                        if item.get("is_error") is True:
+                            detail = item.get("content")
+                            detail_text = detail if isinstance(detail, str) and detail else "error"
+                            failures.append(f"{item.get('tool_use_id')}: {detail_text}")
+                else:
+                    raise _ClaudeShapeError(f"user record without message.content in {path_name}")
+            elif kind == "assistant":
+                for item in _claude_content_items(record.get("message"), path_name):
+                    if not isinstance(item, dict):
+                        continue
+                    item_type = item.get("type")
+                    if item_type == "text":
+                        text = item.get("text")
+                        if not isinstance(text, str):
+                            raise _ClaudeShapeError(f"text item without text in {path_name}")
+                        if text:
+                            chain.append(text)
+                            outcome = text  # the last assistant text wins
+                    elif item_type == "tool_use" and item.get("name") == "Bash":
+                        tool_input = item.get("input")
+                        command = tool_input.get("command") if isinstance(tool_input, dict) else None
+                        if not isinstance(command, str) or not command:
+                            raise _ClaudeShapeError(f"Bash tool_use without a command in {path_name}")
+                        commands.append(command)
+                    # thinking and any other item kind carry no message text
+            # any other record kind contributes its timestamp only
+    if session_id is None or not moments:
+        raise _ClaudeShapeError(f"no sessionId or usable timestamp in {path_name}")
+    head, tail, _ = cap_messages(chain)
+    record = SessionRecord(
+        agent="claude-code",
+        session_id=session_id,
+        parent_id=None,
+        project_dir=project_dir,
+        start=format_utc(min(moments)),
+        end=format_utc(max(moments)),
+        asks=asks,
+        last_outcome=outcome,
+        tool_failures=failures,
+        turn_count=turn_count,
+        commands=commands,
+        head_text=head,
+        tail_text=tail,
+    )
+    in_window = any(start <= moment < end for moment in moments)
+    return record, in_window, sidechain
+
+
+def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int]:
+    """Claude Code store adapter: (path, start, end) -> (records, child_runs, skipped, oversize).
+
+    The store is a folder tree with one folder per project holding one
+    JSON-lines transcript file per session. Files are filtered by
+    modification time first: a file modified before the window start is
+    never read. Among the files read, a session is listed when any of its
+    records carries a timestamp inside the window; a child run (records
+    carrying isSidechain true, or a transcript under a subagents
+    subfolder) is counted, never listed. A transcript whose records no
+    longer match the shape, or that cannot be read, is skipped and
+    counted, never fatal; an out-of-window file contributes neither a
+    listed session nor oversize lines. A store path that is not a folder,
+    or a folder that cannot be scanned, raises _StoreUnreadable.
+    """
+    records: list = []
+    child_runs = 0
+    skipped = 0
+    oversize = 0
+    if not Path(path).is_dir():
+        raise _StoreUnreadable(f"not a directory: {path}")
+    try:
+        transcripts = sorted(Path(path).rglob(CLAUDE_TRANSCRIPT_GLOB))
+    except OSError:
+        raise _StoreUnreadable(f"cannot scan {path}") from None
+    for transcript in transcripts:
+        oversize_box = [0]
+        try:
+            modified = datetime.fromtimestamp(transcript.stat().st_mtime, tz=timezone.utc)
+        except OSError:
+            skipped += 1  # an entry whose own stat fails is one skipped session
+            continue
+        if modified < start:
+            continue  # modified before the window start: not read at all
+        try:
+            record, in_window, sidechain = _claude_session_record(transcript, start, end, oversize_box)
+        except (_ClaudeShapeError, OSError):
+            # the session is skipped, but its oversize lines still count
+            skipped += 1
+            oversize += oversize_box[0]
+            continue
+        if not in_window:
+            continue  # an out-of-window file contributes neither listed nor oversize
+        oversize += oversize_box[0]
+        if sidechain:
+            child_runs += 1
+            continue
+        records.append(record)
+    records.sort(key=lambda record: (record.start, record.session_id))
+    return records, child_runs, skipped, oversize
+
+
+ADAPTERS["claude-code"] = read_claude_code
+
+
+# ---------------------------------------------------------------------------
+# facts document and location order
+
+
+def load_facts(facts_path) -> dict:
+    """Parse the opening TOML fence of the gitignored facts document.
+
+    A missing or unreadable file resolves to no facts. A malformed TOML
+    block is a genuine configuration defect and raises.
+    """
+    if facts_path is None:
+        return {}
+    try:
+        text = Path(facts_path).read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    match = re.search(r"```toml\s*\n(.*?)```", text, re.DOTALL)
+    if not match:
+        return {}
+    return tomllib.loads(match.group(1))
+
+
+def find_repo_root(cwd=None):
+    """The repository root of the given directory, or None outside a repo."""
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(cwd) if cwd is not None else None,
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    out = completed.stdout.decode("utf-8", errors="replace").strip()
+    return Path(out) if out else None
+
+
+def resolve_facts_path(override, repo_root=None):
+    """--facts wins, then the repository facts document, then none."""
+    if override:
+        return Path(override).expanduser()
+    if repo_root is not None:
+        candidate = Path(repo_root) / FACTS_RELATIVE
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def resolve_location(override, from_facts, default: Path) -> Path:
+    """The one resolution rule everywhere: override, facts key, then default."""
+    if override:
+        return Path(override).expanduser()
+    if from_facts:
+        return Path(str(from_facts)).expanduser()
+    return Path(default).expanduser()
+
+
+def resolve_store_paths(args, facts: dict) -> dict:
+    """Resolve each of the three store paths in the fixed order."""
+    resolved = {}
+    for agent, spec in STORE_SPECS.items():
+        override = getattr(args, spec["flag"], None)
+        resolved[agent] = resolve_location(override, facts.get(spec["facts_key"]), spec["default"])
+    return resolved
+
+
+def resolve_out_root(args, facts: dict, repo_root=None) -> Path:
+    """--out-root, then the metrics_dir facts key, then the default root.
+
+    A relative root is anchored at the repository root when that is known,
+    else at the working directory.
+    """
+    root = resolve_location(getattr(args, "out_root", None), facts.get(OUT_ROOT_FACTS_KEY), DEFAULT_OUT_ROOT)
+    if not root.is_absolute():
+        anchor = Path(repo_root) if repo_root is not None else Path.cwd()
+        root = anchor / root
+    return root
+
+
+# ---------------------------------------------------------------------------
+# output-root refusal (tracked tree)
+
+
+def ensure_output_root_allowed(
+    out_root: Path,
+    window_end: datetime,
+    probe_parts: Sequence[str] | None = None,
+) -> None:
+    """Refuse an output root inside a git repository that does not ignore it.
+
+    The check runs before the first write and raises DigestError naming the
+    path when the tree's rules would track what the run writes. The probe
+    names the file the run will actually write (the day folder's digest.md
+    for digest, or monthly/<today>/candidates.md for distill), so path- or
+    date-specific ignore rules judge the real path. Outside any repository
+    the write proceeds.
+    """
+    target = Path(out_root).expanduser().resolve()
+    if probe_parts is None:
+        probe = target / DIGEST_DIR_NAME / window_end.strftime("%Y-%m-%d") / "digest.md"
+    else:
+        probe = target.joinpath(DIGEST_DIR_NAME, *probe_parts)
+    existing = target
+    while not existing.is_dir() and existing != existing.parent:
+        existing = existing.parent
+    try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(existing),
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise DigestError(f"cannot test the output root {target}: {exc}") from None
+    if top.returncode != 0:
+        return  # outside any repository: proceed
+    toplevel = top.stdout.decode("utf-8", errors="replace").strip()
+    if not toplevel:
+        return
+    try:
+        check = subprocess.run(
+            ["git", "check-ignore", "--", str(probe)],
+            cwd=toplevel,
+            capture_output=True,
+            check=False,
+        )
+    except OSError as exc:
+        raise DigestError(f"cannot test the output root {target}: {exc}") from None
+    if check.returncode == 0:
+        return  # ignored by the repository's own rules: proceed
+    if check.returncode == 1:
+        raise DigestError(f"refusing output root inside a tracked tree: {target}")
+    reason = check.stderr.decode("utf-8", errors="replace").strip()
+    raise DigestError(f"git check-ignore failed for {target}: {reason}")
+
+
+# ---------------------------------------------------------------------------
+# rendering
+
+
+def sorted_records(outcomes) -> list:
+    """All records in roster order: start time, then agent, then session id.
+
+    Adapters write start in the format_utc shape, so the string order is the
+    time order.
+    """
+    records = [record for outcome in outcomes for record in outcome.records]
+    return sorted(records, key=lambda record: (record.start, record.agent, record.session_id))
+
+
+def _section(lines: list, title: str, items) -> None:
+    lines.append("")
+    lines.append(f"{title}:")
+    if items:
+        lines.extend(f"- {item}" for item in items)
+    else:
+        lines.append("- (none)")
+
+
+def render_card(record: SessionRecord) -> list:
+    lines = [f"### {record.agent} {record.session_id}", ""]
+    lines.append(f"- project: {record.project_dir or '(none)'}")
+    lines.append(f"- span: {record.start} .. {record.end}")
+    lines.append(f"- turns: {record.turn_count}")
+    lines.append(f"- outcome: {record.last_outcome or '(none)'}")
+    _section(lines, "asks", record.asks)
+    _section(lines, "tool failures", record.tool_failures)
+    _section(lines, "commands", record.commands)
+    if record.head_text:
+        lines.append("")
+        lines.append(f"head ({len(record.head_text)} messages):")
+        lines.extend(f"- {text}" for text in record.head_text)
+    if record.tail_text:
+        lines.append("")
+        lines.append(f"tail ({len(record.tail_text)} messages):")
+        lines.extend(f"- {text}" for text in record.tail_text)
+    lines.append("")
+    return lines
+
+
+def render_digest_md(day_date: str, start_text: str, end_text: str, outcomes) -> str:
+    """The reading surface: coverage lines first, then roster and cards."""
+    roster = sorted_records(outcomes)
+    lines = ["# Session digest", ""]
+    lines.append(f"- day: {day_date}")
+    lines.append(f"- window: {start_text} .. {end_text}")
+    lines.append("")
+    lines.append("## Coverage")
+    lines.append("")
+    for outcome in outcomes:
+        lines.append(outcome.line())
+    lines.append("")
+    lines.append(f"## Sessions ({len(roster)} listed)")
+    lines.append("")
+    if not roster:
+        lines.append("No sessions in the window.")
+        lines.append("")
+    for record in roster:
+        lines.append(f"- {record.start} {record.agent} {record.session_id}")
+    for record in roster:
+        lines.extend(render_card(record))
+    return "\n".join(lines) + "\n"
+
+
+def render_records_jsonl(outcomes) -> str:
+    """One common session record per line, in roster order."""
+    lines = [
+        json.dumps(record.to_json_dict(), ensure_ascii=False)
+        for record in sorted_records(outcomes)
+    ]
+    if not lines:
+        return ""
+    return "\n".join(lines) + "\n"
+
+
+def render_coverage_json(outcomes) -> str:
+    """The coverage lines as data, one entry per store."""
+    return json.dumps(
+        [outcome.as_coverage() for outcome in outcomes],
+        indent=2,
+        ensure_ascii=False,
+    ) + "\n"
+
+
+# ---------------------------------------------------------------------------
+# the day folder
+
+
+def _replace_files(folder: Path, payloads: dict) -> None:
+    """Write the named payloads into folder by replace, never in place.
+
+    Each payload is written to a hidden temp sibling and swapped in with
+    os.replace; an existing final is first renamed to a hidden `.prev`
+    sibling. On a failure the prevs are renamed back, so the previous
+    files survive byte-identical, and this run's temps and brand-new
+    finals are removed; the folder is removed again when this call created
+    it. A failed run therefore leaves no partial folder, and a failed
+    rerun leaves the previous state intact. On success the `.prev`
+    siblings are deleted.
+    """
+    existed = folder.is_dir()
+    temps: list[tuple[Path, Path]] = []
+    prevs: list[tuple[Path, Path]] = []
+    fresh: list[Path] = []  # finals that had no previous file before this run
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name, payload in payloads.items():
+            temp = folder / f".{name}.tmp"
+            with open(temp, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            temps.append((temp, folder / name))
+        for temp, final in temps:
+            prev = folder / f".{final.name}.prev"
+            if final.exists():
+                os.replace(final, prev)
+                prevs.append((prev, final))
+            else:
+                fresh.append(final)
+            os.replace(temp, final)
+    except BaseException:
+        for temp, _ in temps:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        for prev, _final in prevs:
+            try:
+                os.replace(prev, _final)  # the previous bytes go back in place
+            except OSError:
+                pass
+        for final in fresh:
+            try:
+                final.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if not existed:
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
+        raise
+    for prev, _ in prevs:
+        try:
+            prev.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def write_day_folder(out_root: Path, day_date: str, payloads: dict) -> Path:
+    """Write the three day-folder files, each by replace, never in place.
+
+    Callers pass fully rendered payloads; _replace_files owns the rollback
+    contract, so a failed run leaves no partial day folder and a failed
+    rerun leaves the previous three files byte-identical.
+    """
+    day_dir = Path(out_root) / DIGEST_DIR_NAME / day_date
+    _replace_files(day_dir, payloads)
+    return day_dir
+
+
+def run_digest(
+    out_root: Path,
+    start: datetime,
+    end: datetime,
+    outcomes: Sequence[StoreOutcome],
+    start_text: str | None = None,
+    end_text: str | None = None,
+) -> Path:
+    """Render and write the day folder for the window; return its path.
+
+    The day folder is <output root>/session-rem/<date>/ with digest.md,
+    records.jsonl, and coverage.json; the date is the window end's UTC
+    date, and a rerun of the same window replaces the three files.
+    """
+    start_text = start_text if start_text is not None else format_utc(start)
+    end_text = end_text if end_text is not None else format_utc(end)
+    day_date = end.astimezone(timezone.utc).date().isoformat()
+    payloads = {
+        "digest.md": render_digest_md(day_date, start_text, end_text, outcomes),
+        "records.jsonl": render_records_jsonl(outcomes),
+        "coverage.json": render_coverage_json(outcomes),
+    }
+    return write_day_folder(Path(out_root), day_date, payloads)
+
+
+# ---------------------------------------------------------------------------
+# monthly distill pass (reads saved day folders only, never raw stores)
+
+
+DISTILL_WINDOW_DAYS = 30
+EVIDENCE_MIN_SESSIONS = 3
+EVIDENCE_MIN_DAYS = 2
+MAX_SOURCE_QUOTES = 3
+SAME_ASK_MIN_CHARS = 40
+COMMAND_SEQUENCE_LENGTH = 3
+CORRECTION_FOLLOWING_WORDS = 3
+COMMAND_PLACEHOLDER = "<arg>"
+MONTHLY_DIR_NAME = "monthly"
+NON_DAY_FOLDERS = frozenset({MONTHLY_DIR_NAME, "friction-audit"})
+CANDIDATE_CLASS_ORDER = {
+    "same-ask": 0,
+    "command-sequence": 1,
+    "correction": 2,
+}
+CORRECTION_SINGLE_MARKERS = frozenset(
+    {"no", "dont", "never", "not", "instead", "stop", "wait", "wrong", "why"}
+)
+
+_DAY_FOLDER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_INTRA_APOSTROPHE_RE = re.compile(r"(?<=\w)['\u2019](?=\w)")
+_ALNUM_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+class _DayFolderError(Exception):
+    """One saved day folder inside the distill window could not be read."""
+
+
+@dataclass(frozen=True)
+class _Occurrence:
+    """One matched ask, command sequence, or correction in a saved record."""
+
+    day: str
+    agent: str
+    session_id: str
+    quote: str
+
+
+@dataclass(frozen=True)
+class DistillCandidate:
+    """One repeated pattern that met the monthly evidence bar."""
+
+    candidate_class: str
+    pattern: str
+    count: int
+    distinct_sessions: int
+    distinct_days: int
+    agents: tuple[str, ...]
+    quotes: tuple[_Occurrence, ...]
+
+
+def _utc_today() -> date:
+    """Today's UTC calendar date."""
+    return datetime.now(timezone.utc).date()
+
+
+def _parse_day_folder_date(name: str) -> date | None:
+    """Parse a YYYY-MM-DD folder name into a date, or None for any other name."""
+    if name in NON_DAY_FOLDERS or not _DAY_FOLDER_RE.match(name):
+        return None
+    try:
+        return date.fromisoformat(name)
+    except ValueError:
+        return None
+
+
+def normalize_text(text: str) -> str:
+    """Lowercase text and collapse to space-separated letters and digits."""
+    collapsed = _INTRA_APOSTROPHE_RE.sub("", text.lower())
+    return " ".join(_ALNUM_WORD_RE.findall(collapsed))
+
+
+def normalize_command(command: str) -> str:
+    """Normalize one command, replacing digit- or slash-bearing tokens."""
+    parts: list[str] = []
+    for token in command.lower().split():
+        if "/" in token or any(ch.isdigit() for ch in token):
+            parts.append(COMMAND_PLACEHOLDER)
+        else:
+            cleaned = normalize_text(token)
+            if cleaned:
+                parts.append(cleaned)
+    return " ".join(parts)
+
+
+def correction_key(ask: str) -> str | None:
+    """Return marker plus next three words when ask opens with a correction marker."""
+    words = normalize_text(ask).split()
+    if len(words) >= 2 and words[0] == "do" and words[1] == "not":
+        marker = "do not"
+        rest = words[2:]
+    elif words and words[0] in CORRECTION_SINGLE_MARKERS:
+        marker = words[0]
+        rest = words[1:]
+    else:
+        return None
+    if len(rest) < CORRECTION_FOLLOWING_WORDS:
+        return None
+    return " ".join([marker, *rest[:CORRECTION_FOLLOWING_WORDS]])
+
+
+def _single_line_quote(text: str) -> str:
+    """Keep a source quote on one report line without altering normal single lines."""
+    return " ".join(text.splitlines()).strip()
+
+
+def _read_day_records(day_entry: Path) -> list[dict]:
+    """Read one saved day folder's records.jsonl line by line.
+
+    Raises _DayFolderError when the folder or its records.jsonl is missing,
+    unreadable, non-UTF-8, non-JSON, or carries malformed required fields.
+    An empty records.jsonl (from an empty-window digest) is valid and
+    returns an empty list.
+    """
+    if not day_entry.is_dir():
+        raise _DayFolderError(f"not a directory: {day_entry.name}")
+    records_path = day_entry / "records.jsonl"
+    if not records_path.is_file():
+        raise _DayFolderError(f"missing records.jsonl in {day_entry.name}")
+    records: list[dict] = []
+    try:
+        with open(records_path, "r", encoding="utf-8") as handle:
+            for raw_line in handle:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    raise _DayFolderError(f"invalid JSON in {day_entry.name}") from None
+                if not isinstance(item, dict):
+                    raise _DayFolderError(f"non-object record in {day_entry.name}")
+                agent = item.get("agent")
+                session_id = item.get("session_id")
+                if not isinstance(agent, str) or not agent:
+                    raise _DayFolderError(f"missing agent in {day_entry.name}")
+                if not isinstance(session_id, str) or not session_id:
+                    raise _DayFolderError(f"missing session_id in {day_entry.name}")
+                if "asks" in item:
+                    asks = item["asks"]
+                    if not isinstance(asks, list) or not all(isinstance(a, str) for a in asks):
+                        raise _DayFolderError(f"malformed asks in {day_entry.name}")
+                else:
+                    asks = []
+                if "commands" in item:
+                    commands = item["commands"]
+                    if not isinstance(commands, list) or not all(isinstance(c, str) for c in commands):
+                        raise _DayFolderError(f"malformed commands in {day_entry.name}")
+                else:
+                    commands = []
+                records.append({
+                    "agent": agent,
+                    "session_id": session_id,
+                    "asks": asks,
+                    "commands": commands,
+                })
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _DayFolderError(f"cannot read {day_entry.name}: {exc}") from None
+    return records
+
+
+def _collect_distill_candidates(day_records: list[tuple[str, list[dict]]]) -> list[DistillCandidate]:
+    """Compute the three mechanical candidate classes and apply the evidence bar."""
+    buckets: dict[tuple[str, str], list[_Occurrence]] = {}
+
+    def record_hit(
+        candidate_class: str,
+        pattern: str,
+        day: str,
+        agent: str,
+        session_id: str,
+        quote: str,
+    ) -> None:
+        buckets.setdefault((candidate_class, pattern), []).append(
+            _Occurrence(day=day, agent=agent, session_id=session_id, quote=_single_line_quote(quote))
+        )
+
+    for day, records in day_records:
+        for record in records:
+            agent = record["agent"]
+            session_id = record["session_id"]
+            for ask in record["asks"]:
+                norm_ask = normalize_text(ask)
+                if len(norm_ask) >= SAME_ASK_MIN_CHARS:
+                    record_hit("same-ask", norm_ask, day, agent, session_id, ask)
+                corr = correction_key(ask)
+                if corr is not None:
+                    record_hit("correction", corr, day, agent, session_id, ask)
+
+            raw_commands = record["commands"]
+            if len(raw_commands) >= COMMAND_SEQUENCE_LENGTH:
+                norm_commands = [normalize_command(cmd) for cmd in raw_commands]
+                for idx in range(len(norm_commands) - COMMAND_SEQUENCE_LENGTH + 1):
+                    window_norm = norm_commands[idx : idx + COMMAND_SEQUENCE_LENGTH]
+                    if all(window_norm):
+                        pattern = " ; ".join(window_norm)
+                        quote = " ; ".join(raw_commands[idx : idx + COMMAND_SEQUENCE_LENGTH])
+                        record_hit("command-sequence", pattern, day, agent, session_id, quote)
+
+    candidates: list[DistillCandidate] = []
+    for (candidate_class, pattern), hits in buckets.items():
+        distinct_sessions = len({(hit.agent, hit.session_id) for hit in hits})
+        distinct_days = len({hit.day for hit in hits})
+        if distinct_sessions < EVIDENCE_MIN_SESSIONS or distinct_days < EVIDENCE_MIN_DAYS:
+            continue
+        agents = tuple(sorted({hit.agent for hit in hits}))
+        ordered_hits = sorted(hits, key=lambda hit: (hit.day, hit.agent, hit.session_id))
+        quotes: list[_Occurrence] = []
+        seen_sessions: set[tuple[str, str]] = set()
+        for hit in ordered_hits:
+            session_key = (hit.agent, hit.session_id)
+            if session_key in seen_sessions:
+                continue
+            seen_sessions.add(session_key)
+            quotes.append(hit)
+            if len(quotes) >= MAX_SOURCE_QUOTES:
+                break
+        candidates.append(
+            DistillCandidate(
+                candidate_class=candidate_class,
+                pattern=pattern,
+                count=len(hits),
+                distinct_sessions=distinct_sessions,
+                distinct_days=distinct_days,
+                agents=agents,
+                quotes=tuple(quotes),
+            )
+        )
+
+    candidates.sort(
+        key=lambda cand: (
+            -cand.distinct_sessions,
+            -cand.distinct_days,
+            -cand.count,
+            CANDIDATE_CLASS_ORDER.get(cand.candidate_class, 99),
+            cand.pattern,
+        )
+    )
+    return candidates
+
+
+def render_candidates_md(
+    report_date: date,
+    window_start: date,
+    days_covered: int,
+    unreadable_days: Sequence[str],
+    candidates: Sequence[DistillCandidate],
+) -> str:
+    """Render the monthly candidates report."""
+    covered_line = f"- days covered: {days_covered} of {DISTILL_WINDOW_DAYS}"
+    if unreadable_days:
+        covered_line += f" (unreadable day folders skipped: {', '.join(unreadable_days)})"
+    lines = [
+        "# Monthly distill candidates",
+        "",
+        f"- date: {report_date.isoformat()}",
+        f"- window: {window_start.isoformat()} .. {report_date.isoformat()}",
+        covered_line,
+        "",
+        "## Candidates",
+        "",
+    ]
+    if not candidates:
+        lines.append("no candidates")
+        return "\n".join(lines) + "\n"
+
+    for index, cand in enumerate(candidates, start=1):
+        lines.append(f"### {index}. {cand.candidate_class}")
+        lines.append("")
+        lines.append(f"- class: {cand.candidate_class}")
+        lines.append(f"- count: {cand.count}")
+        lines.append(f"- distinct sessions: {cand.distinct_sessions}")
+        lines.append(f"- distinct days: {cand.distinct_days}")
+        lines.append(f"- agents: {', '.join(cand.agents)}")
+        lines.append("- quotes:")
+        for quote in cand.quotes:
+            lines.append(f"  - [{quote.day} | {quote.agent} | {quote.session_id}] {quote.quote}")
+        lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def write_monthly_report(out_root: Path, report_date: str, payload: str) -> Path:
+    """Write <out_root>/session-rem/monthly/<report_date>/candidates.md by replace.
+
+    _replace_files owns the rollback contract, so a failed run leaves no
+    partial monthly folder and a failed rerun restores the previous report.
+    """
+    monthly_dir = Path(out_root) / DIGEST_DIR_NAME / MONTHLY_DIR_NAME / report_date
+    _replace_files(monthly_dir, {"candidates.md": payload})
+    return monthly_dir / "candidates.md"
+
+
+def run_distill(out_root: Path, today: date | None = None) -> Path:
+    """Read saved daily records from the last 30 days and write candidates.md.
+
+    Reads only day folders dated within [today - 29 days, today] (30 calendar
+    days) under <out_root>/session-rem/, never raw session stores. Non-dated
+    sibling folders (monthly and friction-audit) and any non-date entries are
+    ignored. Unreadable day folders inside the window are skipped and named on
+    the days covered line. Returns the path to the written candidates.md file.
+    """
+    report_date = today if today is not None else _utc_today()
+    window_start = report_date - timedelta(days=DISTILL_WINDOW_DAYS - 1)
+    root = Path(out_root) / DIGEST_DIR_NAME
+    day_records: list[tuple[str, list[dict]]] = []
+    unreadable_days: list[str] = []
+
+    if root.is_dir():
+        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
+        for entry in entries:
+            folder_date = _parse_day_folder_date(entry.name)
+            if folder_date is None:
+                continue
+            if not (window_start <= folder_date <= report_date):
+                continue
+            try:
+                records = _read_day_records(entry)
+            except _DayFolderError:
+                unreadable_days.append(entry.name)
+                continue
+            day_records.append((entry.name, records))
+
+    candidates = _collect_distill_candidates(day_records)
+    payload = render_candidates_md(
+        report_date=report_date,
+        window_start=window_start,
+        days_covered=len(day_records),
+        unreadable_days=unreadable_days,
+        candidates=candidates,
+    )
+    return write_monthly_report(Path(out_root), report_date.isoformat(), payload)
+
+
+# ---------------------------------------------------------------------------
+# commands
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="session_digest",
+        description="Digest a pinned window of sessions across every agent's store.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True, metavar="command")
+
+    digest = commands.add_parser("digest", help="write one day folder for the window")
+    digest.add_argument("--start", required=True, help="window start, ISO 8601 (a missing zone reads as UTC)")
+    digest.add_argument("--end", required=True, help="window end, ISO 8601 (a missing zone reads as UTC)")
+    digest.add_argument("--facts", help="facts document path (default: the repository facts document)")
+    digest.add_argument("--out-root", help="output root (default: the metrics_dir facts key, then .ai-playbook/metrics)")
+    digest.add_argument("--zcode-db", help="ZCode store (default: the session_store_path facts key, then the built-in default)")
+    digest.add_argument("--codex-dir", help="Codex sessions directory (default: the codex_sessions_dir facts key, then the built-in default)")
+    digest.add_argument("--claude-dir", help="Claude Code projects directory (default: the claude_projects_dir facts key, then the built-in default)")
+
+    distill = commands.add_parser("distill", help="write monthly repeated-work candidates from saved day folders")
+    distill.add_argument("--facts", help="facts document path (default: the repository facts document)")
+    distill.add_argument("--out-root", help="output root (default: the metrics_dir facts key, then .ai-playbook/metrics)")
+    return parser
+
+
+def main(argv=None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "distill":
+        try:
+            repo_root = find_repo_root(Path.cwd())
+            facts = load_facts(resolve_facts_path(args.facts, repo_root))
+            out_root = resolve_out_root(args, facts, repo_root)
+            today = _utc_today()
+            ensure_output_root_allowed(
+                out_root,
+                datetime(today.year, today.month, today.day, tzinfo=timezone.utc),
+                probe_parts=(MONTHLY_DIR_NAME, today.isoformat(), "candidates.md"),
+            )
+            run_distill(out_root, today=today)
+            return 0
+        except Exception as exc:  # the exit contract: any unexpected failure exits 1
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    try:
+        start = parse_timestamp(args.start)
+        end = parse_timestamp(args.end)
+    except UsageError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if not start < end:
+        print("error: --start must be before --end", file=sys.stderr)
+        return 2
+    try:
+        repo_root = find_repo_root(Path.cwd())
+        facts = load_facts(resolve_facts_path(args.facts, repo_root))
+        out_root = resolve_out_root(args, facts, repo_root)
+        ensure_output_root_allowed(out_root, end)
+        store_paths = resolve_store_paths(args, facts)
+        outcomes = [
+            read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end)
+            for agent in AGENT_ORDER
+        ]
+        run_digest(out_root, start, end, outcomes, start_text=args.start, end_text=args.end)
+        return 0
+    except Exception as exc:  # the exit contract: any unexpected failure exits 1
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

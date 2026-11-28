@@ -10,9 +10,10 @@ answer: "Streaming rewrite approved for the log phase (2026-11-26, interactive, 
 ## Options
 
 1. **Approve the streaming rewrite (recommended).** A behavior-preserving plan task rewrites `_scan_logs` to stream line by line and pushes the store watermark filters into SQL; every future run fits the default 1 GiB cap with wide margin, no operator involvement, and the guard keeps its teeth for genuinely runaway processes.
-2. **Raise the cap for this invocation via the ack file.** You create `~/.ai-playbook/memory-guard-acks.json` with a `max_cap_mib` at or above 4096 and runs pass `--operator-ack`; no code changes, but every run of this script may then grow toward 4 GiB and the retain-whole-delta shape stays.
-3. **Both.** The ack unblocks the cadence immediately while the streaming rewrite lands; the ack file is deleted at the rewrite's landing so the raised cap does not outlive its need.
-4. **Keep the per-day staging workaround as the operating mode.** No code, no cap change; each cadence run mines day by day through staged `--logs-dir` invocations (the 2026-11-26 recovery shape, recorded in the audit state), paying several invocations and side-carried chunk digests per cycle indefinitely.
+2. **Raise the cap for this invocation via the ack file, alone or paired with the streaming rewrite.** You create `~/.ai-playbook/memory-guard-acks.json` with a `max_cap_mib` at or above 4096 and runs pass `--operator-ack`; the ack unblocks the cadence immediately while the streaming rewrite lands, and the ack file is deleted at the rewrite's landing so the raised cap does not outlive its need. The ack half alone changes no code, but every run of this script may then grow toward 4 GiB and the retain-whole-delta shape stays.
+3. **Keep the per-day staging workaround as the operating mode.** No code, no cap change; each cadence run mines day by day through staged `--logs-dir` invocations (the 2026-11-26 recovery shape, recorded in the audit state), paying several invocations and side-carried chunk digests per cycle indefinitely.
+
+Merged 2026-11-28: previous options 2 and 3 combined; both named the same ack-file mechanism.
 
 ## What happened
 
@@ -33,9 +34,8 @@ The friction-audit lane is one of the recurring tasks the indefinite-operation m
 ## Examples
 
 - Option 1: the next cadence run (due 2026-12-03) mines the full week in one invocation under the default cap.
-- Option 2: the next cadence run passes `--operator-ack` and peaks somewhere under 4 GiB; the guard admits it on your ack file.
-- Option 3: the 2026-12-03 run uses the ack; the streaming rewrite lands from its plan and the ack file is deleted at that landing.
-- Option 4: the 2026-12-03 run stages per-day invocations and side-carries per-day chunk digests, as today's recovery did.
+- Option 2: the next cadence run passes `--operator-ack` and peaks somewhere under 4 GiB; the guard admits it on your ack file, and when the streaming rewrite lands from its plan the ack file is deleted at that landing.
+- Option 3: the 2026-12-03 run stages per-day invocations and side-carries per-day chunk digests, as today's recovery did.
 
 ## Words used
 
@@ -47,3 +47,8 @@ The friction-audit lane is one of the recurring tasks the indefinite-operation m
 - streaming rewrite: reading each log file line by line with incremental per-day aggregation and freeing per-file structures, plus SQL-side watermark filtering for the store tables.
 - recurrence rule: the rule that asks a question instead of landing another fix when a surface has 3 or more touching records in 60 days, counted by `scripts/cause_check.py`.
 - cadence run: the friction-audit lane's weekly run; its due date is stamped in `.ai-playbook/friction-audit/state.json` as `next_due` (currently 2026-12-03T07:31:05Z).
+- `--logs-dir`: the quant script's argument that points the log-mining phase at a given log directory instead of the default per-day log home; the staging workaround points it at a temporary directory holding one day's log at a time.
+- `--operator-ack`: the memory guard's flag that admits a cap above the default when the operator-owned ack file exists.
+- `_scan_logs`: the quant script's function that implements the log-mining phase.
+- `max_cap_mib`: the ack file's key that states the raised memory cap in MiB; the guard hard-caps it at 4 GiB.
+- `~/.ai-playbook/memory-guard-acks.json`: the operator-owned ack file whose presence plus `--operator-ack` permits the raised cap.

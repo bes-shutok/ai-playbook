@@ -247,10 +247,9 @@ def bash_command_slugs(conn: sqlite3.Connection, prefixes: tuple[Path, ...], sta
     if started_after_ms is not None:
         tool_query += " AND tu.started_at >= ?"
         params.append(started_after_ms)
-    rows = conn.execute(tool_query, params).fetchall()
     slugs: dict[str, str] = {}
     degraded = 0
-    for row_id, part_data in rows:
+    for row_id, part_data in conn.execute(tool_query, params):
         command = None
         if part_data:
             try:
@@ -320,8 +319,7 @@ def collect_day_summaries(conn: sqlite3.Connection, report_dates: set[str] | Non
     if started_after_ms is not None:
         turn_query += " WHERE started_at IS NOT NULL AND started_at >= ?"
         turn_params.append(started_after_ms)
-    turns = conn.execute(turn_query, turn_params).fetchall()
-    for session_id, turn_id, started_at, input_tokens, output_tokens in turns:
+    for session_id, turn_id, started_at, input_tokens, output_tokens in conn.execute(turn_query, turn_params):
         if started_at is None:
             continue
         joined = joined_counts.get((session_id, turn_id), 0)
@@ -387,9 +385,8 @@ def collect_day_rows(conn: sqlite3.Connection, repo_root: Path, started_after_ms
     if started_after_ms is not None:
         row_query += " WHERE started_at IS NOT NULL AND started_at >= ?"
         row_params.append(started_after_ms)
-    rows = conn.execute(row_query, row_params).fetchall()
     buckets: dict[tuple[str, str, str | None], dict] = {}
-    for row_id, session_id, turn_id, started_at, completed_at, duration_ms, tool_name, status in rows:
+    for row_id, session_id, turn_id, started_at, completed_at, duration_ms, tool_name, status in conn.execute(row_query, row_params):
         if started_at is None:
             continue
         date = local_date_from_ms(started_at)

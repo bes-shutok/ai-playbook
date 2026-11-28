@@ -216,6 +216,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             repo_root=str(self.repo), suite=["test_alpha.py"],
             per_script_timeout=10, suite_timeout=30, cleanup_grace=1,
             campaign_timeout=30, profile_witness=[],
+            json_report="-",
         )
         with patch.object(
             runner_module, "RequiredTestSuiteRunner", side_effect=stop_after_sample_resolution,
@@ -224,6 +225,186 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                 runner_module._run_matched_campaign(
                     args, {"scripts/test_alpha.py": ["test_alpha.py::test_one"]},
                 )
+
+    def test_interrupted_ordinary_run_clears_seeded_report_before_work_begins(self):
+        import run_required_test_suite as runner_module
+
+        self.report.write_text('{"status": "stale-from-previous-run"}')
+        neighbor = self.report.with_name("neighbor.json")
+        neighbor.write_text("{}")
+
+        def interrupted_schedule(selected, classifications):
+            self.assertFalse(self.report.exists(),
+                             "seeded report must be cleared before work begins")
+            raise RuntimeError("interrupted before publication")
+
+        child_env = {
+            "AI_PLAYBOOK_TEST_VENV": str(Path(sys.executable).parent),
+            "PATH": str(Path(sys.executable).parent) + os.pathsep +
+                    os.environ.get("PATH", ""),
+        }
+        with patch.object(runner_module, "_safe_first_schedule", interrupted_schedule):
+            with patch.dict(os.environ, child_env, clear=True):
+                result = runner_module.main([
+                    "--repo-root", str(self.repo), "--json-report", str(self.report),
+                ])
+        self.assertEqual(result, 2)
+        self.assertFalse(self.report.exists(),
+                         "seeded report must stay absent after interruption before publication")
+        self.assertTrue(neighbor.is_file(), "a neighboring file must survive the clear")
+
+    def test_interrupted_matched_campaign_clears_seeded_report_before_rounds(self):
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        self.write_suite("test_alpha.py", "def test_one():\n    assert True\n")
+        original_runner = runner_module.RequiredTestSuiteRunner
+        constructor_calls = 0
+
+        class ReachedCampaignRounds(Exception):
+            pass
+
+        def stop_at_round_construction(*args, **kwargs):
+            nonlocal constructor_calls
+            constructor_calls += 1
+            if constructor_calls == 1:
+                return original_runner(*args, **kwargs)
+            raise ReachedCampaignRounds()
+
+        seeded = self.repo / "reports" / "campaign.json"
+        seeded.parent.mkdir(parents=True)
+        seeded.write_text('{"status": "stale-from-previous-run"}')
+        args = SimpleNamespace(
+            repo_root=str(self.repo), suite=["test_alpha.py"],
+            per_script_timeout=10, suite_timeout=30, cleanup_grace=1,
+            campaign_timeout=30, profile_witness=[],
+            json_report="reports/campaign.json",
+        )
+        child_env = {
+            "AI_PLAYBOOK_TEST_VENV": str(Path(sys.executable).parent),
+            "PATH": str(Path(sys.executable).parent) + os.pathsep +
+                    os.environ.get("PATH", ""),
+        }
+        with patch.object(
+            runner_module, "RequiredTestSuiteRunner", side_effect=stop_at_round_construction,
+        ):
+            with patch.dict(os.environ, child_env, clear=True):
+                with self.assertRaises(ReachedCampaignRounds):
+                    runner_module._run_matched_campaign(
+                        args, {"scripts/test_alpha.py": ["test_alpha.py::test_one"]},
+                    )
+        self.assertFalse(seeded.exists(),
+                         "matched campaign must clear the seeded report before its first round")
+        self.assertEqual(constructor_calls, 2)
+
+    def test_rejected_requests_preserve_seeded_report_and_start_no_suite(self):
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        self.report.write_text('{"status": "stale-from-previous-run"}')
+        result = self.run_runner("--cleanup-grace", "20")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cleanup-grace must be positive", result.stderr)
+        self.assertTrue(self.report.is_file(),
+                        "a rejected ordinary request must preserve the seeded report")
+
+        result = self.run_runner("--suite", "scripts/test_nonexistent.py")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not in the live inventory", result.stderr)
+        self.assertTrue(self.report.is_file(),
+                        "a selection-rejected ordinary request must preserve the seeded report")
+
+        self.write_suite("test_alpha.py", "def test_one():\n    assert True\n")
+        seeded = self.repo / "reports" / "campaign.json"
+        seeded.parent.mkdir(parents=True)
+        seeded.write_text('{"status": "stale-from-previous-run"}')
+        args = SimpleNamespace(
+            repo_root=str(self.repo), suite=["test_alpha.py"],
+            per_script_timeout=10, suite_timeout=30, cleanup_grace=1,
+            campaign_timeout=30, profile_witness=[str(self.tmp.name + "/missing-witness.json")],
+            json_report="reports/campaign.json",
+        )
+        with self.assertRaises(ValueError):
+            runner_module._run_matched_campaign(
+                args, {"scripts/test_alpha.py": ["test_alpha.py::test_one"]},
+            )
+        self.assertTrue(seeded.is_file(),
+                        "a rejected matched request must preserve the seeded report")
+
+    def test_non_removable_report_destination_fails_before_work(self):
+        self.report.parent.mkdir(parents=True, exist_ok=True)
+        self.report.mkdir()
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("runner error", result.stderr)
+        self.assertTrue(self.report.is_dir(), "a non-removable destination must survive")
+
+    def test_clear_targets_publication_entry_relative_and_absolute(self):
+        import run_required_test_suite as runner_module
+
+        seeded = self.repo / "reports" / "r.json"
+        seeded.parent.mkdir(parents=True)
+        seeded.write_text('{"status": "stale-from-previous-run"}')
+
+        def interrupted_schedule(selected, classifications):
+            raise RuntimeError("interrupted before publication")
+
+        outside = Path(self.tmp.name) / "outside"
+        outside.mkdir()
+        child_env = {
+            "AI_PLAYBOOK_TEST_VENV": str(Path(sys.executable).parent),
+            "PATH": str(Path(sys.executable).parent) + os.pathsep +
+                    os.environ.get("PATH", ""),
+        }
+        previous = Path.cwd()
+        with patch.object(runner_module, "_safe_first_schedule", interrupted_schedule):
+            try:
+                os.chdir(outside)
+                with patch.dict(os.environ, child_env, clear=True):
+                    result = runner_module.main([
+                        "--repo-root", str(self.repo), "--json-report", "reports/r.json",
+                    ])
+            finally:
+                os.chdir(previous)
+        self.assertEqual(result, 2)
+        self.assertFalse(seeded.exists(),
+                         "relative destination clears the same entry publication writes")
+        self.assertFalse((outside / "reports" / "r.json").exists())
+
+    def test_completed_run_publishes_fresh_report_over_stale_seed(self):
+        self.write_suite("test_alpha.py", "def test_one():\n    assert True\n")
+        self.report.write_text('{"status": "stale-from-previous-run"}')
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = self.read_report()
+        self.assertEqual(payload["status"], "passed")
+        self.assertNotIn("stale", self.report.read_text())
+
+    def test_clear_spares_neighbor_and_symlink_referent(self):
+        import run_required_test_suite as runner_module
+
+        base = Path(self.tmp.name) / "clearme"
+        base.mkdir()
+        referent = base / "referent.json"
+        referent.write_text('{"real": true}')
+        target = base / "report.json"
+        target.symlink_to(referent)
+        neighbor = base / "neighbor.json"
+        neighbor.write_text("{}")
+        runner_module._clear_stale_report(str(target), str(self.repo))
+        self.assertFalse(target.exists(), "the destination symlink itself is removed")
+        self.assertTrue(referent.is_file(), "unlinking the destination preserves its referent")
+        self.assertTrue(neighbor.is_file(), "a neighboring file survives")
+        runner_module._clear_stale_report(str(target), str(self.repo))
+
+    def test_clear_ignores_stdout_and_none_destinations(self):
+        import run_required_test_suite as runner_module
+
+        sentinel = Path(self.tmp.name) / "sentinel.json"
+        sentinel.write_text("{}")
+        runner_module._clear_stale_report(None, str(self.repo))
+        runner_module._clear_stale_report("-", str(self.repo))
+        self.assertTrue(sentinel.is_file())
 
     def test_focused_selection_is_partial_and_full_inventory_is_rederived(self):
         self.write_suite("test_alpha.py", "def test_alpha():\n    assert True\n")
@@ -1421,6 +1602,12 @@ class SpawnRegistrationMechanismTest(unittest.TestCase):
         import run_required_test_suite as runner_module
 
         self.runner_module = runner_module
+        # Landing-form isolation: an outer landing run advertises its own
+        # registration directory into this worker's environ; pin it away at
+        # class scope so every test here sees only the values it sets itself
+        # (witnessed 2026-11-28: registration tests flaked under the runner
+        # while green standalone at identical bytes).
+        self.pin_environment_value(runner_module.REGISTRATION_DIR_ENV, None)
 
     def write_suite(self, name: str, source: str) -> Path:
         path = self.repo / "scripts" / name
@@ -1563,8 +1750,6 @@ class SpawnRegistrationMechanismTest(unittest.TestCase):
         )
 
     def test_registration_helper_is_a_recorded_noop_without_the_environment(self):
-        self.pin_environment_value(self.runner_module.REGISTRATION_DIR_ENV, None)
-
         record = self.runner_module.register_spawned_descendant(4194303)
 
         self.assertFalse(record["registered"], record)
@@ -1598,9 +1783,6 @@ class SpawnRegistrationMechanismTest(unittest.TestCase):
     def test_child_env_advertises_the_suites_registration_directory(self):
         runner = self.runner_module.RequiredTestSuiteRunner(self.repo)
         var = self.runner_module._registration_dir_var
-        # isolation: an outer landing run advertises its own registration dir into this
-        # worker's environ; pin it away so the assertions see only the context-set value
-        self.pin_environment_value(self.runner_module.REGISTRATION_DIR_ENV, None)
         token = var.set(self.registration_dir)
         try:
             env = runner._child_env()

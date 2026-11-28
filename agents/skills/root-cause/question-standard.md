@@ -5,8 +5,7 @@ Load this file only when you write a question for the operator. The ask conditio
 
 ## Question file
 
-Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the
-same surface is added to the file's `for:` list.
+Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered.
 
 Front matter:
 
@@ -22,7 +21,10 @@ answer: ""
 - `asked`: the date the question was written.
 - `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, the entry's anticipated plan path (docs/history/plans/<emission-date>-<entry-slug>.md) joins this list at emission time, beside the origin row; the investigate skill's Stage 4 emission rule owns the composition duty, and this file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty: a decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
 - `answer`: empty until the operator answers. Then it holds the operator's words in double quotes.
-  It may span lines.
+  It may span lines. Recording the answer carries the Answer-recording disposition duty of
+  `agents/skills/plans/plan-lifecycle.md` (prune dead entries; dispose when the list holds no
+  entries). The presentation, the recording, the adjudication routing, and the disposal are owned
+  by `agents/skills/answer/SKILL.md`.
 
 **Answered** means all three of these are true:
 
@@ -61,4 +63,4 @@ rule for `cause_check.py` is the one given for `seen` in `SKILL.md`). It must pr
 `OUTCOME: pass`. It checks the section names and order, the question length, the option count,
 identifiers in the question and options, and a `Words used` entry for each backticked term and
 identifier. Check the wording and the option order yourself.
-`python3 scripts/cause_check.py digest --repo .` shows every open question in one view.
+`python3 scripts/cause_check.py digest --repo .` shows every open question and any answered residue in one view.

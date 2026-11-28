@@ -1,6 +1,7 @@
 ---
 worth: yes
 reason: re-triaged 2026-11-25: neither canonical home carries the promoted text (python_guidelines stdlib-provenance 0 hits, user corpus mutation-matrix 0 hits); promotion still owed
+plan: docs/history/plans/2026-11-28-learn-captures-shared-corpus-promotion.md
 where: docs/maintenance/development_lessons.md
 added: 2026-10-21
 ---

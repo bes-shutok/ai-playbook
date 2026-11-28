@@ -23,20 +23,20 @@ for the whole run.
 
 EXECUTION CLAIM, the branch this session creates before any plan work: the branch is the claim. A plan task is done when its checkbox is ticked on `main`; a branch for a done task is not a claim. Run `git branch exec/<plan-slug>-t<N> main` for the first unticked task `<N>`; git refuses when the exact name exists, and that refusal means another run holds the task: stand down writing nothing and report the branch name. After the branch exists, re-read the plan checkbox on `main`; when the task is already done, delete the branch this session created and stand down. A stale claim is another run's branch with no activity for 7 days (the newer of its last own commit, `git log -1 main..<branch>`, and its creation, `git reflog show <branch>`, last entry; a missing reflog is unknown): report it to the operator and never take it over. Delete only a branch this session created: the landing run deletes its own task branch after the merge, and an owned stand-down deletes it at once.
 
-PER-EXECUTION WORKTREE, created before any plan work: this run creates its
-own ad-hoc worktree on the branch it claimed (`exec/<plan-slug>-t<N>`) per the Worktree-first
-standard section in agents/skills/execute-plan/SKILL.md, and all plan work, task
-commits, the archive commit, and the review loop run inside that worktree on
-that branch: `git worktree add <dir> exec/<plan-slug>-t<N>`; complete the standard's full Transfer-in implementation in the
-worktree before the PRE-STEP readiness gate, and capture the closeout baseline (the
-execute-plan session bootstrap's closeout-baseline capture) as part of the
-run's setup so the closeout migration never refuses on a missing baseline;
-if the worktree cannot be created, delete the branch this session created
-and stand down writing
-nothing.
+PER-EXECUTION WORKTREE, created before any plan work: this run resolves its placement
+per the Worktree-first standard (agents/skills/execute-plan/worktree-first.md); under the
+worktrees resolution it creates its own ad-hoc worktree on the branch it claimed
+(`exec/<plan-slug>-t<N>`); under the primary resolution the setup first applies the policy home's held-root test (a held root waits or stands down at the claim step) and the primary checkout on that
+claimed branch is the placement root; all plan work, task commits, the archive
+commit, and the review loop run inside the placement root (`git worktree add <dir>
+exec/<plan-slug>-t<N>` under the worktrees resolution); under the worktrees resolution complete the standard's full
+Transfer-in implementation in the placement root before the PRE-STEP readiness gate; under the primary resolution the placement root's homes already carry the run's gitignored inputs, no transfer-in, and
+capture the closeout baseline (the execute-plan session bootstrap's closeout-baseline
+capture) as part of the run's setup so the closeout migration never refuses on a
+missing baseline; under the worktrees resolution, if the worktree cannot be created, delete the branch this session created and stand down writing nothing.
 
-Before any plan work (in the run's worktree, after the standard's transfer-in
-step): verify no merge or rebase is in progress in the run's own worktree and
+Before any plan work (in the placement root, after the standard's transfer-in
+step): verify no merge or rebase is in progress in the placement root and
 the run's own per-worktree done lock is free; if either fails, stand down and
 write nothing. Pick-time same-target coverage re-derivation (lesson 250,
 docs/maintenance/development_lessons.md, the rule of record): before the first
@@ -109,11 +109,11 @@ TASK-BOUNDARY CHECKPOINT, a standing duty at every green task boundary of this r
 
 CANDIDATE DERIVATION (mirror; the owning rule is D1's Executed-field dispatch input bullet in agents/skills/maintenance/decisions.md): the execution candidate set derives from the plans root plus the plan-header `Executed:` field, never from landing-commit surface; both execution lanes own their terminal-state writer (the `done: execute` closeout's `Executed:` flip to `yes (<recorded tip>)`, the pre-squash branch tip sha).
 
-Execute {some_plan} via the execute-plan skill: inside the run's own ad-hoc
-worktree that the PER-EXECUTION WORKTREE duty created before any plan work,
-on the worktree's own branch (the worktree's own branch already satisfies
-the Phase 0 worktree setup; run the remaining run-setup steps inside it),
-one task at a time with
+Execute {some_plan} via the execute-plan skill: inside the placement root the
+PER-EXECUTION WORKTREE duty resolved before any plan work (under the worktrees
+resolution the run's own ad-hoc worktree, whose branch already satisfies the
+Phase 0 worktree setup; run the remaining run-setup steps inside it; under the
+primary resolution the primary checkout on the claimed branch), one task at a time with
 tests green, plan checkboxes marked, plain boundary commits
 per task (each boundary writes its `task_boundary:` manifest row; done runs once
 per run at the final closeout), then Phase 3 review/fix loop until one fresh review of the current
@@ -129,14 +129,14 @@ non-blocking fix-risk asks by recording per review-staging's receiving-review
 consumer row and surface them in the exit report. Archive the plan per the plans
 skill, delete each backlog origin item file in the same commit, and after any git-mv
 verify the committed destination carries its content edits (rename-commit trap);
-the archive commit is a per-run worktree commit: the archive move, the origin
+the archive commit is a placement-root commit on the run's branch: the archive move, the origin
 deletion, and the archive
-commit run inside this run's worktree on the run's branch and ride the final
-squash merge, never as a primary-checkout commit. That branch-riding shape is
+commit run inside the placement root on the run's branch and ride the final
+squash merge, never as off-branch commits. That branch-riding shape is
 the only rider surface: the origin deletion rides the same run branch as rider commits before the landing
 critical section, never as main follow-up commits after the landing. Before
 the landing, diff the run branch's delta for the run's closeout riders (the riders this paragraph names above, plus for ad-hoc maintenance landings the ad-hoc log's receipt-paired entry removal) and add any missing rider on the branch.
-Then run the done skill ONLY on clean exit; it runs in this worktree; done
+Then run the done skill ONLY on clean exit; it runs in the placement root; done
 locks are keyed per-worktree on --show-toplevel,
 so the run's done lock is its own (stand down if a peer holds that worktree's
 done lock); commit only this session's files (leave foreign staged files and
@@ -145,7 +145,7 @@ peer changes alone); the merge landing lock stays repo-keyed and is taken by the
 checkout-flow project's resolved base differs from this landing target, and
 the landing fails closed
 naming both refs):
-the run lands with `bash scripts/land_squash.sh land <run-branch> --test-cmd <the run's required test command> --base <default>`, run from the run worktree. The script squashes the branch to one commit, rebases it onto the default branch, runs the tests outside the merge lock, then inside the merge lock (`scripts/done-lock.sh`) checks that the primary checkout is on the default branch and runs `git merge --ff-only`. The session never holds the merge lock, never commits in the primary checkout, and never forces. If the default branch moved, the primary checkout is dirty on landed paths, or the merge refuses, the script rebases and tests again and retries once. A landing that still stops is reported with its branch to the operator: keep the branch, delete the run worktree, chain nothing, and do not retry. On a pass, confirm with the landed-commit test for the run's archived plan path (`git cat-file -e refs/heads/<default>:<archived-plan-path>`). If the execution ran in an ad-hoc worktree, then before removing that worktree, move every review staging doc the run wrote under the worktree's .ai-playbook/reviews/ into the primary checkout's .ai-playbook/reviews/ (that folder is gitignored, so reviews never ride the squash) and verify them present; keep the worktree and report if any file cannot be moved or verified. Then remove the worktree and delete the run's own task branch (its claim). Never push.
+the run lands with `bash scripts/land_squash.sh land <run-branch> --test-cmd <the run's required test command> --base <default>`, run from the placement root, with the base branch checked out in the placement root first under the primary resolution. The script squashes the branch to one commit, rebases it onto the default branch, runs the tests outside the merge lock, then inside the merge lock (`scripts/done-lock.sh`) checks that the primary checkout is on the default branch and runs `git merge --ff-only`. Under the worktrees resolution the session never commits in the primary checkout; under the primary resolution its commits land in the placement root on the run's task branch. The session never holds the merge lock and never forces. If the default branch moved, the primary checkout is dirty on landed paths, or the merge refuses, the script rebases and tests again and retries once. A landing that still stops is reported with its branch to the operator: keep the branch, delete the run worktree under the worktrees resolution, chain nothing, and do not retry. On a pass, confirm with the landed-commit test for the run's archived plan path (`git cat-file -e refs/heads/<default>:<archived-plan-path>`). If the execution ran in an ad-hoc worktree, then before removing that worktree, move every review staging doc the run wrote under the worktree's .ai-playbook/reviews/ into the primary checkout's .ai-playbook/reviews/ (that folder is gitignored, so reviews never ride the squash) and verify them present; keep the worktree and report if any file cannot be moved or verified. Then, under the worktrees resolution, remove the worktree; under every resolution delete the run's own task branch (its claim). Never push.
 
 **Runtime applicability:** This successor-dispatch procedure is ZCode-only. Under D-17, Codex keeps the current session and resumes the normal maintenance lane decision after closeout, executing the next eligible target in the same session; see the completed Codex continuation plan at `docs/history/plans/completed/2026-11-02-maintenance-codex-continuation.md`.
 
@@ -154,6 +154,8 @@ ZCODE SUCCESSOR DISPATCH, after the final squash merge passes and before ending 
 CLOSING PARK DISCHARGE DUTY, before ending: read the primary checkout's `.ai-playbook/scheduler-state.json` (explicit-rooted form); when pending_rearm or pending_dispatch is set and this session passes the able-session precheck (the child-side primitive precheck discipline the re-arm duty above applies), discharge the parked intents in this same session before ending, guard-bound: re-arm per the recipe from the paired payload copy (consuming it after the state edit survives) and/or dispatch the retained target per its kind through the normal path (a retained entry carrying the quota-pause-resume token discharges by its paired payload copy's re-derivation path, never a fresh dispatch, under the park-discharge arm's guard set (survey-arms.md, the park-discharge duty: validity and liveness)) (the reader's validation arms and gates apply), then clear the discharged field in one targeted state edit; on primitive absence, leave the park standing (the existing park-and-stop behavior) and end; a parked intent whose note carries the stop-before-exhaustion token is not a discharge candidate in this session: leave it standing and end (the first boundary after the reset whose probe is fresh discharges it).
 
 QUOTA-PAUSE RESUME-ARM DUTY: this lane's pause resume-arm duty is the authoring blueprint's QUOTA-PAUSE RESUME-ARM DUTY paragraph (agents/skills/maintenance/template-authoring.md), the definition's one home, applied by reference with nothing restated beyond the lane mapping stated here; the lane mapping: the arming actor and the reduced-toolset terminal follow that paragraph exactly.
+
+WORK-CONSERVATION CONTINUATION DUTY: this lane's work-conservation continuation duty is the authoring blueprint's WORK-CONSERVATION CONTINUATION DUTY paragraph (agents/skills/maintenance/template-authoring.md), the definition's one home, applied by reference with nothing restated beyond the lane mapping stated here; the lane mapping: given an execution carrier finishing its task, the same continuation runs through this defer, the lane's landed selection rule being the execution lane's own Exec-mode selection rule re-run, urgency-first (D1's ordering by reference for its plans segment), with the successor-dispatch duty composing unchanged beside the continuation (the ZCODE SUCCESSOR DISPATCH paragraph above keeps its own dispatch surface and chain guards).
 
 SCOPED DRY-EXIT REPORT DUTY (apply at the dry boundary, when this session's own scoped candidate set is exhausted (its dispatch source dry, covered, or gone) even when other queues hold work, before any dry stand-down or `loop-exit:queue-empty` exit): the stand-down report names the source-queue depth and the adjacent prompt-directory depths, each depth a count of entries still available to pick (not declined, not covered by an open plan or a live claim), for this lane `docs/history/prompts/plan/` beside the scoped `docs/history/prompts/exec/`; the report shape defers by reference to the authoring blueprint's DRY-EXIT SELF-SERVE DUTY paragraph (agents/skills/maintenance/template-authoring.md), the definition's one home, which this duty never restates beyond the lane mapping stated here; this duty is report-only: it adds no investigate conversion and no in-session authoring to the execution lane, and an explicit current operator stop or a low 5h reading at the dry boundary still wins with the depth report in the stand-down report.
 

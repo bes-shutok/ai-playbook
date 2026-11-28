@@ -24,12 +24,12 @@ agents/skills/maintenance/zcode.md ("Recurring automation recipe"), following th
 park-path pairing rule; a refused re-arm records the "rearm_note" field per the recipe
 and the session continues with its work order below.
 
-PER-EXECUTION WORKTREE: this run works inside its own ad-hoc worktree created per the
-Worktree-first standard section in agents/skills/execute-plan/SKILL.md (the duty every
-execution payload carries), the primary checkout's gitignored facts file copied in first
+PER-EXECUTION WORKTREE: under the worktrees resolution this run works inside its own
+ad-hoc worktree created per the Worktree-first standard (agents/skills/execute-plan/worktree-first.md;
+the duty every execution payload carries), the primary checkout's gitignored facts file copied in first
 (the first copy of the standard's transfer-in step; complete the standard's transfer-in
 for the run's other gitignored inputs), landing under the standard's merge-landing-lock
-discipline; a failed create stands down writing nothing.
+discipline; a failed create stands down writing nothing; under the primary resolution the setup first applies the policy home's held-root test (a held root waits or stands down at the claim step), checks the claimed `exec/<plan-slug>-t<N>` branch out in the primary checkout, and that primary checkout on the claimed branch is the placement root, no worktree and no transfer-in.
 
 WORK ORDER (the target plan is the serialized plan named by the live ledger entry; the
 blocked ref is <blocked_on>, the bare ref name from the entry's blocked_on field):
@@ -50,7 +50,7 @@ blocked ref is <blocked_on>, the bare ref name from the entry's blocked_on field
 5. Run the branch's own validation gate set (the branch's own tests, checks, and the
    repository's hygiene gates; a dependency branch has no plan-owned gate list, so the
    branch's own gate set and the unblock child's own final gates below are the gate set).
-6. Land the branch with `bash scripts/land_squash.sh land <blocked_on-branch> --test-cmd <the branch's own test command>`. The script rebases onto the default branch, runs the tests outside the merge lock, and fast-forwards under the merge lock (one retry). A stopped landing takes the gate-refusal deferral path below and the branch is reported to the operator, never forced.
+6. Land the branch with `bash scripts/land_squash.sh land <blocked_on-branch> --test-cmd <the branch's own test command>`, run from the placement root, with the base branch checked out in the placement root first under the primary resolution. The script rebases onto the default branch, runs the tests outside the merge lock, and fast-forwards under the merge lock (one retry). A stopped landing takes the gate-refusal deferral path below and the branch is reported to the operator, never forced.
 7. On a verified landing, record the landing's squash commit sha as the entry's
    "landed_as" in its own targeted edit FIRST (the sha must be durably observable before
    any clear), then clear the ledger entry in a second targeted edit, and queue-prepend the

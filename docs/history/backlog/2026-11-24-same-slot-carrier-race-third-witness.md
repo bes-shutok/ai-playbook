@@ -3,7 +3,7 @@ worth: yes
 reason: re-triaged 2026-11-25: operator answered the same-slot race question (e7ed334f5: lookup-before-arming plus a select-next condition sanctioned); the carrier-arming preference skill-text amendment is still owed
 where: agents/skills/maintenance/scheduling.md
 added: 2026-11-24
-seen: 5
+seen: 6
 level: cause
 ---
 # Backlog: same-slot twin carriers raced the author walk a third time; a decline decided minutes earlier nearly executed against the winner's live claim
@@ -16,4 +16,6 @@ Expected: two same-slot author carriers share one queue safely because the branc
 
 ## Why it keeps happening
 
-seen: 5 (the scheduling surface by the repository counter). The arming-side cause is on record and operator-owned: schedule asks arm fresh carriers without a duplicate-lookup pass by standing preference, so same-slot twins recur by design. The lessons corpus records the two earlier races (2026-10-18 and 2026-11-16) and notes both resolved through work-time disk re-derivation; this third instance adds the near-miss shape where a destructive disposition (the decline) was already decided when the claim appeared, and only the action-time re-check prevented it.
+seen: 6 (the scheduling surface by the repository counter). The arming-side cause is on record and operator-owned: schedule asks arm fresh carriers without a duplicate-lookup pass by standing preference, so same-slot twins recur by design. The lessons corpus records the two earlier races (2026-10-18 and 2026-11-16) and notes both resolved through work-time disk re-derivation; this third instance adds the near-miss shape where a destructive disposition (the decline) was already decided when the claim appeared, and only the action-time re-check prevented it.
+
+Witnesses 2026-11-29 (session-rem day folder 2026-11-29; zcode sessions sess_553fee08, sess_ab98298d, sess_c1ac55d8, sess_c9ebbe11): the sanctioned lookup-before-arming pass is now practiced and still does not close the twin window for batched asks. A parallel batch of scheduling sessions (2026-11-28 18:22 to 18:26 WET) armed two 01:00 WET exec twins for 2026-11-29 (automation-06a91ce8, automation-4cbfaa77) and two 04:00 WET exec twins (automation-395ae863, automation-e4ebe5b3); each session ran the pre-arm listing first, but the listing ran before its sibling's create existed, so no listing could see the twin. The 01:00 pair raced at fire time and the loser was refused the branch claim and stood down (work-time re-derivation held; one arming session named the twins to the operator and no carrier was deleted). The still-owed carrier-arming amendment must price this parallel-create race window, which a serial duplicate-lookup cannot cover; the batch also stacked nine same-night exec and author carriers whose later fires mostly stand down on an empty dispatchable set.

@@ -33,7 +33,7 @@ T1 is computed. T2 to T4 are declared by the author and challenged by the review
 - **Seen:** the number of backlog rows and plans added under `docs/history/backlog/` or
   `docs/history/plans/` in the 60 days ending at the work's first commit date (today when it is
   not committed) whose first 12 lines name a surface as an exact path token. Deleted and completed
-  items count. Pass the item being checked to `--exclude`. Question files are not counted.
+  items count. Pass the item being checked to `--exclude`, repeatable when several origins need separate exclusion. Question files are not counted.
 
   ```bash
   python3 scripts/cause_check.py seen --repo . [--until <date>] [--exclude <path>] <surface>...
@@ -135,11 +135,11 @@ real diff. The agent asks the operator only when one of these is true:
 
 So the agent may remove machinery on its own, but it asks before it adds machinery.
 
-**How to ask.** Read `question-standard.md` first. In an interactive session, ask in chat with the
-same layout, then record the answer in the question file, quoted. In an unattended session, write
-the question file, run `python3 scripts/cause_check.py lint-question <file>` on it, hold the work,
-and go on with other work. Only the operator's own words fill `answer:`. An unattended run never
-writes it, and never fills it with a default.
+**How to ask.** Read `question-standard.md` first. In an interactive session, present the question
+and record the answer per `agents/skills/answer/SKILL.md`, which owns the answer side. In an
+unattended session, write the question file, run `python3 scripts/cause_check.py lint-question
+<file>` on it, hold the work, and go on with other work. Only the operator's own words fill
+`answer:`. An unattended run never writes it, and never fills it with a default.
 
 ## Integration Points
 
@@ -157,6 +157,10 @@ writes it, and never fills it with a default.
 - **plans:** Phase 1 runs the problem framing (the cause check, and the cause pass on a trigger)
   before its scope-extension gate, and the Step 1.4 block records the result. A lean cause fix is
   plan scope.
+- **answer:** the answer skill is the consumer of the intake side this skill provides; when a
+  question file exists, the presentation, the verbatim answer recording, the adjudication routing,
+  and the disposal are owned by `agents/skills/answer/SKILL.md`; this skill keeps the Question
+  standard, the recurrence rule, and the mechanical checks.
 - **review-plan:** Step 1 reads the cause inputs for the workers, a fired trigger with no accepted lean
   resolution and no answered operator decision is a readiness blocker, and a dispute of the cause or
   the lean claim that survives the fold is A4.
@@ -170,6 +174,7 @@ writes it, and never fills it with a default.
   `failed` with `outcome_reason` `needs-operator` and earns no failure or progress credit. The
   authoring prompt never accepts an ask condition by default: it writes the question file, lands it
   on its own branch, and ends the run with no plan.
+- **session-rem:** a recurring pattern first seen in a session digest enters a cause pass as history evidence; its Seen count still comes from `scripts/cause_check.py seen`, never from a digest's own counts.
 
 ## Sources
 

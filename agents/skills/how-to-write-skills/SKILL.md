@@ -77,7 +77,7 @@ Keep SKILL.md focused:
 - **Essentials only** in main file
 - **Details** in references/
 - **Examples** in assets/
-- Follow the shared ASD-STE100 Issue 9 policy in [docs/AGENTS.md](../../../docs/AGENTS.md); keep the full policy there.
+- Follow the shared ASD-STE100 Issue 9 policy in [docs/AGENTS.md](../../../docs/AGENTS.md); keep the full policy there. Check each file before you finish: run `python3 scripts/check_sentence_length.py <file>` and make its report pass. Then check the words. A word that is not everyday English must have a home. The home is a name (a file, a command, a tool), an entry in `docs/maintenance/glossary.md`, or a term section of the same file.
 - **Domain gates only:** do not add lengthy tool-choice, retry-loop, or verification guardrails to compensate for default agent behavior (wrong tool, unverified edits, confirmation loops). State format, scope, and workflow gates; keep procedural "how to edit" rules to one short paragraph when needed.
 
 ### 3. Model-Invoked Design

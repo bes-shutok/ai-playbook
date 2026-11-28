@@ -110,3 +110,71 @@ _Avoid_: overlapping task ownership
 **Independent task branch**:
 A branch containing its predecessor chain and current task, with later tasks absent, that passes task-specific validation.
 _Avoid_: branch that needs a descendant task to build or pass validation
+
+**Landing closeout**:
+The named step of the plan lifecycle that makes the archive and completion commits of a landing on the run's own branch.
+_Avoid_: the last steps, landing wrap-up
+
+**Question-file closeout**:
+The named step of the plan lifecycle that settles the archived plan's question file. It removes the plan from the file's `for:` list, clears dead entries, and disposes the emptied file by the disposition rule.
+The keep arm moves the emptied file to `docs/history/questions/answered/`.
+The remove arm deletes it only when its answer stands verbatim in the archived plan.
+It never deletes a file that approves machinery or that a surviving document cites.
+When unsure, keep.
+_Avoid_: question file cleanup, the last steps
+
+**Answer-recording disposition**:
+The ask-side arm of the question-file disposition. The asking plan records the operator's answer in its question file. That same commit clears dead entries and settles the emptied file by the Question-file closeout's disposition rule.
+_Avoid_: answer filing, question answer archive
+
+**indeterminate-recording duty**:
+A field of a plan's missing-input fallback declaration. It states how the run records its work while the declared input stays missing.
+_Avoid_: unknown-input handling, uncertainty recording
+
+**disclosure duty**:
+A field of a plan's missing-input fallback declaration. It states what the run must tell the operator about the missing input and its effect.
+_Avoid_: transparency requirement, reporting obligation
+
+**plain-globish**:
+The bar for a plan's Why and Outcome sections: plain sentences in everyday words. The Outcome holds one aim sentence plus two to four result bullets.
+_Avoid_: simplified English, globish alone
+
+**5h-wall arm**:
+The reset-anchored arm of the maintenance Occupied-lane chaining duty. When a quota-leg-unfit stop or an evidence-recorded wall has no standing carrier to resume it, it arms a one-shot carrier at the reset-anchored minute.
+_Avoid_: the reset-anchored successor, quota reset retry
+
+**Quota leg**:
+The quota-pressure leg of the maintenance continue-loop condition. It consults the usage window and decides whether another run fits before it continues.
+_Avoid_: quota check, quota guard
+
+**Mid-run wall arm**:
+The quota leg's arm for a usage-limit refusal that hits a run mid-flight. It arms a one-shot resume carrier at the reset-anchored minute, records the wall on the boundary's pause surface, and ends the turn.
+_Avoid_: wall resume duty, quota restart
+
+**Arm (guard flag)**:
+The contract verbs `arm` and `armed` of the budget-guard flag state. To arm is to write the guard flag for a window at its canonical path; armed means the flag stands with a future epoch.
+_Avoid_: enable the flag, activate the flag
+
+**grill**:
+The question round with the operator that removes doubt before a plan is written. Its word survives in frozen Step 1.4 output-contract literals, skill names, and the plan-prescribed carriers part 3 of the findings record names.
+_Avoid_: question round (in prose)
+
+**maintenance-selected arm**:
+The dispatch choice where the maintenance loop asks a plans authoring session to select one item under its standing authorization. `agents/skills/maintenance/SKILL.md` and `agents/skills/grill-with-docs/SKILL.md` cite it by name.
+_Avoid_: the authoring arm alone
+
+**house word**:
+A word that this repository gave a special meaning. The plain-words-first rule replaces one that has a plain equivalent.
+_Avoid_: term of art alone (unqualified)
+
+**kept word**:
+A house word that stays because it names a file, a script, a field, a check, or a cited label. Each one gets a glossary entry.
+_Avoid_: frozen word
+
+**pinned-phrase test**:
+A test that requires a phrase word for word in a skill file. It changes in the same change as the phrase.
+_Avoid_: snapshot test
+
+**freeze list**:
+The list of the text that must stay word for word, each literal with its reader. Part 5 of the findings record holds the pilot's list.
+_Avoid_: frozen list

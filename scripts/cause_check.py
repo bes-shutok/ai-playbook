@@ -16,7 +16,9 @@ Commands:
   lint-question FILE
       Check FILE against the Question standard; exit 1 with one line per failure.
   digest --repo DIR
-      Print each unanswered question: question line, recommended option, age, `for:` count.
+      Print each unanswered question in the open folder: question line, recommended option,
+      age, `for:` count, then answered residue: answered question files still standing
+      in the open folder.
   lean-check --repo DIR --base REF --head REF --plan PATH
       Judge a `Resolution: lean` plan against the real diff. PATH is the base-side path.
 
@@ -40,10 +42,15 @@ import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import facts_paths
+
 WINDOW_DAYS = 60
 SEEN_THRESHOLD = 3
 HEADER_LINES = 12
 QUESTIONS_DIR = "docs/history/questions"
+ANSWERED_DIR = QUESTIONS_DIR + "/answered"
 README = QUESTIONS_DIR + "/README.md"
 SCAN_DIRS = ("docs/history/backlog", "docs/history/plans")
 ARCHIVE_DIRS = ("completed", "deferred", "rejected")
@@ -245,17 +252,44 @@ def is_answered(data) -> bool:
     return answer is not None and answer.strip().lower() not in PLACEHOLDERS
 
 
+def answered_dir(repo) -> str:
+    """The repo-relative answered folder: the optional `questions_answered_dir` facts key,
+    else the built-in default; a missing key or file takes the default with no error.
+    A key value that escapes the repo, names the open folder, or does not resolve to an
+    existing directory is ignored (default governs)."""
+    raw = facts_paths.resolve_toml_key_raw(Path(repo), "questions_answered_dir")
+    if raw:
+        resolved = (Path(repo) / _norm(raw)).resolve()
+        repo_root = Path(repo).resolve()
+        if (
+            repo_root in resolved.parents
+            and resolved != (repo_root / QUESTIONS_DIR).resolve()
+            and resolved.is_dir()
+        ):
+            return resolved.relative_to(repo_root).as_posix()
+    return ANSWERED_DIR
+
+
 def question_files(repo):
-    """[(repo-relative path, front matter, text)] for every question file."""
+    """[(repo-relative path, front matter, text)] for every question file in the
+    open folder and the answered folder."""
     out = []
-    directory = Path(repo) / QUESTIONS_DIR
-    for path in sorted(directory.glob("*.md")) if directory.is_dir() else []:
-        if path.name == "README.md":
-            continue
-        text = _read(path)
-        data = parse_front_matter(text)
-        if data is not None:
-            out.append((path.relative_to(repo).as_posix(), data, text))
+    open_dir = Path(repo) / QUESTIONS_DIR
+    answered = Path(repo) / answered_dir(repo)
+    folders = []
+    if open_dir.is_dir():
+        folders.append(open_dir)
+    if answered.is_dir() and answered != open_dir:
+        folders.append(answered)
+    for folder in folders:
+        for path in sorted(folder.glob("*.md")):
+            if path.name == "README.md":
+                continue
+            text = _read(path)
+            data = parse_front_matter(text)
+            if data is not None:
+                out.append((path.relative_to(repo).as_posix(), data, text))
+    out.sort(key=lambda item: item[0])
     return out
 
 
@@ -381,7 +415,12 @@ def cmd_lint_question(args):
 
 def cmd_digest(args):
     _check_repo(args.repo)
-    open_files = [(p, d, t) for p, d, t in question_files(args.repo) if not is_answered(d)]
+    answered_rel = answered_dir(args.repo)
+    standing = [
+        (p, d, t) for p, d, t in question_files(args.repo) if PurePosixPath(p).parent.as_posix() != answered_rel
+    ]
+    residue = [p for p, d, _ in standing if is_answered(d)]
+    open_files = [(p, d, t) for p, d, t in standing if not is_answered(d)]
     if not open_files:
         print("digest: no open questions")
     for path, data, text in open_files:
@@ -394,6 +433,10 @@ def cmd_digest(args):
         print("%s: %s" % (path, question or "(no question line)"))
         print("  recommended: %s" % (re.sub(r"^(\d+[.)]|[-*])\s+", "", options[0])[:200] if options else "(none)"))
         print("  age: %s; for: %d" % (age, len(data["for"])))
+    if residue:
+        print("answered residue: %d" % len(residue))
+        for path in residue:
+            print("  %s" % path)
     return 0
 
 

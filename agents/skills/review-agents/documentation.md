@@ -231,6 +231,7 @@ For plan documents, run after the decision-order gates:
 - **Terms first and always rendered:** the `## Terms` section is the plan dictionary; it is the first section after the header metadata block and renders even when empty. A plan whose Terms is missing, is not first, or is absent while the prose uses plan- or project-specific terms is a finding.
 - **Why section present and plain:** the `## Why` section follows Terms and carries the reason for the change in one to three plain sentences. A missing Why, or a Why that narrates history instead of the reason, is a finding.
 - **Dictionary coverage over the rule range:** from `## Why` through `## Evaluation Criteria` inclusive, prose stays human-readable with only required jargon, and every plan- or project-specific term used in that range has a `## Terms` entry. A range term without a Terms entry is a finding; this tightens gate 4 for this range, the reader's working surface.
+- **Buffer dictionary first:** at the first review round of an authored plan, read the requirements buffer beside the plan (`{tmp_dir}/plan-requirements-<slug>.md`). Each term in `## Terms` must be in the buffer's `## Dictionary`. A missing term is a blocking finding. A later round does not repeat this check.
 - **Counterparts:** the declaration audit (`review-plan` item 8) flags the section-order half; the plans skill template owns the format. Findings block like required elements.
 
 Suggest: reword to plain English, add the one-line Terms bullet, or (for a missing Terms or Why) add the section per the plans template.

@@ -6,7 +6,7 @@ This folder holds questions that an agent could not settle by itself and that on
 
 ## Format
 
-Each file follows the Question standard in `agents/skills/root-cause/question-standard.md`. The name is `<date>-<slug>.md`. There is one open file per surface. Later work on the same surface is added to the file's `for:` list.
+Each file follows the Question standard in `agents/skills/root-cause/question-standard.md`. The name is `<date>-<slug>.md`. There is one open file per surface. Later work on the same surface is added to the file's `for:` list while its answer stands empty.
 
 ## Lifecycle
 
@@ -14,9 +14,12 @@ Each file follows the Question standard in `agents/skills/root-cause/question-st
 2. While `answer:` is empty, every plan and backlog row in the `for:` list is held. The maintenance survey does not pick held work, and it does not count a held run as a failure. A plan whose readiness run prints `needs-operator:` is held the same way, with or without a question file.
 3. Only the operator's own words fill `answer:`, in double quotes.
 4. A plan that the file decides names it in its `Operator decision:` header line, and the file lists the plan in its `for:` list. Once the file is answered, the readiness check passes.
-5. When such a plan is archived, the plan is removed from the `for:` list, and the file is deleted when the list is empty. The archived plan records the answer and the deciding commit.
+5. When such a plan is archived, the plan is removed from the `for:` list, dead entries are pruned, and the file is disposed when the list is empty: moved to `docs/history/questions/answered/` (standing approvals) or deleted (work-specific questions, answer already verbatim in the archived plan). The archived plan records the answer and the deciding commit.
+6. When an answer is recorded and dead entries are pruned, an empty list disposes the file the same way.
 
-`python3 scripts/cause_check.py digest --repo .` shows every open question in one view.
+When a question file exists, the presentation, the recording, the adjudication routing, and the disposal are owned by `agents/skills/answer/SKILL.md`.
+
+`python3 scripts/cause_check.py digest --repo .` shows every open question and any answered residue in one view.
 
 ## Worked example
 
