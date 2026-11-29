@@ -5,9 +5,10 @@ Covers the mtime-first file filter and the any-record-in-window listing
 rule, child runs counted and never listed (isSidechain records and the
 subagents subfolder), asks, commands, tool failures, and the last
 assistant text outcome, the per-line and head-and-tail caps at their
-exact boundary values, the fail-open arms, the adapter's installation in
-the digest registry, and one digest run that assembles all three
-adapters into a single day folder.
+exact boundary values, the bounded-retention tracemalloc witnesses, the
+fail-open arms, the adapter's installation in the digest registry, and
+one digest run that assembles all three adapters into a single day
+folder.
 
 All fixtures are invented Claude Code-shaped transcript files built under
 temporary directories; no real session text is used.
@@ -23,9 +24,11 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -101,6 +104,83 @@ def claude_line_of_exact_size(session_id, marker, target_bytes):
     return data
 
 
+# The bounded-retention witness fixture sizes, mirroring the ZCode
+# giant-witness pattern: two tracemalloc runs through the digest entry
+# point, each asserting its traced peak, never relying on the memory
+# guard as the discriminator (python_guidelines 21). The giant transcript
+# (whole-session uncut messages) discriminates the chain accumulation
+# regression; the thin transcript (very many timestamp-only records, no
+# message text) discriminates the O(1) moments regression on its own.
+# Measured at exactly these sizes with fixtures only: the fixed reader
+# peaks at 3.7 MiB on the giant transcript and 0.3 MiB on the thin one,
+# the chain-reverted reader peaks at 96.6 MiB traced, and the
+# moments-reverted reader peaks at 5.5 MiB traced, so the 50 MiB and
+# 2 MiB bounds hold with wide margins on both sides.
+GIANT_MESSAGES = 2_000
+GIANT_TEXT_CHARS = 48_000
+GIANT_PEAK_BOUND = 50 * 1024 * 1024
+THIN_RECORDS = 100_000
+THIN_PEAK_BOUND = 2 * 1024 * 1024
+
+
+def giant_text(index):
+    """The giant message text at `index`, unique, padded, under the ceiling."""
+    marker = f"m{index:05d}|"
+    return marker + "p" * (GIANT_TEXT_CHARS - len(marker))
+
+
+def giant_transcript_line(index):
+    """One giant transcript line: a user ask every fifth, assistant between."""
+    moment = INSIDE + timedelta(seconds=index)
+    text = giant_text(index)
+    if index % 5 == 0:
+        return json.dumps({
+            "type": "user", "sessionId": "cc-giant", "timestamp": iso(moment),
+            "cwd": PROJECT_DIR, "isSidechain": False,
+            "message": {"role": "user", "content": text},
+        }, separators=(",", ":"))
+    return json.dumps({
+        "type": "assistant", "sessionId": "cc-giant", "timestamp": iso(moment),
+        "cwd": PROJECT_DIR, "isSidechain": False,
+        "message": {"role": "assistant", "content": [{"type": "text", "text": text}]},
+    }, separators=(",", ":"))
+
+
+def thin_note_line(index):
+    """One timestamp-only note line: a kind the adapter only timestamps."""
+    stamp = f"2026-11-25T08:00:00.{index:06d}Z"
+    return json.dumps({"timestamp": stamp, "type": "note"}, separators=(",", ":"))
+
+
+def thin_ask_line():
+    """The one user ask that names the thin transcript's session."""
+    return json.dumps({
+        "type": "user", "sessionId": "cc-thin", "timestamp": iso(INSIDE),
+        "cwd": PROJECT_DIR, "isSidechain": False,
+        "message": {"role": "user", "content": "thin fixture ask"},
+    }, separators=(",", ":"))
+
+
+def write_witness_transcript(case, name, first_lines, body_line, count):
+    """Stream a witness transcript to disk, one rendered line at a time.
+
+    The fixture is never held in memory as a whole: each body line is
+    rendered, written, and dropped, so the traced window sees the reader
+    alone (the ZCode giant-witness streaming discipline).
+    """
+    folder = case.store / "proj-giant"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.jsonl"
+    with path.open("w", encoding="utf-8") as handle:
+        for line in first_lines:
+            handle.write(line + "\n")
+        for index in range(1, count + 1):
+            handle.write(body_line(index) + "\n")
+    stamp = INSIDE.timestamp()
+    os.utime(path, (stamp, stamp))
+    return path
+
+
 class TranscriptBuilder:
     """Collects the invented JSON lines of one transcript file and writes it."""
 
@@ -133,6 +213,11 @@ class TranscriptBuilder:
         if content is not None:
             item["content"] = content
         self.lines.append(self._record(timestamp, {"role": "user", "content": [item]}))
+        return self
+
+    def user_content_items(self, timestamp, items):
+        """A user record whose message.content is a list of content items."""
+        self.lines.append(self._record(timestamp, {"role": "user", "content": items}))
         return self
 
     def assistant_text(self, timestamp, text):
@@ -197,6 +282,17 @@ CREATE TABLE IF NOT EXISTS part (
     time_created INTEGER,
     sequence INTEGER,
     data TEXT
+);
+CREATE TABLE IF NOT EXISTS tool_usage (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT,
+    tool_name TEXT,
+    status TEXT,
+    started_at INTEGER,
+    cancelled_by_user INTEGER,
+    error_type TEXT,
+    error_code TEXT,
+    error_message TEXT
 );
 """
 
@@ -291,7 +387,7 @@ class WindowTests(ClaudeFixtureCase):
         TranscriptBuilder("cc-early").user_ask("2026-11-25T08:00:00Z", "early fixture ask"
                                                ).assistant_text("2026-11-25T08:05:00Z", "early fixture reply"
                                                                 ).write(self, "cc-early", project="proj-early")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-early", "cc-late"])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
@@ -307,7 +403,7 @@ class WindowTests(ClaudeFixtureCase):
         builder.user_ask(iso(INSIDE), "ask inside an old file")
         builder.raw_line("this is not json at all")
         builder.write(self, "cc-old", mtime=BEFORE_WINDOW)
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(records, [])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
@@ -315,14 +411,14 @@ class WindowTests(ClaudeFixtureCase):
     def test_file_modified_exactly_at_window_start_is_read(self):
         TranscriptBuilder("cc-touched").user_ask(iso(INSIDE), "ask in a file touched at the start"
                                                   ).write(self, "cc-touched", mtime=WINDOW_START)
-        records, _, skipped, oversize = self.read()
+        records, _, skipped, oversize, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-touched"])
         self.assertEqual(skipped, 0)
 
     def test_equal_start_sessions_return_in_session_id_order(self):
         TranscriptBuilder("cc-tie-two").user_ask(iso(INSIDE), "tie two fixture ask").write(self, "cc-tie-two")
         TranscriptBuilder("cc-tie-one").user_ask(iso(INSIDE), "tie one fixture ask").write(self, "cc-tie-one")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-tie-one", "cc-tie-two"])
 
     def test_session_listed_when_any_record_timestamp_inside_window(self):
@@ -336,7 +432,7 @@ class WindowTests(ClaudeFixtureCase):
         TranscriptBuilder("cc-before").user_ask("2026-11-23T10:00:00Z", "before fixture ask"
                                                 ).assistant_text("2026-11-23T11:00:00Z", "before fixture reply"
                                                                  ).write(self, "cc-before")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-spanning"])
         self.assertEqual(records[0].start, utc_text(datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc)))
         self.assertEqual(records[0].end, utc_text(INSIDE))
@@ -353,7 +449,7 @@ class WindowTests(ClaudeFixtureCase):
             {"type": "other", "sessionId": "cc-ancillary", "timestamp": iso(ancillary_time)},
         ])
         builder.write(self, "cc-ancillary")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-ancillary"])
         self.assertEqual(records[0].start, utc_text(ancillary_time))
         self.assertEqual(records[0].end, utc_text(INSIDE))
@@ -366,7 +462,7 @@ class WindowTests(ClaudeFixtureCase):
             "type": "other", "sessionId": "cc-ancillary-window", "timestamp": iso(INSIDE),
         })
         builder.write(self, "cc-ancillary-window")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-ancillary-window"])
         self.assertEqual(records[0].start, utc_text(BEFORE_WINDOW))
         self.assertEqual(records[0].end, utc_text(INSIDE))
@@ -378,7 +474,7 @@ class WindowTests(ClaudeFixtureCase):
         })).raw_line(json.dumps({
             "type": "other", "sessionId": "cc-no-time", "timestamp": "not-a-timestamp",
         })).write(self, "cc-no-time")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(records, [])
         self.assertEqual((child_runs, skipped, oversize), (0, 1, 0))
 
@@ -391,7 +487,7 @@ class WindowTests(ClaudeFixtureCase):
         assistant_malformed.user_ask(iso(INSIDE), "fixture ask")
         assistant_malformed.assistant_text("not-a-timestamp", "fixture reply")
         assistant_malformed.write(self, "assistant-malformed")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(records, [])
         self.assertEqual((child_runs, skipped, oversize), (0, 2, 0))
 
@@ -400,7 +496,7 @@ class WindowTests(ClaudeFixtureCase):
                                                   ).write(self, "cc-at-start")
         TranscriptBuilder("cc-at-end").user_ask(iso(WINDOW_END), "at-end fixture ask"
                                                 ).write(self, "cc-at-end")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-at-start"])
 
 
@@ -416,7 +512,7 @@ class ExclusionTests(ClaudeFixtureCase):
         # the folder alone marks the child run.
         TranscriptBuilder("cc-sub").user_ask(iso(INSIDE), "subagent fixture ask"
                                              ).write(self, "cc-sub", subagents=True)
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-top"])
         self.assertEqual(child_runs, 2)
         self.assertEqual(skipped, 0)
@@ -431,7 +527,7 @@ class ExclusionTests(ClaudeFixtureCase):
         # all fall before the window start: never counted.
         TranscriptBuilder("cc-old-child", sidechain=True).user_ask("2026-11-23T10:00:00Z", "old child fixture ask"
                                                                      ).write(self, "cc-old-child")
-        records, child_runs, _, _ = self.read()
+        records, child_runs, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-live-top"])
         self.assertEqual(child_runs, 0)
 
@@ -451,7 +547,7 @@ class ExtractionTests(ClaudeFixtureCase):
         builder.assistant_thinking("2026-11-25T08:06:00Z", "fixture thought")
         builder.assistant_text("2026-11-25T08:07:00Z", "final fixture reply")
         builder.write(self, "cc-flow")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         record = records[0]
         self.assertEqual(record.agent, "claude-code")
         self.assertEqual(record.session_id, "cc-flow")
@@ -475,7 +571,7 @@ class ExtractionTests(ClaudeFixtureCase):
         builder.assistant_text("2026-11-25T08:02:00Z", "fixture reply one")
         builder.tool_result("2026-11-25T08:03:00Z", "toolu-two", is_error=False, content="fixture ok text two")
         builder.write(self, "cc-tools")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         record = records[0]
         self.assertEqual(record.asks, [])
         self.assertEqual(record.turn_count, 0)
@@ -484,7 +580,7 @@ class ExtractionTests(ClaudeFixtureCase):
     def test_session_without_assistant_text_has_no_outcome(self):
         TranscriptBuilder("cc-truncated").user_ask(iso(INSIDE), "truncated fixture ask"
                                                    ).write(self, "cc-truncated")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertIsNone(records[0].last_outcome)
 
     def test_error_tool_result_without_content_renders_the_fallback(self):
@@ -493,8 +589,138 @@ class ExtractionTests(ClaudeFixtureCase):
         builder.bash_tool_use("2026-11-25T08:02:00Z", "fixture command one", tool_use_id="toolu-one")
         builder.tool_result("2026-11-25T08:03:00Z", "toolu-one", is_error=True, content=None)
         builder.write(self, "cc-fallback")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual(records[0].tool_failures, ["toolu-one: error"])
+
+
+class UserContentListTests(ClaudeFixtureCase):
+    """User records whose message.content is a list of content items.
+
+    Text items join into one ask (the ZCode adapter's join idiom); a
+    text-only list whose text items all carry empty text lands the
+    session on the shape-skip line, never silence; degenerate lists (an
+    empty list, or a list of only unknown-typed items) keep today's
+    silent listing.
+    """
+
+    def test_text_only_list_items_join_into_one_ask_with_a_turn(self):
+        builder = TranscriptBuilder("cc-joined")
+        builder.user_content_items("2026-11-25T08:01:00Z", [
+            {"type": "text", "text": "fixture ask part one "},
+            {"type": "text", "text": "fixture ask part two"},
+        ])
+        builder.assistant_text("2026-11-25T08:02:00Z", "fixture reply one")
+        builder.write(self, "cc-joined")
+        records, _, skipped, oversize, _ = self.read()
+        record = records[0]
+        self.assertEqual(record.asks, ["fixture ask part one fixture ask part two"])
+        self.assertEqual(record.turn_count, 1)
+        self.assertEqual(skipped, 0)
+        self.assertIn("fixture ask part one fixture ask part two", record.head_text)
+
+    def test_text_only_list_of_empty_texts_lands_on_the_shape_skip_line(self):
+        builder = TranscriptBuilder("cc-empty-texts")
+        builder.user_content_items(iso(INSIDE), [
+            {"type": "text", "text": ""},
+            {"type": "text", "text": ""},
+        ])
+        builder.write(self, "cc-empty-texts")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual(records, [])
+        self.assertEqual((child_runs, skipped, oversize), (0, 1, 0))
+        outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
+                                WINDOW_START, WINDOW_END)
+        self.assertEqual(
+            outcome.line(),
+            "claude-code: 1 sessions skipped on unrecognized shape",
+        )
+
+    def test_empty_content_list_and_unknown_only_list_stay_silently_listed(self):
+        empty_list = TranscriptBuilder("cc-empty-list")
+        empty_list.user_content_items("2026-11-25T08:01:00Z", [])
+        empty_list.assistant_text("2026-11-25T08:02:00Z", "empty list fixture reply")
+        empty_list.write(self, "cc-empty-list")
+        unknown_only = TranscriptBuilder("cc-unknown-only")
+        unknown_only.user_content_items("2026-11-25T08:03:00Z", [
+            {"type": "image", "source": {"type": "base64", "data": "fixture-bytes"}},
+        ])
+        unknown_only.assistant_text("2026-11-25T08:04:00Z", "unknown only fixture reply")
+        unknown_only.write(self, "cc-unknown-only")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual(
+            [record.session_id for record in records],
+            ["cc-empty-list", "cc-unknown-only"],
+        )
+        for record in records:
+            self.assertEqual(record.asks, [])
+            self.assertEqual(record.turn_count, 0)
+        self.assertEqual((child_runs, skipped, oversize), (0, 0, 0))
+
+    def test_mixed_text_and_tool_result_items_join_the_ask_and_collect_failures(self):
+        builder = TranscriptBuilder("cc-mixed-items")
+        builder.user_content_items("2026-11-25T08:01:00Z", [
+            {"type": "text", "text": "mixed "},
+            {"type": "text", "text": "fixture ask"},
+            {"type": "tool_result", "tool_use_id": "toolu-x", "is_error": True,
+             "content": "mixed fixture error"},
+            {"type": "tool_result", "tool_use_id": "toolu-ok", "is_error": False,
+             "content": "mixed fixture ok"},
+        ])
+        builder.assistant_text("2026-11-25T08:02:00Z", "mixed fixture reply")
+        builder.write(self, "cc-mixed-items")
+        records, _, skipped, oversize, _ = self.read()
+        record = records[0]
+        self.assertEqual(record.asks, ["mixed fixture ask"])
+        self.assertEqual(record.turn_count, 1)
+        self.assertEqual(record.tool_failures, ["toolu-x: mixed fixture error"])
+        self.assertEqual(skipped, 0)
+
+    def test_tool_result_items_beside_other_item_types_keep_todays_behavior(self):
+        # Safety witness: tool_result items beside unknown-typed items keep
+        # today's behavior: no ask, failures collected, unknown types
+        # ignored, no crash.
+        builder = TranscriptBuilder("cc-tools-beside")
+        builder.user_content_items("2026-11-25T08:01:00Z", [
+            {"type": "tool_result", "tool_use_id": "toolu-err", "is_error": True,
+             "content": "witness fixture error"},
+            {"type": "image", "source": {"type": "base64", "data": "fixture-bytes"}},
+            {"type": "tool_result", "tool_use_id": "toolu-ok", "is_error": False,
+             "content": "witness fixture ok"},
+        ])
+        builder.assistant_text("2026-11-25T08:02:00Z", "witness fixture reply")
+        builder.write(self, "cc-tools-beside")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        record = records[0]
+        self.assertEqual(record.session_id, "cc-tools-beside")
+        self.assertEqual(record.asks, [])
+        self.assertEqual(record.turn_count, 0)
+        self.assertEqual(record.tool_failures, ["toolu-err: witness fixture error"])
+        self.assertEqual((child_runs, skipped, oversize), (0, 0, 0))
+
+    def test_empty_texts_beside_a_tool_result_keep_the_turn_without_an_ask(self):
+        builder = TranscriptBuilder("cc-empty-texts-mixed")
+        builder.user_content_items("2026-11-25T08:01:00Z", [
+            {"type": "text", "text": ""},
+            {"type": "tool_result", "tool_use_id": "t1", "is_error": False,
+             "content": "empty texts mixed fixture ok"},
+        ])
+        builder.assistant_text("2026-11-25T08:02:00Z", "empty texts mixed fixture reply")
+        builder.write(self, "cc-empty-texts-mixed")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((records[0].asks, records[0].turn_count, child_runs, skipped, oversize),
+                         ([], 1, 0, 0, 0))
+
+    def test_partially_empty_text_only_list_joins_the_non_empty_items(self):
+        builder = TranscriptBuilder("cc-partial-empty")
+        builder.user_content_items("2026-11-25T08:01:00Z", [
+            {"type": "text", "text": ""},
+            {"type": "text", "text": "partial fixture ask"},
+        ])
+        builder.assistant_text("2026-11-25T08:02:00Z", "partial fixture reply")
+        builder.write(self, "cc-partial-empty")
+        records, _, skipped, oversize, _ = self.read()
+        self.assertEqual((records[0].asks, records[0].turn_count, skipped),
+                         (["partial fixture ask"], 1, 0))
 
 
 class CapsBoundaryTests(ClaudeFixtureCase):
@@ -505,7 +731,7 @@ class CapsBoundaryTests(ClaudeFixtureCase):
         builder.raw_line(claude_line_of_exact_size("cc-capped", "ok-line-marker", 65536))
         builder.raw_line(claude_line_of_exact_size("cc-capped", "big-line-marker", 65537))
         builder.write(self, "cc-capped")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
         self.assertEqual(oversize, 1)
@@ -518,7 +744,7 @@ class CapsBoundaryTests(ClaudeFixtureCase):
         builder.user_ask(iso(INSIDE), "sized fixture ask")
         builder.raw_line(claude_line_of_exact_size("cc-sized", "big-line-marker", 65537))
         builder.write(self, "cc-sized")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((len(records), child_runs, skipped, oversize), (1, 0, 0, 1))
         outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
                                 WINDOW_START, WINDOW_END)
@@ -535,7 +761,7 @@ class CapsBoundaryTests(ClaudeFixtureCase):
         builder.raw_line(claude_line_of_exact_size("cc-mixed", "big-line-marker", 65537))
         builder.raw_line("this is not json at all")
         builder.write(self, "cc-mixed")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((len(records), child_runs), (0, 0))
         self.assertEqual((skipped, oversize), (1, 1))
         outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
@@ -548,7 +774,7 @@ class CapsBoundaryTests(ClaudeFixtureCase):
         for index in range(1, 46):
             builder.user_ask(f"2026-11-25T08:{index:02d}:00Z", f"message-{index:02d}")
         builder.write(self, "cc-forty-five")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         record = records[0]
         self.assertEqual(record.head_text, [f"message-{index:02d}" for index in range(1, 21)])
         self.assertEqual(record.tail_text, [f"message-{index:02d}" for index in range(26, 46)])
@@ -558,7 +784,7 @@ class CapsBoundaryTests(ClaudeFixtureCase):
 
     def test_message_of_2001_characters_keeps_2000(self):
         TranscriptBuilder("cc-long").user_ask(iso(INSIDE), "z" * 2001).write(self, "cc-long")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual(records[0].head_text, ["z" * 2000])
 
 
@@ -583,7 +809,7 @@ class FailOpenTests(ClaudeFixtureCase):
         TranscriptBuilder("cc-nocontent").user_ask(iso(INSIDE), "also doomed fixture ask"
                                                    ).user_record_without_content("2026-11-25T08:02:00Z"
                                                                                  ).write(self, "cc-nocontent")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-good"])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 2)
@@ -609,11 +835,13 @@ class FailOpenTests(ClaudeFixtureCase):
             "message": {"content": "a plain string"},
         }, separators=(",", ":"))
         TranscriptBuilder("cc-badassistant").raw_line(line).write(self, "cc-badassistant")
-        records, _, skipped, oversize = self.read()
+        records, _, skipped, oversize, _ = self.read()
         self.assertEqual(records, [])
         self.assertEqual(skipped, 1)
 
-    def test_unreadable_transcript_counts_one_skip_and_other_stores_still_listed(self):
+    def test_unreadable_transcript_counts_one_not_readable_and_other_stores_still_listed(self):
+        # A permission-locked transcript is an environmental failure: one
+        # not-readable session, never the shape phrase, never a crash.
         locked = TranscriptBuilder("cc-locked").user_ask(iso(INSIDE), "locked fixture ask"
                                                          ).write(self, "cc-locked")
         os.chmod(locked, 0o000)
@@ -635,9 +863,65 @@ class FailOpenTests(ClaudeFixtureCase):
             [
                 "zcode: 1 sessions listed",
                 "codex: 1 sessions listed",
-                "claude-code: 1 sessions skipped on unrecognized shape",
+                "claude-code: 1 sessions not readable",
             ],
         )
+
+    def test_dangling_symlink_entry_counts_one_not_readable_and_other_stores_still_listed(self):
+        # An entry matching the transcript glob whose own stat fails (a
+        # dangling symlink) is one not-readable session, exit 0, and the
+        # other stores are still listed (the codex pin's claude twin).
+        folder = self.store / "proj-dangling"
+        folder.mkdir()
+        os.symlink(self.tmp / "no-such-target.jsonl", folder / "cc-dangling.jsonl")
+        zcode_db = self.tmp / "zcode-fixture.sqlite"
+        add_zcode_session(
+            zcode_db, "zc-fix", 1, 1,
+            datetime(2026, 11, 25, 8, 0, tzinfo=timezone.utc),
+            datetime(2026, 11, 25, 8, 30, tzinfo=timezone.utc),
+            datetime(2026, 11, 25, 8, 5, tzinfo=timezone.utc),
+            "zcode fixture ask",
+        )
+        codex_dir = self.tmp / "codex-fixture"
+        write_codex_rollout(codex_dir, "cx-fix")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped, oversize, not_readable),
+                         (0, 0, 0, 0, 1))
+        rc, _, _ = run_main(self.digest_argv(zcode_db=zcode_db, codex_dir=codex_dir))
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            coverage_lines(self.digest_text()),
+            [
+                "zcode: 1 sessions listed",
+                "codex: 1 sessions listed",
+                "claude-code: 1 sessions not readable",
+            ],
+        )
+
+    def test_oversize_lines_survive_an_environmental_failure(self):
+        # The not-readable catch preserves the oversize box exactly as the
+        # shape catch does: lines counted before the environmental failure
+        # ends the entry still report on the size phrase. A real locked
+        # entry cannot guarantee oversize lines were counted first, so the
+        # failure point is simulated after one counted line.
+        builder = TranscriptBuilder("cc-env-oversize")
+        builder.user_ask(iso(INSIDE), "environmental fixture ask")
+        builder.raw_line(claude_line_of_exact_size("cc-env-oversize", "big-line-marker", 65537))
+        builder.write(self, "cc-env-oversize")
+
+        def lines_with_oversize_then_locked_entry(path, start, end, oversize_box):
+            oversize_box[0] += 1
+            raise PermissionError("simulated locked entry")
+
+        with mock.patch.object(sd, "_claude_session_record", lines_with_oversize_then_locked_entry):
+            outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
+                                    WINDOW_START, WINDOW_END)
+            records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped), (0, 0, 0))
+        self.assertEqual((oversize, not_readable), (1, 1))
+        self.assertIn("1 records skipped on size", outcome.line())
+        self.assertIn("1 sessions not readable", outcome.line())
+        self.assertNotIn("unrecognized shape", outcome.line())
 
     def test_regular_file_store_reports_store_unreadable_and_other_stores_still_listed(self):
         # The store path exists but is the wrong kind: a plain
@@ -670,6 +954,125 @@ class FailOpenTests(ClaudeFixtureCase):
                 f"claude-code: store unreadable at {plain}",
             ],
         )
+
+    def test_transcript_record_that_is_not_an_object_skips_the_session(self):
+        # A line that parses as JSON but is not an object is an
+        # unrecognized shape: one skipped session, never a crash.
+        TranscriptBuilder("cc-nonobject").user_ask(iso(INSIDE), "doomed fixture ask"
+                                                   ).raw_line("[1, 2]").write(self, "cc-nonobject")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
+                                WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "claude-code: 1 sessions skipped on unrecognized shape")
+
+    def test_user_text_item_without_text_skips_the_session(self):
+        # A user record whose content list holds a text item with no text
+        # string is an unrecognized shape: one skipped session, never a
+        # crash.
+        builder = TranscriptBuilder("cc-user-notext")
+        builder.user_content_items(iso(INSIDE), [{"type": "text", "text": 42}])
+        builder.write(self, "cc-user-notext")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
+                                WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "claude-code: 1 sessions skipped on unrecognized shape")
+
+    def test_assistant_text_item_without_text_skips_the_session(self):
+        # An assistant record whose content list holds a text item with no
+        # text string is an unrecognized shape: one skipped session, never
+        # a crash.
+        line = json.dumps({
+            "type": "assistant", "sessionId": "cc-assistant-notext",
+            "timestamp": iso(INSIDE), "cwd": PROJECT_DIR, "isSidechain": False,
+            "message": {"role": "assistant", "content": [{"type": "text"}]},
+        }, separators=(",", ":"))
+        TranscriptBuilder("cc-assistant-notext").raw_line(line).write(self, "cc-assistant-notext")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
+                                WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "claude-code: 1 sessions skipped on unrecognized shape")
+
+    def test_bash_tool_use_without_a_command_skips_the_session(self):
+        # A Bash tool_use item carrying no command string is an
+        # unrecognized shape: one skipped session, never a crash.
+        line = json.dumps({
+            "type": "assistant", "sessionId": "cc-bash-nocmd",
+            "timestamp": iso(INSIDE), "cwd": PROJECT_DIR, "isSidechain": False,
+            "message": {"role": "assistant", "content": [{"type": "tool_use", "name": "Bash"}]},
+        }, separators=(",", ":"))
+        TranscriptBuilder("cc-bash-nocmd").raw_line(line).write(self, "cc-bash-nocmd")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
+                                WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "claude-code: 1 sessions skipped on unrecognized shape")
+
+
+class BoundedRetentionWitnessTests(ClaudeFixtureCase):
+    """Tracemalloc peak witnesses for the bounded Claude Code reader.
+
+    Mirrors the ZCode giant-witness pattern: the digest run is in-process
+    under tracemalloc and the traced peak itself is the discriminator,
+    never the memory guard (python_guidelines 21). Between them the two
+    runs pin both halves of the boundedness property the running-extremes
+    fix landed: the chain trims while it accumulates, and the timestamp
+    extremes stay two scalars however many records a transcript carries.
+    """
+
+    def test_giant_transcript_peaks_under_the_chain_bound(self):
+        # The chain accumulation regression: a whole-session list of uncut
+        # 48,000 character messages peaks at 96.6 MiB traced at this size,
+        # while the fixed reader cuts on arrival and stays about 13x under
+        # the bound. The exact cap_messages windows still
+        # hold on the giant chain.
+        write_witness_transcript(self, "cc-giant", [], giant_transcript_line,
+                                 GIANT_MESSAGES)
+        tracemalloc.start()
+        try:
+            rc, _, _ = run_main(self.digest_argv())
+            traced_peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(rc, 0)
+        self.assertLess(traced_peak, GIANT_PEAK_BOUND)
+        self.assertIn("claude-code: 1 sessions listed", self.digest_text())
+        records = [json.loads(line) for line in (
+            self.tmp / "out" / "session-rem" / "2026-11-25" / "records.jsonl"
+        ).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record["turn_count"], GIANT_MESSAGES // 5)
+        self.assertEqual(record["head_text"],
+                         [giant_text(index)[:sd.MESSAGE_CHARS] for index in range(1, 21)])
+        self.assertEqual(
+            record["tail_text"],
+            [giant_text(index)[:sd.MESSAGE_CHARS]
+             for index in range(GIANT_MESSAGES - 19, GIANT_MESSAGES + 1)])
+
+    def test_many_record_transcript_peaks_under_the_moments_bound(self):
+        # The O(1) moments regression: an unbounded moments list (the
+        # pre-running-extremes shape) peaks at 5.5 MiB traced at 100,000
+        # timestamp-only records, while the fixed running extremes keep
+        # one scalar pair. The thin records carry no message text, so this
+        # witness discriminates the moments shape alone.
+        write_witness_transcript(self, "cc-thin", [thin_ask_line()],
+                                 thin_note_line, THIN_RECORDS)
+        tracemalloc.start()
+        try:
+            rc, _, _ = run_main(self.digest_argv())
+            traced_peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(rc, 0)
+        self.assertLess(traced_peak, THIN_PEAK_BOUND)
+        self.assertIn("claude-code: 1 sessions listed", self.digest_text())
 
 
 class AdapterRegistryTests(ClaudeFixtureCase):

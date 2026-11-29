@@ -118,8 +118,8 @@ Pattern: `implementation#truncating-conversion-floor`
 
 ## Framework and effective-configuration contract audit
 
-When the diff adds a framework annotation, calls a library API, changes a
-dependency, or validates configuration:
+Check changes to framework annotations, library API calls, dependencies, and
+configuration validation. Include guards the change makes newly reachable.
 
 1. Verify symbols, annotation attributes, method signatures, and artifact
    ownership against the resolved dependency used by the target module. Do not
@@ -133,7 +133,11 @@ dependency, or validates configuration:
    the value consumed at runtime. Synthetic property aggregates and alternate
    aliases do not prove source provenance; test a documented deployment and a
    higher-precedence override.
-5. Check identity constraints between related resources, such as a dedicated
+5. For `architecture#deployment-metadata-coupling`, compare guard decisions with
+   the same valid effective values under the original and renamed or moved source.
+   Flag a decision change unless the documented contract requires it.
+   Verify that invalid effective values fail with an accepted source.
+6. Check identity constraints between related resources, such as a dedicated
    datasource and the shared database whose positions or jobs it must see.
-6. Stage `implementation#framework-contract-unverified` when these checks are
+7. Stage `implementation#framework-contract-unverified` when these checks are
    applicable but compile, selector, or effective-source evidence is absent.

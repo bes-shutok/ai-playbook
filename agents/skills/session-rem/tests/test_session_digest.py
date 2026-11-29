@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sqlite3
 import tempfile
 import unittest
 from argparse import Namespace
@@ -71,7 +72,8 @@ def make_record(agent, session_id, start, **overrides):
     return sd.SessionRecord(agent=agent, session_id=session_id, start=start, **fields)
 
 
-def make_outcome(agent, records=(), child_runs=0, skipped=0, missing=False, no_adapter=False, path=None):
+def make_outcome(agent, records=(), child_runs=0, skipped=0, missing=False, no_adapter=False,
+                 not_readable=0, path=None):
     """A store outcome as an adapter would have produced it."""
     return sd.StoreOutcome(
         agent=agent,
@@ -80,6 +82,7 @@ def make_outcome(agent, records=(), child_runs=0, skipped=0, missing=False, no_a
         listed=len(records),
         child_runs=child_runs,
         skipped=skipped,
+        not_readable=not_readable,
         missing=missing,
         no_adapter=no_adapter,
     )
@@ -386,6 +389,71 @@ class RosterAndCardTests(TempDirCase):
         self.assertNotIn("x" * 2001, text)
 
 
+class FrictionSignalsTests(TempDirCase):
+    """The day digest's friction signals section and its containment."""
+
+    def test_section_lists_tool_class_count_and_sessions(self):
+        outcomes = [
+            make_outcome("zcode", records=[
+                make_record("zcode", "s-one", "2026-11-25T08:00:00Z",
+                            tool_failures=["Edit: stale-read", "Edit: unknown"]),
+                make_record("zcode", "s-two", "2026-11-25T09:00:00Z",
+                            tool_failures=["Edit: stale-read",
+                                           "Bash: [1302][rate limit exceeded]"]),
+            ]),
+        ]
+        text = self.read_digest(self.run_to_files(outcomes))
+        self.assertIn("## Friction signals", text)
+        self.assertIn("- Edit: stale-read x2 (sessions: s-one, s-two)", text)
+        self.assertIn("- Edit: unknown x1 (sessions: s-one)", text)
+        self.assertIn("- Bash: [1302][rate limit exceeded] x1 (sessions: s-two)", text)
+
+    def test_section_absent_without_failures(self):
+        outcomes = [make_outcome("zcode", records=[
+            make_record("zcode", "s-one", "2026-11-25T08:00:00Z")])]
+        text = self.read_digest(self.run_to_files(outcomes))
+        self.assertNotIn("## Friction signals", text)
+
+    def test_end_to_end_stale_read_card_and_section_carry_no_raw_text(self):
+        store = self.tmp / "zcode.sqlite"
+        conn = sqlite3.connect(store)
+        conn.executescript(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, task_type TEXT,"
+            " directory TEXT, title TEXT, time_created INTEGER, time_updated INTEGER,"
+            " last_outcome TEXT);"
+            "CREATE TABLE message (id INTEGER PRIMARY KEY, session_id TEXT,"
+            " time_created INTEGER, data TEXT);"
+            "CREATE TABLE part (id INTEGER PRIMARY KEY, message_id INTEGER,"
+            " session_id TEXT, time_created INTEGER, sequence INTEGER, data TEXT);"
+            "CREATE TABLE tool_usage (id INTEGER PRIMARY KEY, session_id TEXT,"
+            " tool_name TEXT, status TEXT, started_at INTEGER,"
+            " cancelled_by_user INTEGER, error_type TEXT, error_code TEXT,"
+            " error_message TEXT);"
+        )
+        day = datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc)
+        conn.execute(
+            "INSERT INTO session VALUES ('sess-e2e', NULL, 'user', '/proj', 't', ?, ?, NULL)",
+            (int(day.timestamp() * 1000), int(day.timestamp() * 1000)),
+        )
+        conn.execute(
+            "INSERT INTO tool_usage (session_id, tool_name, status, started_at,"
+            " cancelled_by_user, error_type, error_code, error_message)"
+            " VALUES ('sess-e2e', 'Edit', 'error', ?, 0, NULL, NULL,"
+            " 'File /secret/path.py has been modified since read')",
+            (int(day.timestamp() * 1000),),
+        )
+        conn.commit()
+        conn.close()
+        rc, _, _ = run_main(self.base_argv(zcode_db=store))
+        self.assertEqual(rc, 0)
+        text = self.read_digest(
+            self.out_root() / "session-rem" / "2026-11-25")
+        self.assertIn("Edit: stale-read", text)
+        self.assertIn("## Friction signals", text)
+        self.assertNotIn("/secret/path.py", text)
+        self.assertNotIn("has been modified since read", text)
+
+
 class CapsUnitTests(unittest.TestCase):
     """The cap helpers at their exact boundary values."""
 
@@ -430,7 +498,7 @@ class CoverageTests(TempDirCase):
         store = self.tmp / "silent"
         store.mkdir()
         outcome = sd.read_store(
-            "codex", store, lambda path, start, end: ([], 0, 0, 0),
+            "codex", store, lambda path, start, end: ([], 0, 0, 0, 0),
             WINDOW_START, WINDOW_END,
         )
         self.assertEqual(outcome.line(), "codex: 0 sessions in window")
@@ -439,17 +507,70 @@ class CoverageTests(TempDirCase):
         store = self.tmp / "skipping"
         store.mkdir()
         outcome = sd.read_store(
-            "codex", store, lambda path, start, end: ([], 0, 3, 0),
+            "codex", store, lambda path, start, end: ([], 0, 3, 0, 0),
             WINDOW_START, WINDOW_END,
         )
         self.assertEqual(outcome.line(), "codex: 3 sessions skipped on unrecognized shape")
         self.assertNotIn("0 sessions in window", outcome.line())
 
+    def test_not_readable_sessions_coverage_line(self):
+        # The third counter: sessions dropped to environmental failures
+        # render their own phrase and carry their own coverage key, kept
+        # apart from the shape-skip and oversize counters.
+        store = self.tmp / "environmental"
+        store.mkdir()
+        outcome = sd.read_store(
+            "codex", store, lambda path, start, end: ([], 0, 0, 0, 2),
+            WINDOW_START, WINDOW_END,
+        )
+        self.assertEqual(outcome.line(), "codex: 2 sessions not readable")
+        self.assertNotIn("unrecognized shape", outcome.line())
+        self.assertNotIn("records skipped on size", outcome.line())
+        coverage = outcome.as_coverage()
+        self.assertEqual(coverage["not_readable"], 2)
+        self.assertEqual(coverage["skipped"], 0)
+        self.assertEqual(coverage["oversize"], 0)
+        self.assertEqual(coverage["status"], "ok")
+
+    def test_not_readable_only_outcome_omits_the_zero_window_phrase(self):
+        # A store outcome whose only drops are not-readable sessions
+        # renders the not-readable phrase without the `0 sessions in
+        # window` phrase, in the line and mirrored in as_coverage().
+        store = self.tmp / "not-readable-only"
+        store.mkdir()
+        outcome = sd.read_store(
+            "codex", store, lambda path, start, end: ([], 0, 0, 0, 1),
+            WINDOW_START, WINDOW_END,
+        )
+        self.assertEqual(outcome.line(), "codex: 1 sessions not readable")
+        self.assertNotIn("0 sessions in window", outcome.line())
+        coverage = outcome.as_coverage()
+        self.assertEqual(coverage["listed"], 0)
+        self.assertEqual(coverage["not_readable"], 1)
+        self.assertEqual(coverage["line"], "codex: 1 sessions not readable")
+
+    def test_not_readable_shape_and_size_phrases_render_together(self):
+        store = self.tmp / "mixed-drops"
+        store.mkdir()
+        outcome = sd.read_store(
+            "codex", store, lambda path, start, end: ([], 0, 2, 5, 1),
+            WINDOW_START, WINDOW_END,
+        )
+        self.assertEqual(
+            outcome.line(),
+            "codex: 5 records skipped on size, 2 sessions skipped on unrecognized shape,"
+            " 1 sessions not readable",
+        )
+        coverage = outcome.as_coverage()
+        self.assertEqual(coverage["oversize"], 5)
+        self.assertEqual(coverage["skipped"], 2)
+        self.assertEqual(coverage["not_readable"], 1)
+
     def test_oversize_and_shape_phrases_render_distinctly(self):
         store = self.tmp / "sized"
         store.mkdir()
         outcome = sd.read_store(
-            "codex", store, lambda path, start, end: ([], 0, 2, 5),
+            "codex", store, lambda path, start, end: ([], 0, 2, 5, 0),
             WINDOW_START, WINDOW_END,
         )
         self.assertEqual(
@@ -465,7 +586,7 @@ class CoverageTests(TempDirCase):
         store.mkdir()
         record = make_record("zcode", "z-one", "2026-11-25T09:00:00Z")
         outcome = sd.read_store(
-            "zcode", store, lambda path, start, end: ([record], 4, 0, 0),
+            "zcode", store, lambda path, start, end: ([record], 4, 0, 0, 0),
             WINDOW_START, WINDOW_END,
         )
         self.assertEqual(outcome.line(), "zcode: 1 sessions listed, 4 child runs counted")

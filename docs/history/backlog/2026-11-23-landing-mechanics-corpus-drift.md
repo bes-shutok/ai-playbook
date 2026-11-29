@@ -18,6 +18,8 @@ added: 2026-11-23
 
 2026-11-26 witness (self-heal recovery landing, same surface): a second current-contract mechanic the corpus does not document - `land` composes from COMMITTED branch bytes and refuses a worktree carrying uncommitted changes (`land_squash: stopped: worktree has uncommitted changes; branch kept for the operator`), while the carried corpus/memory belief that uncommitted working-tree edits ride the squash describes the REMOVED `land-worktree` closeout, not `land`. The recovery committed on the landing branch first and the identical invocation passed. Ride this row's authorized amendment stream: the amended landing rows should name the committed-bytes contract alongside the tip-subject composition mechanic.
 
+2026-11-30 witness (plan-authoring run, same surface): a third current-contract mechanic - a stopped `land` (two rebase-conflict attempts) leaves the branch consolidated into a single squash commit, so a drift rebase replays one commit whose tip subject is the last fold's, not the landing's; the run amended the tip message to the landing subject before the fresh attempt. The authorized surviving-practice write-down landed as development_lessons.md #574, carrying this consolidation residue and the delete-vs-modify drift class as its new mechanism details.
+
 ## Root area
 
 Corpus-vs-disk drift after a machinery simplification: the simplification's own panel fixed stale citations in skills (no `land-worktree` references remain under `agents/skills/`) but skipped the lessons corpus. Related same-surface row, not a member: `docs/history/backlog/2026-11-20-land-worktree-lock-ownership-undocumented.md` names the removed subcommand and rides this group's archaeology.

@@ -2,7 +2,7 @@
 
 ## Shared scope and complexity policy
 
-This document is the single source of truth for selecting focused or broader review panels. Use scope and complexity evidenced by the plan and changed work: affected components and contracts, interactions, behavioral and state-transition complexity, concurrency and safety boundaries, and reasoning effort. Task and file counts are useful signals, but plan size alone does not determine the panel. Project ownership, type, and visibility never change review strictness. Use the shared default five-worker panel when evidence does not justify an adjustment; use a focused panel when work is demonstrably narrow and the risk-signal floor below permits it. Scope and complexity can raise panel breadth; the risk-signal floor remains a minimum and overrides narrower selection.
+This document is the single source of truth for selecting focused or broader review panels. Use scope and complexity evidenced by the plan and changed work: affected components and contracts, interactions, behavioral and state-transition complexity, concurrency and safety boundaries, and reasoning effort. Task and file counts are useful signals, but plan size alone does not determine the panel. Project ownership, type, and visibility never change review strictness on correctness, while the `security` lens applies its single-user and pet-project boundary (`security.md`) when that section's personal or pet trigger matches (company projects keep full security review). Use the shared default five-worker panel when evidence does not justify an adjustment; use a focused panel when work is demonstrably narrow and the risk-signal floor below permits it. Scope and complexity can raise panel breadth; the risk-signal floor remains a minimum and overrides narrower selection.
 
 All orchestrators (`doing-code-review`, `review-plan`, `rfc-design`, `review-confluence-doc`, and `execute-plan` for per-task intermediate selection) reference this file for worker launch, lens load, and focused or escalated panel validity; do not duplicate panel policy inline.
 
@@ -76,28 +76,35 @@ Treat changed dependency coordinates, outbound service URL configuration, downst
 
 ### Boundary-contract coverage floor
 
-When changed scope touches an asynchronous lifecycle, transaction manager,
-database mapper, configuration provenance or security setting, logging filter,
-migration, dependency coordinate, or test runner/manifest, review metadata must
-include a boundary-contract checklist naming the applicable witness layer for
-lifecycle ownership, effective configuration source and value, persistence state
-and representation, fail-closed logging render surfaces, framework/dependency
-availability, migration/runner parity, packaged deployment artifact parity, and
-an enabled assertion-bearing safety-boundary test.
+Use a boundary-contract checklist in review metadata for changes to an
+asynchronous lifecycle, transaction manager, database mapper, configuration
+provenance, security setting, logging filter, migration, dependency coordinate,
+or test runner/manifest.
 
-A changed public contract invariant is a boundary-contract family: the checklist names the directly dependent example and source-reference surfaces (the contract-impact closure read-set, `documentation.md` phase 1), and an unnamed dependent surface degrades coverage like any other family.
+Name the applicable witness layers. Cover lifecycle ownership, effective
+configuration source and value, persistence state and representation,
+fail-closed logging render surfaces, framework/dependency availability,
+migration/runner parity, packaged deployment artifact parity, and an enabled
+safety-boundary test with assertions.
 
-The worker may record `not applicable` only after scanning changed files and
-direct call paths. A representative happy-path test or source-level import is
-not evidence for the family. If an applicable family has no witness or explicit
-not-applicable record, coverage is degraded and the round cannot be reported
-clear.
+A changed public contract invariant is a boundary-contract family. List directly
+dependent examples and source references from `documentation.md` phase 1.
 
-Record the detected signals in the staging Metadata `Changed-risk signals` field (comma list or `none`).
+Before launch, scan new, changed, or newly reachable runtime guards and their
+callees for deployment filenames, paths, labels, or property source names. Include
+`design-simplicity` and `correctness-completeness` when this signal is present.
+Record the policy owner, contract, comparison with the same effective values,
+and any deployment gate (`architecture#deployment-metadata-coupling`).
+
+Record a witness for each family or mark it `not applicable` after scanning
+changed files and direct call paths. A generic happy-path test or source-level
+import is insufficient. A missing record or dependent surface prevents a clear round.
+List signals in staging Metadata `Changed-risk signals` (comma list or `none`).
 
 ### Per-task intermediate review selection
 
-For an execute-plan Step 1.2b intermediate task review, select workers by complexity tier instead of the full panel:
+For execute-plan Step 1.2b, select workers by tier. Also apply the deployment
+metadata worker rule above before launch.
 
 | Tier | Trigger | Workers |
 |------|---------|---------|

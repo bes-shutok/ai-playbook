@@ -36,7 +36,7 @@ Execute only the selected scope as prescribed by the adapter. If the adapter can
 
 ### 4. Report
 
-Report the exact command, scope, result, test count from the runner's reports when available, and excluded suites for broad requests. If reports provide no reliable count, say it is unavailable; do not estimate from the class list. Never describe a selected subset as the full suite.
+Report the exact command, scope, result, test count from the runner's reports when available, and excluded suites for broad requests. When the runner's reports provide totals, record all four of `Tests run`, `Failures`, `Errors`, and `Skipped`; a total the reports do not reliably provide is reported as unavailable for itself, never estimated from the class list or the other totals. If reports provide no reliable count, say it is unavailable; do not estimate from the class list. Never describe a selected subset as the full suite.
 
 For failures, list each failed test, its method or case, reason, and the first 5-10 useful stack-trace lines, followed by brief fix directions. For compilation failures, report the file, line, compiler message, and the relevant compile-check skill when one exists.
 

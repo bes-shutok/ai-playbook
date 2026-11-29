@@ -5,7 +5,7 @@ where: agents/skills/maintenance/guards.md
 added: 2026-11-25
 seen: 8
 level: cause
-plan: docs/history/plans/2026-11-25-audit-slot-capture-and-override-standard.md
+plan: docs/history/plans/completed/2026-11-25-audit-slot-capture-and-override-standard-completed.md
 ---
 
 # Backlog: no mechanical proceed standard for the user-directed override on explicit interactive lane asks

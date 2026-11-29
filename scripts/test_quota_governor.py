@@ -178,8 +178,11 @@ def test_version_skew_fails_closed(tmp_path):
     # Writer refuses to clobber the newer schema.
     assert not g.write_state(path, g.new_state(NOW + 1))
     assert g.read_state(path)["version"] == g.STATE_VERSION + 1
-    # Consult reports unknown with that reason.
-    report = g.consult(path, NOW)
+    # Consult reports unknown with that reason. The runtime is pinned
+    # explicitly (the suite's own idiom): a hermetic worker carries no
+    # ambient harness signal, so runtime detection would fail closed
+    # before reaching the version-skew branch.
+    report = g.consult(path, NOW, runtime="zcode")
     assert report["class"] == "unknown"
     assert "greater than script version" in report["reason"]
 

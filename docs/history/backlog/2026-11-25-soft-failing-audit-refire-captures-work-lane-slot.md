@@ -5,7 +5,7 @@ where: agents/skills/maintenance/decisions.md
 added: 2026-11-25
 seen: 32
 level: cause
-plan: docs/history/plans/2026-11-25-audit-slot-capture-and-override-standard.md
+plan: docs/history/plans/completed/2026-11-25-audit-slot-capture-and-override-standard-completed.md
 ---
 
 # Backlog: soft-failing audit re-fire captures the work-lane slot on every strike

@@ -18,7 +18,10 @@ Checks, in order:
 
 A review record is a plain markdown file. There is no sidecar, digest, seal,
 or schema check. {reviews_dir} resolves from `.ai-playbook/facts.md`
-(key reviews_dir) unless --reviews-dir is given.
+(key reviews_dir) unless --reviews-dir is given; when the plan's checkout owns no
+facts.md or no reviews_dir key, the main checkout (first `worktree ` line of
+`git worktree list --porcelain`) supplies it, relative values anchoring at the
+checkout whose facts.md declared them.
 
 Outcome contract (scripts/OUTCOME_CONTRACT.md): exit 0 pass, exit 1 fail
 (the first failed condition is printed on stderr), exit 3 tool error (usage,
@@ -155,6 +158,66 @@ def check(plan_path: Path, reviews_dir: Path | None) -> str | None:
     return None
 
 
+def _primary_root(checkout_root: Path) -> Path | None:
+    """Return the main checkout root, or None when git cannot answer."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(checkout_root), "worktree", "list", "--porcelain"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    for line in out.stdout.splitlines():
+        if line.startswith("worktree "):
+            return Path(line[len("worktree "):]).resolve()
+    return None
+
+
+def _resolve_reviews_dir(plan_path: Path) -> Path | None:
+    """Resolve reviews_dir for the plan's checkout, falling back to the main checkout."""
+    start = plan_path if plan_path.is_dir() else plan_path.parent
+    checkout_root: Path | None = None
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if out.returncode == 0 and out.stdout.strip():
+            checkout_root = Path(out.stdout.strip()).resolve()
+    except (OSError, subprocess.SubprocessError):
+        checkout_root = None
+    if checkout_root is None:
+        try:
+            out = subprocess.run(
+                ["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5
+            )
+            checkout_root = (
+                Path(out.stdout.strip()).resolve()
+                if out.returncode == 0 and out.stdout.strip()
+                else Path.cwd().resolve()
+            )
+        except (OSError, subprocess.SubprocessError):
+            checkout_root = Path.cwd().resolve()
+
+    def anchored(root: Path, raw: str) -> Path:
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        return candidate.resolve()
+
+    raw = facts_paths.resolve_toml_key_raw(checkout_root, "reviews_dir")
+    if raw is not None:
+        return anchored(checkout_root, raw)
+    primary_root = _primary_root(checkout_root)
+    if primary_root is not None and primary_root != checkout_root:
+        raw = facts_paths.resolve_toml_key_raw(primary_root, "reviews_dir")
+        if raw is not None:
+            return anchored(primary_root, raw)
+    return None
+
+
 def _repo_root() -> Path:
     try:
         out = subprocess.run(
@@ -180,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.reviews_dir:
             reviews_dir = Path(args.reviews_dir).expanduser().resolve()
         else:
-            reviews_dir = facts_paths.resolve_toml_key(_repo_root(), "reviews_dir")
+            reviews_dir = _resolve_reviews_dir(plan)
         if reviews_dir is None or not reviews_dir.is_dir():
             print("readiness FAILED: reviews_dir is missing or not a directory", file=sys.stderr)
             print("OUTCOME: tool_error")

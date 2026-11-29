@@ -9319,3 +9319,27 @@ the same run-report discipline family).
 **Why:** witnessed 2026-11-27 (playbook repo): a focused review-plan panel's worker prompts named lens catalogs by adjective only, and three workers each attempted `lens-<lens>.md`, five failed Reads in one minute. An execute-plan dispatch the same day that spelled `review-agents/quality.md` and `implementation.md` read them first try; no `lens-` prefixed file exists in the catalog tree. Fixed at the dispatch site (`agents/skills/review-plan/SKILL.md` Step 2 pins exact catalog paths).
 
 **See also:** #580 (the installed tool is the contract), #581 (a derived value is a claim; probe it).
+
+## 584. Grade a Review's Pin Claims With a Mutation Matrix
+
+**Principle:** Family H (verify the real thing, not the abstraction: credit comes from a killed mutation, not from reasoning that a pin would kill one).
+
+**Shape trigger:** reviewing a diff whose tests pin behavior; the reviewer can name several "most likely wrong implementations" but has only read the pins, not run them.
+
+**Rule:** turn each hypothesized wrong implementation into a planted mutant: copy the implementation to a scratch location, apply one wrong implementation, re-run the targeted tests, record caught or passed, restore. A caught mutant is evidence the pin holds; a passing mutant is a real pin-gap finding to file, never an argument to have. Report the tally (caught/total) in the review record so the pin set's strength is measured, and let the passing mutants, not the reviewer's confidence, name the gaps.
+
+**Why:** reading pins yields confidence, not measurement: a guard that looks covered can survive every planted wrong implementation, and only the caught/total tally converts the review's hypotheses into verified catches plus filed gaps; the survivors, not the reviewer's certainty, define the pin-gap findings.
+
+**See also:** #71 (discriminating tests: the authoring-time complement, assertions written to FAIL under a wrong implementation before the suite lands; the mutation matrix grades an already-written pin set at review time), #330 (one mutation-killing witness per guard conjunct: the fixture-authoring discipline that credits one input per conjunct of a compound guard, not a review-wide caught/total grade over hypothesized implementations), #405 (mutation-check a negative content pin by re-adding the pinned string: the single-mutant proof that one absence assertion can fail, not a matrix over a whole pin set).
+
+## 585. Take the Proof in the Mode the Claim Names
+
+**Principle:** Family H (verify the real thing: a pin or a fix-validation run in a configuration that cannot exhibit the claimed behavior proves nothing about it; the proof's mode must equal the claim's mode).
+
+**Shape trigger:** writing or reviewing a witness pin whose claim names a store, journal, or environment mode, or validating a fix for an environment-dependent failure.
+
+**Rule:** build the proof inside the exact mode the claim names. A never-happens pin whose fixture cannot produce the behavior in any configuration is vacuous: it passes any implementation. A post-fix validation rerun in a neighboring environment that was never the failing one is a green that says nothing. Sequence every fix proof: (1) reproduce the original red against the unfixed code, (2) rerun that same failing mode against the fix. When a fix log claims green "under the failure conditions", read which conditions were actually set; a sibling configuration that also passes is not the failure mode.
+
+**Why:** witnessed twice in one run (playbook repo, review rounds over an execution fold): a read-only store witness pinned "no sidecar files are created" on a fixture whose journal mode never creates them, while the real store's mode created sidecars on every read; the repair added a fixture in the claimed mode and reworded the plan contract to the achievable guarantee. Same run: a hermeticity fold logged the suite green under a four-variable environment set, but the original failure fired on one variable alone; the focused re-review reran the single-variable mode, reproduced 28 failures, and the true repair hoisted the sanitizer into the shared fixtures where the single-variable run went green.
+
+**See also:** #580 (the tool's real semantics are the contract, not the familiar idiom), #582 (trace the real thing a guard's release condition reads).

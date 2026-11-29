@@ -2,8 +2,6 @@
 asked: 2026-11-25
 for:
   - docs/history/backlog/2026-11-25-rearm-discharge-create-emission-loop.md
-  - docs/history/backlog/2026-11-25-quota-deferred-dispatch-no-retention-on-occupied-park-slot.md
-  - docs/history/plans/2026-11-25-indefinite-operation-emission-retention-gaps.md
 answer: "Continue maintenance until no tasks remain or the five-hour limit is reached, then schedule the next run after the limit; the operator approved the shared short state-write lock with go on."
 ---
 # Question: Which maintenance changes should keep the loop working until its tasks are done or the five-hour limit arrives?

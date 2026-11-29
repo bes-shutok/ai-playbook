@@ -34,6 +34,10 @@ For an integration-only request, replace the Surefire-skip placeholder with the 
 
 For behavior-broad selection, state how changed behavior maps to the chosen classes. If relevant tests cannot be found, or none exist, report the gap instead of silently narrowing scope.
 
+## Report totals per module and aggregate
+
+Multi-module builds report `Tests run`, `Failures`, `Errors`, and `Skipped` for each module's Surefire and Failsafe summaries and for the reactor aggregate separately, taken from the runner's own reports; a count a module's reports do not provide is reported as unavailable for that module, never estimated or filled from another module. Report each module's totals beside the aggregate so consumers can compare them independently; keep the exact command, tested scope, and excluded suites in the report.
+
 ## Private image and service authentication
 
 When authentication prevents a test from pulling a configured private image or reaching a required test service, check the target repository's test or container configuration to find the image or service source. Do not assume a generic registry default. Before asking for credentials, explain what access the run needs and why. Check documented or already-authorized alternatives, such as a local image, a configured mirror, or an existing credential helper, and report the attempt. The target repository owns its image-source policy. Do not substitute a public registry or add a required authentication preflight. For blocker recovery beyond these steps, follow the self-heal skill.

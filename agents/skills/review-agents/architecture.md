@@ -126,9 +126,9 @@ Pattern: `architecture#collaborator-wiring`
 
 ### Dependency Direction
 
-- Wrong direction import: domain imports from infrastructure or presentation
-- Coupling to concrete framework: domain entities with framework annotations
-- Test leakage: production code importing from test packages
+- Domain imports from infrastructure or presentation, or uses framework annotations on entities.
+- Production code imports test packages.
+- **Deployment metadata in runtime guards.** Check guards the diff adds, changes, or makes newly reachable. Look for an external filename, path, label, or property source name. Identify the policy owner and cite the documented contract for the identifier. Flag a dependency on a deployment convention without that contract. Keep checks for deployment conventions with the deployment owner. Pattern: `architecture#deployment-metadata-coupling`.
 
 ### Module Boundaries
 

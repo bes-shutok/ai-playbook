@@ -6,7 +6,7 @@ The parent agent:
 2. Reads the plan and selects the first incomplete task in document order.
 3. Applies the Inclusion Hard Gate to that task.
 4. Launches one host-native implementation worker, or uses the safe inline fallback defined in Step 1.2.
-5. Verifies fresh validation, allowed paths, changed-path scope, and acceptance-criterion coverage from the worker result and append-only log.
+5. Verifies fresh validation, allowed paths, changed-path scope, and acceptance-criterion coverage from the worker result and append-only log, including the runner's test totals and the skipped-total comparison result the evidence envelope defines (agents/skills/execute-plan/agent-logs.md); an increase warns with scope and both counts and does not block the boundary.
 6. Runs the intermediate review, updates only that task's plan checkboxes after verification, and executes the parent-owned light boundary.
 7. Records task, review, and boundary outcomes in the session manifest, then continues automatically to the next defined step.
 

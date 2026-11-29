@@ -2,6 +2,7 @@
 """Behavior tests for scripts/plan_readiness.py (plan shape plus plain review verdict)."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -157,6 +158,92 @@ class PlanReadinessTests(unittest.TestCase):
     def test_usage_error_is_tool_error(self):
         proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 3)
+
+
+class WorktreeFactsFallbackTests(unittest.TestCase):
+    """Main-checkout facts fallback for linked-worktree readiness runs."""
+
+    def _main_repo(self, facts_body):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        Repo(self.root)
+        reviews = self.root / ".ai-playbook" / "reviews"
+        reviews.mkdir(parents=True)
+        (reviews / "2026-01-01-plan-review-demo-r1.md").write_text("ready=yes\n")
+        (self.root / ".ai-playbook" / "facts.md").write_text("```toml\n" + facts_body + "```\n")
+        plans = self.root / "docs" / "history" / "plans"
+        plans.mkdir(parents=True)
+        (plans / "2026-01-01-demo.md").write_text(PLAN)
+        Repo(self.root).commit({"docs/history/plans/2026-01-01-demo.md": PLAN}, date=ENABLED_DAY)
+        subprocess.run(["git", "worktree", "add", str(self.root / "wt"), "HEAD"],
+                       capture_output=True, text=True, check=True, cwd=str(self.root))
+        self.wt = self.root / "wt"
+        shutil.rmtree(self.wt / ".ai-playbook", ignore_errors=True)
+        (self.wt / "docs" / "history" / "plans").mkdir(parents=True, exist_ok=True)
+        (self.wt / "docs" / "history" / "plans" / "2026-01-01-demo.md").write_text(PLAN)
+        return self.wt / "docs" / "history" / "plans" / "2026-01-01-demo.md"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_linked_worktree_falls_back_to_main_reviews_dir(self):
+        plan = self._main_repo('reviews_dir = ".ai-playbook/reviews/"\n')
+        proc = run(plan)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.endswith("OUTCOME: pass\n"))
+
+    def test_worktree_facts_without_reviews_dir_falls_back(self):
+        plan = self._main_repo('reviews_dir = ".ai-playbook/reviews/"\n')
+        (self.wt / ".ai-playbook").mkdir(parents=True, exist_ok=True)
+        (self.wt / ".ai-playbook" / "facts.md").write_text('```toml\nmetrics_dir = "x"\n```\n')
+        proc = run(plan)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_local_reviews_dir_used_and_fails_closed_when_missing(self):
+        plan = self._main_repo('reviews_dir = ".ai-playbook/reviews/"\n')
+        (self.wt / ".ai-playbook").mkdir(parents=True, exist_ok=True)
+        (self.wt / ".ai-playbook" / "facts.md").write_text('```toml\nreviews_dir = ".ai-playbook/nope/"\n```\n')
+        proc = run(plan)
+        self.assertEqual(proc.returncode, 3)
+        self.assertTrue(proc.stdout.endswith("OUTCOME: tool_error\n"))
+
+    def test_explicit_reviews_dir_overrides_both(self):
+        plan = self._main_repo('reviews_dir = ".ai-playbook/reviews/"\n')
+        other = self.root / "other-reviews"
+        other.mkdir()
+        (other / "2026-01-01-plan-review-demo-r1.md").write_text("ready=yes\n")
+        proc = run(plan, "--reviews-dir", str(other))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_subdirectory_cwd_anchors_at_owning_checkout(self):
+        plan = self._main_repo('reviews_dir = ".ai-playbook/reviews/"\n')
+        sub = self.wt / "docs"
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), str(plan)], capture_output=True, text=True, cwd=str(sub)
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_absolute_main_reviews_dir_resolves_without_double_anchoring(self):
+        # checkbox (e) tail: an absolute reviews_dir in the main checkout's
+        # facts.md expands and resolves directly, never re-anchored under a
+        # checkout root.
+        plan = self._main_repo('metrics_dir = "x"\n')
+        abs_reviews = self.root / "abs-reviews"
+        abs_reviews.mkdir()
+        (abs_reviews / "2026-01-01-plan-review-demo-r1.md").write_text("ready=yes\n")
+        (self.root / ".ai-playbook" / "facts.md").write_text(
+            "```toml\nreviews_dir = \"%s\"\n```\n" % abs_reviews
+        )
+        proc = run(plan)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(proc.stdout.endswith("OUTCOME: pass\n"))
+
+
+    def test_missing_in_both_checkouts_is_tool_error(self):
+        plan = self._main_repo('metrics_dir = "x"\n')
+        proc = run(plan)
+        self.assertEqual(proc.returncode, 3)
+        self.assertTrue(proc.stdout.endswith("OUTCOME: tool_error\n"))
 
 
 class LatestReviewRoundTests(unittest.TestCase):

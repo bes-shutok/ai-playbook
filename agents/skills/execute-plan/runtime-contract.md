@@ -29,7 +29,14 @@ A log path or narrative claim alone is not evidence. A successful result names
 each validation command, its working directory and exit status, where its fresh
 output was captured, selected test identities, changed paths measured against
 the launch baseline, and the plan acceptance criteria satisfied by those
-changes. Parent-owned commit and landing actions are not worker evidence.
+changes. A result covering a validating command also carries the runner's test
+totals and the skipped-total comparison result defined by the evidence envelope
+(`agents/skills/execute-plan/agent-logs.md`, the comparison rule it states); the
+same totals, baseline, and comparison result are recorded at the task boundary
+and at Phase 2, an unavailable total stays explicitly unavailable, and a
+skipped-total increase remains a warning that leaves a passing command,
+boundary, or Phase 2 validation passing. Parent-owned commit and landing
+actions are not worker evidence.
 
 ## Sequential launch, timeout, and inline fallback
 
@@ -56,6 +63,9 @@ If a task is still `pending` and has no terminal evidence, the plan bytes are no
 
 Before any plan or task-path write, observe the original worker through the native session interface. When its liveness is unknown, stop, leave plan bytes, task-path files, and state unchanged, and launch no duplicate worker. When termination is verified, launch one distinct recovery worker to check the existing diff against the task section, run the task's validation, and return fresh evidence under `task-<N>-recovery.log.md`. The recovery worker cannot widen task paths. Never edit `runtime_state.json` by hand.
 
+Accepted checkbox projection and the hold. Build the accepted checkbox projection from the launch bytes plus only checkbox changes backed by a completed matching `task_boundary:` manifest row and agreeing task evidence; missing or conflicting evidence leaves the projection unresolved, and unresolved counts as unexplained. Before any plan, task-path, or state write, compare the current plan bytes against the launch bytes plus the accepted projection. On any other difference, hold: write nothing, leave the held plan bytes in place, and record the held-plan digest in the task recovery log. An attended session offers keep, discard, and abort in chat; an unattended session reports the same three choices without filing a question file. Keep retains the held bytes and ends the recovery attempt. Discard is explicit and digest-conditional: it proceeds only when the held digest still matches the log's recorded identity. Abort and a missing answer leave the bytes held. A resume reruns the termination, launch-source, task-scope, and projection checks, and changed bytes re-hold.
+
+Conditional restore. After the recovery worker's checks pass, the parent serializes the final full-byte guard and the restore under recovery ownership: an atomic compare-and-write replaces the plan bytes only when their full-byte digest still equals the final guard's digest, and a changed digest re-holds before any write. Never describe held bytes as restored. Current format validation stays read-only; an unexpected post-launch formatting change follows the same hold path above.
 
 ## Run-level ownership and repository placement
 

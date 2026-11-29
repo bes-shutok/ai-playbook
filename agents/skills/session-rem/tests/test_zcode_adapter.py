@@ -23,6 +23,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import tracemalloc
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -118,6 +119,47 @@ def text_json_of_exact_size(marker, target_bytes):
     return data
 
 
+# The giant-session witness fixture size: measured so the unfixed reader
+# (whole-session message rows, a whole-session parts dictionary, and the
+# uncut chain) peaks over the memory guard's default 1 GiB ceiling at
+# exactly this size (1192 MiB observed, the guard killing that run), which
+# makes the bounded-read witness falsifiable.
+GIANT_MESSAGES = 12_000
+GIANT_TEXT_CHARS = 48_000
+
+
+def giant_text(index):
+    """The transcript text of giant message `index`, unique and padded."""
+    marker = f"m{index:05d}|"
+    return marker + "p" * (GIANT_TEXT_CHARS - len(marker))
+
+
+def build_giant_store(path):
+    """Stream the giant one-session store to disk; no chain held in RSS.
+
+    Fixture-only build affordances: synchronous/journal PRAGMAs cut fsync
+    churn, and an index on part(message_id) gives the per-message part
+    SELECT a point lookup (without it, each of the 12,000 per-message
+    queries would scan all 12,000 session parts). Row shapes and values
+    are unchanged.
+    """
+    builder = StoreBuilder(path)
+    builder.conn.execute("PRAGMA synchronous = OFF")
+    builder.conn.execute("PRAGMA journal_mode = MEMORY")
+    builder.conn.execute("CREATE INDEX part_message_idx ON part(message_id)")
+    builder.session("sess-giant", INSIDE,
+                    INSIDE + timedelta(seconds=GIANT_MESSAGES + 1),
+                    directory="/proj/giant")
+    for index in range(1, GIANT_MESSAGES + 1):
+        moment = INSIDE + timedelta(seconds=index)
+        role = "user" if index % 5 == 0 else "assistant"
+        builder.message(index, "sess-giant", moment, role)
+        builder.text_part(100_000 + index, index, "sess-giant", moment, 1,
+                          giant_text(index))
+    builder.close()
+    return path
+
+
 SCHEMA = """
 CREATE TABLE session (
     id TEXT PRIMARY KEY,
@@ -145,9 +187,38 @@ CREATE TABLE part (
 );
 CREATE INDEX message_session_idx ON message(session_id);
 CREATE INDEX part_session_idx ON part(session_id);
+CREATE TABLE tool_usage (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT,
+    tool_name TEXT,
+    status TEXT,
+    started_at INTEGER,
+    cancelled_by_user INTEGER,
+    error_type TEXT,
+    error_code TEXT,
+    error_message TEXT
+);
 """
 
-# The unrecognized-shape arm: the part table lost one expected column.
+# The per-session environmental arm: the session table reads, but the
+# transcript tables are gone, so every per-session transcript read raises
+# sqlite3.OperationalError.
+SESSION_TABLE_SCHEMA = """
+CREATE TABLE session (
+    id TEXT PRIMARY KEY,
+    parent_id TEXT,
+    task_type TEXT,
+    directory TEXT,
+    title TEXT,
+    time_created INTEGER,
+    time_updated INTEGER,
+    last_outcome TEXT
+);
+"""
+
+# The part table lost one expected column: the per-session part SELECT
+# raises sqlite3.OperationalError, an environmental failure, not a shape
+# error.
 BROKEN_PART_SCHEMA = """
 CREATE TABLE session (
     id TEXT PRIMARY KEY,
@@ -249,6 +320,17 @@ class StoreBuilder:
         )
         return self.raw_part(pid, mid, sid, time_created, sequence, payload)
 
+    def tool_row(self, sid, time_created, tool, status="error",
+                  cancelled_by_user=0, error_type=None, error_code=None,
+                  error_message=None):
+        self.conn.execute(
+            "INSERT INTO tool_usage (session_id, tool_name, status, started_at,"
+            " cancelled_by_user, error_type, error_code, error_message)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (sid, tool, status, int(time_created.timestamp() * 1000),
+             cancelled_by_user, error_type, error_code, error_message),
+        )
+
     def raw_part(self, pid, mid, sid, time_created, sequence, data_text):
         self.conn.execute(
             "INSERT INTO part (id, message_id, session_id, time_created, sequence, data)"
@@ -330,7 +412,7 @@ class TopLevelWindowTests(ZcodeFixtureCase):
         builder.session("sess-early", datetime(2026, 11, 25, 8, 0, tzinfo=timezone.utc),
                         datetime(2026, 11, 25, 8, 30, tzinfo=timezone.utc))
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-early", "sess-late"])
         self.assertEqual(child_runs, 1)
         self.assertEqual(skipped, 0)
@@ -342,7 +424,7 @@ class TopLevelWindowTests(ZcodeFixtureCase):
         created = builder.session("sess-spanning", datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc),
                                   datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], [created])
         self.assertEqual(records[0].start, utc_text(ms(datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc))))
         self.assertEqual(records[0].end, utc_text(ms(datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))))
@@ -354,7 +436,7 @@ class TopLevelWindowTests(ZcodeFixtureCase):
                         datetime(2026, 11, 25, 20, 0, tzinfo=timezone.utc))
         builder.session("sess-at-end", WINDOW_END, datetime(2026, 11, 25, 19, 0, tzinfo=timezone.utc))
         builder.close()
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-inside"])
 
     def test_session_updated_exactly_at_window_start_is_listed(self):
@@ -362,7 +444,7 @@ class TopLevelWindowTests(ZcodeFixtureCase):
         builder.session("sess-at-start", datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc),
                         WINDOW_START)
         builder.close()
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-at-start"])
 
 
@@ -383,7 +465,7 @@ class OrderingRuleTests(ZcodeFixtureCase):
         builder.text_part(10, 1, "sess-one", datetime(2026, 11, 25, 9, 2, tzinfo=timezone.utc),
                           1, "alpha")
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
         self.assertEqual(records[0].head_text, ["betaalpha", "second message text"])
@@ -399,7 +481,7 @@ class OrderingRuleTests(ZcodeFixtureCase):
         builder.text_part(10, 1, "sess-one", datetime(2026, 11, 25, 9, 1, tzinfo=timezone.utc),
                           3, "row-one")
         builder.close()
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         # Same-message text parts join into one card line; the joined order
         # is what discriminates the row tiebreak from a sequence tiebreak.
         self.assertEqual(records[0].head_text, ["row-onerow-two"])
@@ -425,7 +507,7 @@ class AsksAndOutcomeTests(ZcodeFixtureCase):
         builder.text_part(14, 4, "sess-one", datetime(2026, 11, 25, 8, 4, tzinfo=timezone.utc),
                           1, "real ask two")
         builder.close()
-        records, _, skipped, oversize = self.read()
+        records, _, skipped, oversize, _ = self.read()
         self.assertEqual(skipped, 0)
         record = records[0]
         self.assertEqual(record.asks, ["real ask one", "real ask two"])
@@ -438,22 +520,122 @@ class AsksAndOutcomeTests(ZcodeFixtureCase):
         builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
                         last_outcome="outcome: all gates green")
         builder.close()
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual(records[0].last_outcome, "outcome: all gates green")
 
-    def test_tool_failures_one_entry_per_non_completed_part(self):
+    def test_tool_usage_failures_surface_with_classes(self):
         builder = StoreBuilder(self.store)
         builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
         builder.message(1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "assistant")
         builder.tool_part(10, 1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
                           1, "Bash", "completed")
         builder.tool_part(11, 1, "sess-one", datetime(2026, 11, 25, 8, 2, tzinfo=timezone.utc),
-                          2, "Read", "error")
-        builder.tool_part(12, 1, "sess-one", datetime(2026, 11, 25, 8, 3, tzinfo=timezone.utc),
-                          3, "Edit", "cancelled")
+                          2, "Read", "running")
+        builder.tool_row("sess-one", datetime(2026, 11, 25, 8, 2, tzinfo=timezone.utc),
+                         "Edit", error_message="File has been modified since read")
+        builder.tool_row("sess-one", datetime(2026, 11, 25, 8, 3, tzinfo=timezone.utc),
+                         "Edit", cancelled_by_user=1)
         builder.close()
-        records, _, _, _ = self.read()
-        self.assertEqual(records[0].tool_failures, ["Read: error", "Edit: cancelled"])
+        records, _, _, _, _ = self.read()
+        self.assertEqual(records[0].tool_failures,
+                         ["Edit: stale-read", "Edit: cancelled"])
+
+    def test_classification_branches(self):
+        builder = StoreBuilder(self.store)
+        builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        cases = [
+            ("Edit", {"error_type": "tool_cancelled"}, "Edit: cancelled"),
+            ("Bash", {"error_message": "[1302][Rate limit exceeded][req-abc-123]"},
+             "Bash: [1302][rate limit exceeded]"),
+            ("Bash", {"error_message": "[1308][try 3 of 5 quota][req-9]"},
+             "Bash: [1308][try <n> of <n> quota]"),
+            ("Read", {"error_message": "File has not been read yet"}, "Read: not-read"),
+            ("Edit", {"error_message": "String to replace not found in file"},
+             "Edit: replace-no-match"),
+            ("Edit", {"error_message": "Found 2 matches of the string to replace"},
+             "Edit: replace-no-match"),
+            ("Bash", {"error_code": "1302"}, "Bash: [1302][provider-limit]"),
+            ("Bash", {"error_code": 1308}, "Bash: [1308][provider-limit]"),
+            ("Edit", {"error_message": "totally unusual free text"}, "Edit: unknown"),
+        ]
+        stamp = datetime(2026, 11, 25, 8, 2, tzinfo=timezone.utc)
+        for i, (tool, kw, _expected) in enumerate(cases):
+            builder.tool_row("sess-one",
+                             stamp + timedelta(seconds=i), tool, **kw)
+        builder.close()
+        records, _, _, _, _ = self.read()
+        self.assertEqual(records[0].tool_failures,
+                         [expected for _t, _kw, expected in cases])
+
+    def test_classed_failures_carry_no_raw_text_or_paths(self):
+        builder = StoreBuilder(self.store)
+        builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.tool_row("sess-one", datetime(2026, 11, 25, 8, 2, tzinfo=timezone.utc),
+                         "Edit",
+                         error_message="docs/demo/file.py modified since read at 12:01")
+        builder.tool_row("sess-one", datetime(2026, 11, 25, 8, 3, tzinfo=timezone.utc),
+                         "Edit", error_message="/tmp/x broken thing happened")
+        builder.close()
+        records, _, _, _, _ = self.read()
+        joined = " ".join(records[0].tool_failures)
+        self.assertNotIn("docs/demo", joined)
+        self.assertNotIn("/tmp/x", joined)
+        self.assertIn("Edit: stale-read", joined)
+        self.assertIn("Edit: unknown", joined)
+
+    def test_missing_tool_usage_table_degrades_coverage(self):
+        builder = StoreBuilder(self.store)
+        builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "assistant")
+        builder.tool_part(10, 1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                          1, "Edit", "error")
+        builder.close()
+        self.conn = sqlite3.connect(self.store)
+        self.conn.execute("DROP TABLE tool_usage")
+        self.conn.commit()
+        self.conn.close()
+        notes = []
+        records, _, _, _, _ = sd.read_zcode(self.store, WINDOW_START, WINDOW_END, notes=notes)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].tool_failures, [])
+        self.assertTrue(any("tool_usage" in n for n in notes))
+
+    def test_missing_tool_usage_column_degrades_coverage(self):
+        builder = StoreBuilder(self.store)
+        builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.close()
+        self.conn = sqlite3.connect(self.store)
+        self.conn.execute("DROP TABLE IF EXISTS tool_usage")
+        self.conn.execute("CREATE TABLE tool_usage (id INTEGER PRIMARY KEY,"
+                          " session_id TEXT, tool_name TEXT, status TEXT,"
+                          " started_at INTEGER, cancelled_by_user INTEGER)")
+        self.conn.commit()
+        self.conn.close()
+        notes = []
+        records, _, _, _, _ = sd.read_zcode(self.store, WINDOW_START, WINDOW_END, notes=notes)
+        self.assertEqual(records[0].tool_failures, [])
+        self.assertTrue(any("tool_usage" in n for n in notes))
+
+    def test_parity_with_friction_normalizer(self):
+        sibling = (Path(__file__).resolve().parents[2] / "maintenance" / "scripts" / "friction_audit_quant.py")
+        if not sibling.exists():
+            self.skipTest("friction_audit_quant.py sibling absent (standalone vendored run)")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("friction_audit_quant", sibling)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        corpus = [
+            "[1302][Rate limit exceeded][req-abc-123]",
+            "[1308][quota 5 used today][req-9]",
+            "[1302][try 3 of 5][req-77]",
+            "[1308][per 5 min window][req-x]",
+        ]
+        for message in corpus:
+            self.assertEqual(
+                sd._classify_tool_message(message),
+                mod._message_class(message),
+                message,
+            )
 
 
 class CapsBoundaryTests(ZcodeFixtureCase):
@@ -468,7 +650,7 @@ class CapsBoundaryTests(ZcodeFixtureCase):
         builder.raw_part(11, 1, "sess-one", datetime(2026, 11, 25, 8, 2, tzinfo=timezone.utc),
                          2, text_json_of_exact_size("big-part-marker", 65537))
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
         self.assertEqual(oversize, 1)
@@ -485,7 +667,7 @@ class CapsBoundaryTests(ZcodeFixtureCase):
             builder.message(index, "sess-one", moment, "assistant")
             builder.text_part(100 + index, index, "sess-one", moment, 1, f"message-{index:02d}")
         builder.close()
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         record = records[0]
         self.assertEqual(record.head_text, [f"message-{index:02d}" for index in range(1, 21)])
         self.assertEqual(record.tail_text, [f"message-{index:02d}" for index in range(26, 46)])
@@ -500,8 +682,38 @@ class CapsBoundaryTests(ZcodeFixtureCase):
         builder.text_part(10, 1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
                           1, "z" * 2001)
         builder.close()
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual(records[0].head_text, ["z" * 2000])
+
+
+class AccumulationCapTests(unittest.TestCase):
+    """The shared accumulation helper returns the cap_messages bytes.
+
+    BoundedChain is the accumulation cap all three adapters trim their
+    chains through; cap_messages stays the byte-contract owner, so the
+    helper's output must equal cap_messages' output for any input.
+    """
+
+    def test_matches_cap_messages_across_sizes_and_message_lengths(self):
+        sizes = (0, 1, 2, 19, 20, 21, 39, 40, 41, 45, 63, 100, 137)
+        for size in sizes:
+            messages = [f"m{index:03d}-" + "x" * ((index * 173) % 2600)
+                        for index in range(size)]
+            chain = sd.BoundedChain()
+            for message in messages:
+                chain.append(message)
+            self.assertEqual(chain.cap(), sd.cap_messages(messages), size)
+
+    def test_head_freezes_and_tail_rolls_past_the_total(self):
+        chain = sd.BoundedChain()
+        for index in range(1, 61):
+            chain.append(f"m{index:03d}")
+        head, tail, dropped = chain.cap()
+        self.assertEqual(head, [f"m{index:03d}" for index in range(1, 21)])
+        self.assertEqual(tail, [f"m{index:03d}" for index in range(41, 61)])
+        self.assertEqual(dropped, 20)
+        # cap() is stable and non-consuming: a repeat call returns the bytes
+        self.assertEqual(chain.cap(), (head, tail, dropped))
 
 
 class SafetyWitnessTests(ZcodeFixtureCase):
@@ -526,7 +738,7 @@ class SafetyWitnessTests(ZcodeFixtureCase):
             return real_connect(database, *args, **kwargs)
 
         with mock.patch.object(sd.sqlite3, "connect", spy):
-            records, _, _, _ = self.read()
+            records, _, _, _, _ = self.read()
         self.assertEqual(len(records), 1)  # the run really read the store
         self.assertIs(recorded["kwargs"].get("uri"), True)
         database = recorded["database"]
@@ -591,10 +803,10 @@ class SafetyWitnessTests(ZcodeFixtureCase):
             conn.close()
 
         # The adapter path reads the WAL-mode rows; the store file is untouched.
-        records, child_runs, skipped, oversize = self.read(path=wal_store)
+        records, child_runs, skipped, oversize, not_readable = self.read(path=wal_store)
         self.assertEqual([record.session_id for record in records], ["sess-wal"])
         self.assertEqual(records[0].asks, ["wal fixture ask"])
-        self.assertEqual((child_runs, skipped, oversize), (0, 0, 0))
+        self.assertEqual((child_runs, skipped, oversize, not_readable), (0, 0, 0, 0))
         self.assertEqual(hashlib.sha256(wal_store.read_bytes()).hexdigest(), sha_before)
         self.assertEqual(wal_store.stat().st_mtime_ns, mtime_before)
 
@@ -617,16 +829,94 @@ class SafetyWitnessTests(ZcodeFixtureCase):
             return _RecordingConnection(real_connect(database, *args, **kwargs), log)
 
         with mock.patch.object(sd.sqlite3, "connect", spy):
-            records, _, _, _ = self.read()
+            records, _, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-in"])
         transcript_reads = [(sql, params) for sql, params in log
                             if " FROM message" in sql or " FROM part" in sql]
         self.assertTrue(transcript_reads, "the in-window transcript must be read by session id")
         for sql, params in transcript_reads:
-            self.assertEqual(params, ("sess-in",), (sql, params))
+            # every transcript read names the session identifier first; a
+            # part read also binds its message identifier (one bounded
+            # query per message)
+            self.assertEqual(params[0], "sess-in", (sql, params))
+            if " FROM part" in sql:
+                self.assertEqual(len(params), 2, (sql, params))
         for sql, params in log:
             self.assertNotIn("sess-out", sql)
             self.assertNotIn("sess-out", repr(params))
+
+    def test_part_reads_are_one_bounded_query_per_message(self):
+        # The streamed-rows clause: message rows iterate over a cursor and
+        # each message's parts arrive through one bounded per-message
+        # SELECT named by the session and message identifiers; no
+        # whole-session part SELECT exists to build a parts dictionary.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-three", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        for index in range(1, 4):
+            moment = datetime(2026, 11, 25, 8, index, tzinfo=timezone.utc)
+            builder.message(index, "sess-three", moment, "assistant")
+            builder.text_part(100 + index, index, "sess-three", moment, 1, f"part-{index}")
+        builder.close()
+        log = []
+        real_connect = sd.sqlite3.connect
+
+        def spy(database, *args, **kwargs):
+            return _RecordingConnection(real_connect(database, *args, **kwargs), log)
+
+        with mock.patch.object(sd.sqlite3, "connect", spy):
+            records, _, _, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        part_reads = [(sql, params) for sql, params in log if " FROM part" in sql]
+        self.assertEqual(
+            sorted(params for _sql, params in part_reads),
+            sorted([("sess-three", index) for index in (1, 2, 3)]),
+        )
+        for sql, _params in part_reads:
+            self.assertIn("message_id = ?", " ".join(sql.split()))
+        message_reads = [(sql, params) for sql, params in log if " FROM message" in sql]
+        self.assertEqual(len(message_reads), 1)
+        self.assertEqual(message_reads[0][1], ("sess-three",))
+
+    def test_giant_session_digest_completes_under_the_memory_ceiling(self):
+        # Safety witness for the bounded per-session reads. The fixture is
+        # sized so the unfixed reader's peak exceeds the memory guard's
+        # default 1 GiB ceiling. Two measured guard runs at exactly this
+        # size: a 1192 MiB peak, killed by the guard once; and a separate
+        # ~1.17 GiB peak completed un-killed under the guard's one-second
+        # poll (the poll-window caveat python_guidelines 21 records), so
+        # the deterministic regression kill is the tracemalloc peak
+        # assertion below, not the guard. The fixture is streamed to disk,
+        # and the fixed digest run completes under the same ceiling with
+        # the exact cap_messages windows on the giant chain.
+        giant = build_giant_store(self.new_store("giant.sqlite"))
+        tracemalloc.start()
+        try:
+            rc, _, _ = run_main(self.digest_argv(zcode_db=giant))
+            traced_peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(rc, 0)
+        self.assertLess(traced_peak, 200 * 1024 * 1024)
+        text = self.digest_text()
+        self.assertIn("zcode: 1 sessions listed", text)
+        records = [json.loads(line) for line in (
+            self.tmp / "out" / "session-rem" / "2026-11-25" / "records.jsonl"
+        ).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record["turn_count"], GIANT_MESSAGES // 5)
+        self.assertEqual(record["head_text"],
+                         [giant_text(index)[:sd.MESSAGE_CHARS] for index in range(1, 21)])
+        self.assertEqual(
+            record["tail_text"],
+            [giant_text(index)[:sd.MESSAGE_CHARS]
+             for index in range(GIANT_MESSAGES - 19, GIANT_MESSAGES + 1)])
+        for dropped_marker in (giant_text(21), giant_text(GIANT_MESSAGES - 21)):
+            # both indexes are assistant messages: a user message's cut text
+            # legitimately renders as an ask (asks stay activity-proportional
+            # by the output contract), so only assistant chain entries mark
+            # the dropped middle
+            self.assertNotIn(dropped_marker[:2000], text)
 
 
 class FailOpenTests(ZcodeFixtureCase):
@@ -640,29 +930,62 @@ class FailOpenTests(ZcodeFixtureCase):
         self.assertEqual(rc, 0)
         self.assertIn(f"zcode: store missing at {missing}", self.digest_text())
 
-    def test_missing_column_counts_sessions_skipped_with_exit_zero(self):
+    def test_missing_part_column_counts_sessions_not_readable_with_exit_zero(self):
+        # The part table lost one expected column, so the per-message part
+        # SELECT raises sqlite3.OperationalError: an environmental failure,
+        # routed to the not-readable counter, never the shape phrase. Each
+        # session carries one message so the bounded per-message part read
+        # actually runs (a session with no transcript rows has no part read
+        # to fail).
         broken = self.new_store("broken-part.sqlite", schema=BROKEN_PART_SCHEMA)
         builder = StoreBuilder(broken)
         builder.session("sess-one", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
         builder.session("sess-two", datetime(2026, 11, 25, 8, 30, tzinfo=timezone.utc),
                         datetime(2026, 11, 25, 9, 30, tzinfo=timezone.utc))
+        builder.message(2, "sess-two", datetime(2026, 11, 25, 8, 31, tzinfo=timezone.utc), "user")
         builder.close()
-        records, child_runs, skipped, oversize = self.read(path=broken)
+        records, child_runs, skipped, oversize, not_readable = self.read(path=broken)
         self.assertEqual(records, [])
         self.assertEqual(child_runs, 0)
-        self.assertEqual(skipped, 2)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(not_readable, 2)
         outcome = sd.read_store("zcode", broken, sd.read_zcode, WINDOW_START, WINDOW_END)
-        self.assertEqual(outcome.line(), "zcode: 2 sessions skipped on unrecognized shape")
+        self.assertEqual(outcome.line(), "zcode: 2 sessions not readable")
         rc, _, _ = run_main(self.digest_argv(zcode_db=broken))
         self.assertEqual(rc, 0)
-        self.assertIn("zcode: 2 sessions skipped on unrecognized shape", self.digest_text())
+        self.assertIn("zcode: 2 sessions not readable", self.digest_text())
 
-    def test_session_table_selection_failure_counts_all_rows_with_exit_zero(self):
-        """The selection failure falls back to a window-blind skip count.
+    def test_per_session_operational_error_counts_the_session_not_readable(self):
+        # A store whose session table reads but whose transcript tables are
+        # gone raises sqlite3.OperationalError inside the per-session
+        # reads: one not-readable session, never the shape phrase, never a
+        # crash.
+        sessions_only = self.new_store("sessions-only.sqlite", schema=SESSION_TABLE_SCHEMA)
+        conn = sqlite3.connect(sessions_only)
+        conn.execute(
+            "INSERT INTO session (id, parent_id, task_type, directory, title,"
+            " time_created, time_updated, last_outcome)"
+            " VALUES ('sess-nomsg', NULL, 'interactive', '/proj/demo', 'fixture title', ?, ?, NULL)",
+            (ms(INSIDE), ms(datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))),
+        )
+        conn.commit()
+        conn.close()
+        records, child_runs, skipped, oversize, not_readable = self.read(path=sessions_only)
+        self.assertEqual((records, child_runs, skipped, oversize), ([], 0, 0, 0))
+        self.assertEqual(not_readable, 1)
+        outcome = sd.read_store("zcode", sessions_only, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions not readable")
+        rc, _, _ = run_main(self.digest_argv(zcode_db=sessions_only))
+        self.assertEqual(rc, 0)
+        self.assertIn("zcode: 1 sessions not readable", self.digest_text())
 
-        Known caveat, pinned deliberately (r1 correctness-lens
-        adjudication): the fallback's SELECT id cannot apply the window,
-        so its skip count includes out-of-window rows.
+    def test_session_table_selection_failure_reports_store_unreadable(self):
+        """The windowed session SELECT failing degrades the whole store.
+
+        The count-fallback sub-arm is removed: the store renders its
+        store-unreadable line, never a silent `0 sessions in window` and
+        never a shape-skip count.
         """
         broken = self.new_store("broken-session.sqlite", schema=BROKEN_SESSION_SCHEMA)
         conn = sqlite3.connect(broken)
@@ -673,14 +996,79 @@ class FailOpenTests(ZcodeFixtureCase):
         conn.execute(row, ("sess-after-window", ms(datetime(2026, 11, 25, 19, 0, tzinfo=timezone.utc))))
         conn.commit()
         conn.close()
-        records, child_runs, skipped, oversize = self.read(path=broken)
-        self.assertEqual((records, child_runs, oversize), ([], 0, 0))
-        self.assertEqual(skipped, 2)  # both rows: the fallback cannot see the window
         outcome = sd.read_store("zcode", broken, sd.read_zcode, WINDOW_START, WINDOW_END)
-        self.assertEqual(outcome.line(), "zcode: 2 sessions skipped on unrecognized shape")
+        self.assertEqual(outcome.line(), f"zcode: store unreadable at {broken}")
+        self.assertEqual(outcome.as_coverage()["status"], "unreadable")
         rc, _, _ = run_main(self.digest_argv(zcode_db=broken))
         self.assertEqual(rc, 0)
-        self.assertIn("zcode: 2 sessions skipped on unrecognized shape", self.digest_text())
+        self.assertIn(f"zcode: store unreadable at {broken}", self.digest_text())
+
+    def test_locked_store_reports_store_unreadable_line(self):
+        """Safety witness: a store held under BEGIN EXCLUSIVE degrades.
+
+        The digest completes exit 0 and the store's line reads
+        `store unreadable at <path>`, never silence. The lock is real (a
+        second connection holding BEGIN EXCLUSIVE over a first write); only
+        the adapter connections' busy wait is shortened so the run does not
+        stall for the default five-second timeout.
+        """
+        builder = StoreBuilder(self.store)
+        builder.session("sess-locked", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-locked", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.text_part(10, 1, "sess-locked", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                          1, "locked fixture ask")
+        builder.close()
+        locker = sqlite3.connect(self.store, isolation_level=None)
+        locker.execute("BEGIN EXCLUSIVE")
+        # One write inside the transaction pins the exclusive lock on the
+        # store file; the rollback in the cleanup restores the bytes.
+        locker.execute("CREATE TABLE lock_witness (id INTEGER)")
+        # Cleanups run last registered first: rollback while the
+        # connection is open, then close.
+        self.addCleanup(locker.close)
+        self.addCleanup(locker.rollback)
+        real_connect = sqlite3.connect
+
+        def fast_connect(database, *args, **kwargs):
+            kwargs.setdefault("timeout", 0.25)
+            return real_connect(database, *args, **kwargs)
+
+        with mock.patch.object(sd.sqlite3, "connect", fast_connect):
+            outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), f"zcode: store unreadable at {self.store}")
+        self.assertEqual(outcome.as_coverage()["status"], "unreadable")
+        with mock.patch.object(sd.sqlite3, "connect", fast_connect):
+            rc, _, _ = run_main(self.digest_argv())
+        self.assertEqual(rc, 0)
+        self.assertIn(f"zcode: store unreadable at {self.store}", self.digest_text())
+
+    def test_oversize_parts_survive_an_environmental_failure(self):
+        # The not-readable catch preserves the oversize box exactly as the
+        # shape catch does: parts counted before the environmental failure
+        # ends the session still report on the size phrase. A real locked
+        # store cannot guarantee oversize parts were counted first, so the
+        # failure point is simulated after one counted part.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-env", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-env", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.text_part(10, 1, "sess-env", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                          1, "environmental fixture ask")
+        builder.close()
+
+        def record_with_oversize_then_locked_store(conn, sid, directory, created,
+                                                   updated, last_outcome, oversize_box,
+                                                   tool_rows=()):
+            oversize_box[0] += 1
+            raise sqlite3.OperationalError("database is locked")
+
+        with mock.patch.object(sd, "_zcode_record", record_with_oversize_then_locked_store):
+            outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+            records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped), (0, 0, 0))
+        self.assertEqual((oversize, not_readable), (1, 1))
+        self.assertIn("1 records skipped on size", outcome.line())
+        self.assertIn("1 sessions not readable", outcome.line())
+        self.assertNotIn("unrecognized shape", outcome.line())
 
     def test_oversize_part_reports_the_size_phrase_not_the_shape_phrase(self):
         builder = StoreBuilder(self.store)
@@ -689,7 +1077,7 @@ class FailOpenTests(ZcodeFixtureCase):
         builder.raw_part(10, 1, "sess-one", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
                          1, text_json_of_exact_size("big-part-marker", 65537))
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((len(records), child_runs, skipped, oversize), (1, 0, 0, 1))
         outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
         self.assertEqual(outcome.line(), "zcode: 1 sessions listed, 1 records skipped on size")
@@ -710,12 +1098,26 @@ class FailOpenTests(ZcodeFixtureCase):
         builder.raw_message(2, "sess-mixed", datetime(2026, 11, 25, 8, 2, tzinfo=timezone.utc),
                             "this is not json at all")
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((len(records), child_runs), (0, 0))
         self.assertEqual((skipped, oversize), (1, 1))
         outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
         self.assertIn("1 records skipped on size", outcome.line())
         self.assertIn("1 sessions skipped on unrecognized shape", outcome.line())
+
+    def test_oversize_part_after_the_shape_error_is_never_read(self):
+        builder = StoreBuilder(self.store)
+        builder.session("sess-late", INSIDE, INSIDE + timedelta(seconds=3))
+        builder.message(1, "sess-late", INSIDE + timedelta(seconds=1), "user")
+        builder.raw_part(10, 1, "sess-late", INSIDE + timedelta(seconds=1), 1,
+                         "this is not json at all")
+        builder.message(2, "sess-late", INSIDE + timedelta(seconds=2), "assistant")
+        builder.raw_part(11, 2, "sess-late", INSIDE + timedelta(seconds=2), 1,
+                         text_json_of_exact_size("late-big-marker", 65537))
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs), (0, 0))
+        self.assertEqual((skipped, oversize), (1, 0))
 
     def test_text_file_store_reports_store_unreadable_and_other_stores_still_listed(self):
         corrupt = self.tmp / "not-a-db.sqlite"
@@ -749,7 +1151,7 @@ class FailOpenTests(ZcodeFixtureCase):
         builder.raw_message(2, "sess-bad", datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
                             "this is not json at all")
         builder.close()
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-good"])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 1)
@@ -764,6 +1166,109 @@ class FailOpenTests(ZcodeFixtureCase):
             "zcode: 1 sessions listed, 1 sessions skipped on unrecognized shape",
             self.digest_text(),
         )
+
+    def test_message_data_not_text_skips_that_session(self):
+        # A message row whose data is a BLOB (never text) is an
+        # unrecognized shape: one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-blob", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.raw_message(1, "sess-blob", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                            b"\x00\x01")
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
+
+    def test_message_role_unrecognized_skips_that_session(self):
+        # A message whose role is neither user nor assistant is an
+        # unrecognized shape: one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-role", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.raw_message(1, "sess-role", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                            '{"role": "system"}')
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
+
+    def test_part_data_not_text_skips_that_session(self):
+        # A part row whose data is a BLOB (never text) is an unrecognized
+        # shape: one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-partblob", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-partblob", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.raw_part(10, 1, "sess-partblob", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                         1, b"\x00\x01")
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
+
+    def test_part_shape_unrecognized_skips_that_session(self):
+        # A part whose data parses but is not an object with a type is an
+        # unrecognized shape: one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-partshape", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-partshape", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.raw_part(10, 1, "sess-partshape", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                         1, "[1, 2]")
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
+
+    def test_text_part_without_text_skips_that_session(self):
+        # A text part carrying no text string is an unrecognized shape:
+        # one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-notextpart", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-notextpart", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.raw_part(10, 1, "sess-notextpart", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                         1, '{"type": "text"}')
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
+
+    def test_tool_part_without_tool_or_status_skips_that_session(self):
+        # A tool part carrying neither a tool name nor a status string is
+        # an unrecognized shape: one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-toolpart", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-toolpart", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.raw_part(10, 1, "sess-toolpart", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                         1, '{"type": "tool"}')
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
+
+    def test_part_type_unrecognized_skips_that_session(self):
+        # A part whose type is outside the store's part kinds is an
+        # unrecognized shape: one skipped session, never a crash.
+        builder = StoreBuilder(self.store)
+        builder.session("sess-partkind", INSIDE, datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc))
+        builder.message(1, "sess-partkind", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc), "user")
+        builder.raw_part(10, 1, "sess-partkind", datetime(2026, 11, 25, 8, 1, tzinfo=timezone.utc),
+                         1, '{"type": "screenshot"}')
+        builder.close()
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "zcode: 1 sessions skipped on unrecognized shape")
 
 
 class AdapterRegistryTests(ZcodeFixtureCase):

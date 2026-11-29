@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -792,6 +793,29 @@ def _strand_liveness_verdict(status: str, reason: str, **extra: Any) -> dict[str
     return result
 
 
+def _strand_target_stem(target: Any) -> str:
+    """The plan stem a dispatch target names: annotation cut, basename,
+    ``.md`` suffix and plan date prefix stripped, so the stem matches the
+    canonical ``exec/<slug>-t<N>`` claim branch shape. Dispatch targets
+    can carry annotations (" (idle leg)", " (resume: ...; worktree
+    exec/<slug>-t1)") whose text may contain slashes, so the annotation
+    is cut on the full target string before taking the basename."""
+    stem = str(target or "").split(" (", 1)[0]
+    stem = Path(stem).name
+    if stem.endswith(".md"):
+        stem = stem[: -len(".md")]
+    if (
+        len(stem) > 11
+        and stem[4] == "-"
+        and stem[7] == "-"
+        and stem[:4].isdigit()
+        and stem[5:7].isdigit()
+        and stem[8:10].isdigit()
+    ):
+        stem = stem[11:]
+    return stem
+
+
 def _strand_claim_stands(root: Path, entry: Mapping[str, Any]) -> tuple[bool, bool, bool]:
     """The strand set's claim half: ``(stands, probe_failed, unevaluable)``.
     The entry's recorded worktree still a directory on disk, or a local
@@ -806,25 +830,7 @@ def _strand_claim_stands(root: Path, entry: Mapping[str, Any]) -> tuple[bool, bo
         candidate = Path(worktree).expanduser()
         if candidate.is_dir():
             return True, False, False
-    target = entry.get("target")
-    # Dispatch targets can carry annotations (" (idle leg)", " (resume:
-    # ...; worktree exec/<slug>-t1)") whose text may contain slashes, so
-    # cut the annotation on the full target string before taking the
-    # basename; then strip the ".md" suffix and the plan's date prefix so
-    # the stem matches the canonical exec/<slug>-t<N> claim branch shape.
-    stem = str(target or "").split(" (", 1)[0]
-    stem = Path(stem).name
-    if stem.endswith(".md"):
-        stem = stem[: -len(".md")]
-    if (
-        len(stem) > 11
-        and stem[4] == "-"
-        and stem[7] == "-"
-        and stem[:4].isdigit()
-        and stem[5:7].isdigit()
-        and stem[8:10].isdigit()
-    ):
-        stem = stem[11:]
+    stem = _strand_target_stem(entry.get("target"))
     if not stem:
         return False, False, True
     try:
@@ -852,6 +858,319 @@ def _strand_claim_stands(root: Path, entry: Mapping[str, Any]) -> tuple[bool, bo
     return False, False, False
 
 
+# Claim-level wall-marker commit vocabulary (the span's commit-message
+# token leg): the checkpoint commits a pausing session leaves on its own
+# claim branch name the wall explicitly.
+_STRAND_WALL_COMMIT_TOKENS = (
+    "quota wall", "quota-wall", "walled", "quota pause", "quota-pause", "budget pause",
+)
+# Recorded-state stall vocabulary for the notes[] wall-record leg (the
+# witnessed scheduler-turn stall note's own tokens included).
+_STRAND_WALL_NOTE_VOCABULARY = (
+    "wall", "stall", "frozen", "paused", "pause", "quota", "rate_limited", "budget_pause",
+)
+# The derived recovery window (the rate-limit event and ledger-terminal
+# legs): 24 hours, the landed rate_pressure count's window.
+_STRAND_RATE_LIMIT_WINDOW_SECONDS = 24 * 60 * 60
+_ISO_STAMP_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|z|[+-]\d{2}:?\d{2})?"
+)
+
+
+def _strand_claim_level_candidates(
+    root: Path, covered_stems: set[str]
+) -> tuple[list[dict[str, str]], bool]:
+    """The claim-level candidate net (span item 1): every live ``exec/*``
+    or ``plan/*`` claim branch or worktree whose plan stem no standing
+    tracked candidate covers, deduped by target stem (a stem covered only
+    by terminal-outcome entries stays eligible). Returns
+    ``(candidates, probe_failed)``: a probe failure on the branch or
+    worktree set reads as the consult's own blindness, never as an
+    invented strand."""
+    candidates: dict[str, dict[str, str]] = {}
+    probe_failed = False
+    try:
+        branches = subprocess.run(
+            ["git", "-C", str(root), "branch", "--list", "exec/*", "plan/*"],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        branches = None
+    if branches is None or branches.returncode != 0:
+        probe_failed = True
+    else:
+        for line in branches.stdout.splitlines():
+            name = line.strip()
+            if name.startswith("* ") or name.startswith("+ "):
+                name = name[2:]
+            name = name.strip()
+            if not (name.startswith("exec/") or name.startswith("plan/")):
+                continue
+            body = name.split("/", 1)[1]
+            stem = re.sub(r"-t\d+$", "", body)
+            if not stem or stem in covered_stems:
+                continue
+            candidates.setdefault(stem, {"stem": stem, "branch": name, "worktree": ""})
+    # Worktrees attached to claim branches ride beside the same stems the
+    # branch set carries (the Branch-claim consult's worktree half), so a
+    # candidate's manifest resolution can use its resolved worktree.
+    try:
+        worktrees = subprocess.run(
+            ["git", "-C", str(root), "worktree", "list", "--porcelain"],
+            capture_output=True, text=True, check=False, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        worktrees = None
+    if worktrees is None or worktrees.returncode != 0:
+        probe_failed = True
+    else:
+        current_path = ""
+        for line in worktrees.stdout.splitlines():
+            if line.startswith("worktree "):
+                current_path = line[len("worktree "):].strip()
+            elif line.startswith("branch ") and current_path:
+                ref = line[len("branch "):].strip()
+                short = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+                if short.startswith("exec/") or short.startswith("plan/"):
+                    body = short.split("/", 1)[1]
+                    stem = re.sub(r"-t\d+$", "", body)
+                    if stem and stem not in covered_stems:
+                        entry = candidates.setdefault(
+                            stem, {"stem": stem, "branch": short, "worktree": current_path}
+                        )
+                        if not entry.get("worktree"):
+                            entry["worktree"] = current_path
+            elif not line.strip():
+                current_path = ""
+    return list(candidates.values()), probe_failed
+
+
+def _strand_stamp_from_text(text: str) -> float | None:
+    """The first ISO stamp in free text (manifest stop lines, notes[]
+    records, budget_pause sinks), as epoch seconds."""
+    match = _ISO_STAMP_RE.search(text)
+    if match is None:
+        return None
+    return _carrier_liveness_epoch_from_iso(match.group(0))
+
+
+def _strand_claim_wall_attribution(
+    root: Path,
+    state: Mapping[str, Any],
+    candidate: Mapping[str, str],
+    task_conn: "sqlite3.Connection",
+    now_epoch: float,
+) -> tuple[float | None, str | None]:
+    """The wall-or-pause attribution predicate (span item 2): the first
+    applicable disjunct's ``(stall_epoch, leg)``, ``(None, None)`` reads
+    unattributed. Every leg reads an existing surface only (no new state
+    field or store); every read failure skips its leg, fail-open, so an
+    unevaluable surface never invents an attribution and the report-only
+    fence bounds the miss mode. Precedence puts the recorded-state and
+    ledger legs (the witnessed stall's evidence classes) ahead of the
+    commit-marker and manifest legs."""
+    stem = candidate["stem"]
+    branch = candidate.get("branch", "")
+    worktree = candidate.get("worktree", "")
+    window_start = now_epoch - _STRAND_RATE_LIMIT_WINDOW_SECONDS
+
+    # (b/c) the task-index ledger's terminal-failed rows joined through the
+    # stem's terminal-outcome entries' automation ids; the row's terminal
+    # instant (updated_at, falling back to created_at) is the stall.
+    ledger_ids = sorted({
+        entry.get("automation_id")
+        for entry in state.get("children") or []
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("automation_id"), str)
+        and entry.get("automation_id").strip()
+        and _strand_target_stem(entry.get("target")) == stem
+        and entry.get("outcome") not in _STRAND_NONTERMINAL_OUTCOMES
+    })
+    for automation_id in ledger_ids:
+        try:
+            runs = task_conn.execute(
+                "SELECT created_at, updated_at FROM automation_runs"
+                " WHERE automation_id = ? AND outcome = 'failed'",
+                (automation_id,),
+            ).fetchall()
+        except sqlite3.Error:
+            continue
+        for created_at, updated_at in runs:
+            stamp = updated_at if isinstance(updated_at, (int, float)) and not isinstance(updated_at, bool) else created_at
+            if not isinstance(stamp, (int, float)) or isinstance(stamp, bool):
+                continue
+            stall = float(stamp) / 1000.0
+            if window_start <= stall <= now_epoch:
+                return stall, "ledger-terminal-row"
+
+    # (b) the state file's rate_limited_events for the strand's target
+    # within the derived 24-hour window (entries carry ts, kind, target).
+    for event in state.get("rate_limited_events") or []:
+        if not isinstance(event, Mapping):
+            continue
+        if _strand_target_stem(event.get("target")) != stem:
+            continue
+        raw_ts = event.get("ts")
+        if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool):
+            stall = float(raw_ts)
+            if stall >= 1e12:  # epoch milliseconds
+                stall = stall / 1000.0
+        elif isinstance(raw_ts, str):
+            parsed = _carrier_liveness_epoch_from_iso(raw_ts)
+            if parsed is None:
+                continue
+            stall = parsed
+        else:
+            continue
+        if window_start <= stall <= now_epoch:
+            return stall, "rate-limited-event"
+
+    # (a/c) the notes[] wall records: a stall-vocabulary record naming the
+    # strand's stem, branch, or worktree; its at stamp is the stall.
+    for note in state.get("notes") or []:
+        text = ""
+        at_epoch = None
+        if isinstance(note, Mapping):
+            raw_note = note.get("note")
+            if isinstance(raw_note, str):
+                text = raw_note
+            elif raw_note is not None:
+                text = json.dumps(raw_note, ensure_ascii=False)
+            at_epoch = _carrier_liveness_epoch_from_iso(str(note.get("at") or ""))
+        elif isinstance(note, str):
+            text = note
+            at_epoch = _strand_stamp_from_text(text)
+        lowered = text.lower()
+        if not any(token in lowered for token in _STRAND_WALL_NOTE_VOCABULARY):
+            continue
+        if not any(name and name in text for name in (stem, branch, worktree)):
+            continue
+        if at_epoch is not None:
+            return at_epoch, "recorded-state-wall-record"
+
+    # (c) the boundary's budget_pause record sink (the Budget gate
+    # protocol's plan-requirements-<slug>.md file, read-only).
+    for base in (root, Path(os.environ.get("TMPDIR") or "/tmp")):
+        sink = base / f"plan-requirements-{stem}.md"
+        try:
+            text = sink.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if "budget_pause" not in text:
+            continue
+        stall = _strand_stamp_from_text(text)
+        if stall is not None:
+            return stall, "budget-pause-record"
+
+    # (a) the session manifest's rate-limited stop line (the line-initial
+    # rate_limited: token followed by an ISO timestamp), resolved by the
+    # failure-cap.md manifest convention's repository-relative path inside
+    # the resolved worktree, else the primary checkout.
+    for base in ([worktree] if worktree else []) + [str(root)]:
+        manifest = Path(base) / "execute-plan" / stem / "manifest.md"
+        try:
+            text = manifest.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if not line.startswith("rate_limited:"):
+                continue
+            stall = _strand_stamp_from_text(line)
+            if stall is not None:
+                return stall, "manifest-stop-line"
+
+    # (a) the commit-message wall token on the claim branch's last commit;
+    # the commit date is the stall instant.
+    if branch:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), "log", "-1", "--format=%s%x00%ct", branch],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        if result.returncode == 0 and result.stdout.strip():
+            subject, _, raw_ct = result.stdout.partition("\x00")
+            lowered = subject.lower()
+            if any(token in lowered for token in _STRAND_WALL_COMMIT_TOKENS):
+                try:
+                    return float(raw_ct.strip()), "commit-wall-token"
+                except ValueError:
+                    return None, None
+    return None, None
+
+
+def _strand_claim_fresh_activity(
+    state: Mapping[str, Any], candidate: Mapping[str, str], root: Path, stall_epoch: float
+) -> bool:
+    """The landed activity definition, claim-side reading: a nonterminal
+    entry stamp or a claim-branch commit strictly after the stall instant
+    keeps the lineage live."""
+    stem = candidate["stem"]
+    for entry in state.get("children") or []:
+        if not isinstance(entry, Mapping) or entry.get("outcome") not in _STRAND_NONTERMINAL_OUTCOMES:
+            continue
+        if _strand_target_stem(entry.get("target")) != stem:
+            continue
+        stamp = entry.get("created_at") or entry.get("outcome_checked_at")
+        parsed = _carrier_liveness_epoch_from_iso(stamp) if isinstance(stamp, str) else None
+        if parsed is not None and parsed > stall_epoch:
+            return True
+    branch = candidate.get("branch", "")
+    if branch:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(root), "log", "--format=%ct", "-n", "20", branch],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if result.returncode == 0:
+            for line in result.stdout.splitlines():
+                try:
+                    if float(line.strip()) > stall_epoch:
+                        return True
+                except ValueError:
+                    continue
+    return False
+
+
+def _strand_claim_row(
+    candidate: Mapping[str, str],
+    stall_epoch: float | None,
+    leg: str | None,
+    verdict: str,
+    reason: str,
+) -> dict[str, Any]:
+    """One claim-level candidate's report-only verdict row. The stranded
+    class's recognition shape keys the ``strand-resume-recovery`` token
+    beside the claim branch name and target stem (the strand's own session
+    id is absent by construction), so the consult's dedup guard reads the
+    same shape a prior dispatch recorded and still blocks the
+    re-dispatch."""
+    row: dict[str, Any] = {
+        "verdict": verdict,
+        "reason": reason,
+        "automation_id": None,
+        "session_id": None,
+        "target": candidate["stem"],
+        "outcome": "claim-level",
+    }
+    if stall_epoch is not None:
+        row["dispatch_instant_epoch"] = stall_epoch
+    if verdict == "stranded":
+        stall_text = datetime.fromtimestamp(stall_epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        row["detail"] = (
+            f"strand-resume-recovery {candidate.get('branch', '')} {candidate['stem']}"
+            f" stall={stall_text} attribution={leg}"
+        )
+    else:
+        row["detail"] = (
+            f"claim branch {candidate.get('branch', '')} stands; consultative only"
+        )
+    return row
+
+
 def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str) -> dict[str, Any]:
     """The read-only strand-liveness consult verdict (plan
     2026-11-28-carrier-work-conservation-and-strand-death-recovery Task 2).
@@ -876,7 +1195,22 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
     (``STRAND_LIVENESS_GRACE_WINDOW_SECONDS``, mirroring
     ``CARRIER_LIVENESS_GRACE_WINDOW_SECONDS``); a session with no
     terminal-status row reads ``live`` or ``unknown``, never ``stranded``;
-    an absent session row reads ``unknown``. Fail-open with the census
+    an absent session row reads ``unknown``. Claim-level candidates
+    (plan 2026-11-29-strand-detector-untracked-claim-strands): besides the
+    tracked set, every live ``exec/*`` or ``plan/*`` claim branch or
+    worktree whose plan stem no standing tracked candidate covers is
+    enumerated (dedup by target stem; a stem covered only by
+    terminal-outcome entries stays eligible) and evaluated through the
+    wall-or-pause attribution predicate over existing surfaces only (the
+    commit-message wall token, the notes[] wall records and budget_pause
+    sink, ``rate_limited_events``, the ledger's terminal-failed rows, the
+    manifest rate-limited stop line); an admitted candidate past the
+    grace window with no fresh claim activity reads ``stranded`` with the
+    ``strand-resume-recovery`` recognition shape, an unattributed
+    candidate keeps the report-only fence (``claim-stall-unattributed``,
+    consultative row, never a dispatch), and a probe failure on the
+    branch or worktree set reads as the consult's own blindness, never as
+    an invented strand. Fail-open with the census
     and post-fire verification demotion families: a missing store
     (``missing-database``), schema drift (``missing-table`` /
     ``missing-columns``), no resolvable session
@@ -937,8 +1271,20 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
             strand_entries.append(entry)
     context["claim_probe_errors"] = claim_probe_errors
     context["unevaluable_claim_candidates"] = unevaluable_claim_candidates
-    if not strand_entries:
-        if candidates_seen and claim_probe_errors + unevaluable_claim_candidates == candidates_seen:
+    # The claim-level net (besides the tracked candidates): every live
+    # exec/* or plan/* claim branch or worktree whose stem no standing
+    # tracked candidate covers, deduped by target stem. A probe failure on
+    # the branch or worktree set reads as the consult's own blindness,
+    # never as an invented strand.
+    tracked_stems = {_strand_target_stem(entry.get("target")) for entry in strand_entries}
+    claim_candidates, claim_enumeration_failed = _strand_claim_level_candidates(root, tracked_stems)
+    if claim_enumeration_failed:
+        claim_probe_errors += 1
+    context["claim_probe_errors"] = claim_probe_errors
+    if not strand_entries and not claim_candidates:
+        if claim_enumeration_failed or (
+            candidates_seen and claim_probe_errors + unevaluable_claim_candidates == candidates_seen
+        ):
             # Every candidate's claim was probe-failed or unevaluable: the
             # consult was fully blind, so an all-clear label would mask the
             # strand population it exists to catch.
@@ -1045,6 +1391,26 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
                 task_db_path=task_db_path, session_db_path=session_db_path,
                 now_epoch=now_epoch,
             ))
+        # Claim-level rows: the wall-or-pause attribution predicate admits
+        # a candidate to the stranded class; an unattributed candidate
+        # keeps the report-only fence (consultative row, never stranded,
+        # never a dispatch); the claim-side deadness reading applies the
+        # grace window and the landed activity definition, never requiring
+        # the joined task-index predicate.
+        for candidate in claim_candidates:
+            stall_epoch, leg = _strand_claim_wall_attribution(
+                root, state, candidate, task_conn, now_epoch
+            )
+            if stall_epoch is None:
+                rows.append(_strand_claim_row(candidate, None, None, "live", "claim-stall-unattributed"))
+                continue
+            if _strand_claim_fresh_activity(state, candidate, root, stall_epoch):
+                rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-activity-after-stall"))
+                continue
+            if now_epoch < stall_epoch + STRAND_LIVENESS_GRACE_WINDOW_SECONDS:
+                rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-stall-inside-grace-window"))
+                continue
+            rows.append(_strand_claim_row(candidate, stall_epoch, leg, "stranded", "strand-resume-recovery"))
     finally:
         task_conn.close()
         session_conn.close()

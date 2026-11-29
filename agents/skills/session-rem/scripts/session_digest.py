@@ -22,10 +22,25 @@ Contracts this module owns:
   folder, and a failed rerun restores the previous files byte-identical.
 - Stores are opened read-only by the adapters. A missing store, an
   unreadable store, a store with no sessions in the window, and records
-  of unrecognized shape are coverage lines, never errors.
+  of unrecognized shape are coverage lines, never errors. Dropped
+  sessions split across truthful phrases: `N sessions skipped on
+  unrecognized shape` for record-shape drift, `N sessions not readable`
+  for environmental failures (a permission-locked or vanished entry, a
+  stat failure, a directory where a file is expected, a per-session
+  locked store), and `store unreadable at <path>` when a whole store
+  cannot be read, including a ZCode store whose session-table SELECT
+  fails. An environmental failure never makes the run fatal.
 - Caps: a per-record ceiling of 64 KB (a larger record is skipped and
   counted, never cut) and head-and-tail caps of at most 20 first and 20
-  last messages per session, each cut to 2,000 characters.
+  last messages per session, each cut to 2,000 characters. The message
+  chain trims while it accumulates (the cap_messages bytes, computed by
+  BoundedChain), and the ZCode transcript rows stream, so one giant
+  session of many records cannot make peak memory scale with the
+  session (asks, commands, and failures stay proportional to session
+  activity by the output contract); a single giant record still
+  materializes whole (str plus its encoded bytes) before its ceiling
+  check, and a message's many small parts join into one string before
+  the per-message cut; the ZCode record documents both residuals.
 
 All three store adapters and the monthly distill pass are installed.
 """
@@ -40,6 +55,7 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -71,9 +87,9 @@ FACTS_RELATIVE = Path(".ai-playbook") / "facts.md"
 DIGEST_DIR_NAME = "session-rem"
 
 # The adapter callable per store: (path, start, end) -> (records,
-# child_runs, skipped, oversize). All three adapters install themselves
-# below; a None value means no adapter is installed and the store reports
-# "adapter not installed".
+# child_runs, skipped, oversize, not_readable). All three adapters
+# install themselves below; a None value means no adapter is installed
+# and the store reports "adapter not installed".
 ADAPTERS: dict[str, Callable | None] = {"zcode": None, "codex": None, "claude-code": None}
 
 
@@ -103,13 +119,47 @@ def cap_messages(messages: Sequence[str]) -> tuple[list[str], list[str], int]:
     messages, each cut to 2,000 characters. A session of 40 messages or
     fewer comes back as the head list alone, so a card prints every message
     once; a longer session drops its middle messages, and dropped counts
-    them.
+    them. This function stays the byte-contract owner: BoundedChain below
+    computes exactly these bytes while a chain grows.
     """
     texts = [cut_message(message) for message in messages]
     if len(texts) <= HEAD_TAIL_TOTAL:
         return texts, [], 0
     dropped = len(texts) - HEAD_TAIL_TOTAL
     return texts[:HEAD_MESSAGES], texts[-TAIL_MESSAGES:], dropped
+
+
+class BoundedChain:
+    """Accumulates one session's message chain under the head-and-tail caps.
+
+    The byte contract stays with cap_messages: append() cuts each message
+    on arrival and keeps at most the first 40 cut texts plus a rolling
+    last-20 window, and cap() returns exactly what cap_messages returns
+    for the same messages in the same order. Because the trimming happens
+    while the chain grows, peak retained text stays bounded by the caps
+    instead of scaling with the session.
+    """
+
+    def __init__(self):
+        self._head: list = []
+        self._tail: deque = deque(maxlen=TAIL_MESSAGES)
+        self._count = 0
+
+    def append(self, text: str) -> None:
+        """One uncut message text: cut on arrival, windowed in place."""
+        self._count += 1
+        cut = cut_message(text)
+        self._tail.append(cut)
+        if self._count <= HEAD_TAIL_TOTAL:
+            self._head.append(cut)
+        elif self._count == HEAD_TAIL_TOTAL + 1:
+            del self._head[HEAD_MESSAGES:]  # freeze the head at the first 20
+
+    def cap(self) -> tuple[list, list, int]:
+        """The cap_messages tuple for the messages appended so far."""
+        if self._count <= HEAD_TAIL_TOTAL:
+            return list(self._head), [], 0
+        return list(self._head), list(self._tail), self._count - HEAD_TAIL_TOTAL
 
 
 def over_record_ceiling(size_bytes: int) -> bool:
@@ -171,8 +221,9 @@ class SessionRecord:
 
     start and end are UTC ISO 8601 strings. asks, commands, tool_failures,
     head_text, and tail_text are JSON-ready lists; the adapter capped the
-    message lists through cap_messages and skipped whole records over the
-    per-record ceiling before building this record.
+    message lists through the accumulation cap (the cap_messages bytes,
+    computed during growth) and skipped whole records over the per-record
+    ceiling before building this record.
     """
 
     agent: str
@@ -199,7 +250,11 @@ class StoreOutcome:
 
     oversize counts records skipped for being over the per-record ceiling,
     kept apart from skipped, which counts sessions dropped for an
-    unrecognized shape; the two phrases never fold into one line word.
+    unrecognized shape, and from not_readable, which counts sessions
+    dropped to environmental failures (a permission-locked or vanished
+    entry, a stat failure, a directory where a file is expected, a
+    per-session locked store); the three phrases never fold into one line
+    word.
     """
 
     agent: str
@@ -209,9 +264,11 @@ class StoreOutcome:
     child_runs: int = 0
     skipped: int = 0
     oversize: int = 0
+    not_readable: int = 0
     missing: bool = False
     unreadable: bool = False
     no_adapter: bool = False
+    degraded: list = field(default_factory=list)
 
     def line(self) -> str:
         if self.no_adapter:
@@ -223,7 +280,7 @@ class StoreOutcome:
         parts = []
         if self.listed:
             parts.append(f"{self.listed} sessions listed")
-        elif not self.skipped and not self.oversize:
+        elif not self.skipped and not self.oversize and not self.not_readable:
             parts.append("0 sessions in window")
         if self.child_runs:
             parts.append(f"{self.child_runs} child runs counted")
@@ -231,6 +288,9 @@ class StoreOutcome:
             parts.append(f"{self.oversize} records skipped on size")
         if self.skipped:
             parts.append(f"{self.skipped} sessions skipped on unrecognized shape")
+        if self.not_readable:
+            parts.append(f"{self.not_readable} sessions not readable")
+        parts.extend(self.degraded)
         return f"{self.agent}: " + ", ".join(parts)
 
     def as_coverage(self) -> dict:
@@ -249,6 +309,7 @@ class StoreOutcome:
             "listed": self.listed,
             "child_runs": self.child_runs,
             "skipped": self.skipped,
+            "not_readable": self.not_readable,
             "oversize": self.oversize,
             "line": self.line(),
         }
@@ -262,21 +323,23 @@ class _StoreUnreadable(Exception):
     coverage line."""
 
 
-def read_store(agent: str, path: Path, reader, start: datetime, end: datetime) -> StoreOutcome:
+def read_store(agent: str, path: Path, reader, start: datetime, end: datetime,
+               notes: list | None = None) -> StoreOutcome:
     """Read one store through its adapter, never failing for absent data.
 
     reader is the adapter callable (path, start, end) -> (records,
-    child_runs, skipped, oversize); None means no adapter is installed for
-    the store. An adapter that raises _StoreUnreadable becomes the store's
-    "store unreadable" coverage line; any other adapter failure is a
-    genuine defect and propagates.
+    child_runs, skipped, oversize, not_readable); None means no adapter is
+    installed for the store. An adapter that raises _StoreUnreadable
+    becomes the store's "store unreadable" coverage line; any other
+    adapter failure is a genuine defect and propagates.
     """
     if reader is None:
         return StoreOutcome(agent=agent, path=path, no_adapter=True)
     if not path.exists():
         return StoreOutcome(agent=agent, path=path, missing=True)
+    kwargs = {"notes": notes} if notes is not None else {}
     try:
-        records, child_runs, skipped, oversize = reader(path, start, end)
+        records, child_runs, skipped, oversize, not_readable = reader(path, start, end, **kwargs)
     except _StoreUnreadable:
         return StoreOutcome(agent=agent, path=path, unreadable=True)
     return StoreOutcome(
@@ -287,6 +350,8 @@ def read_store(agent: str, path: Path, reader, start: datetime, end: datetime) -
         child_runs=int(child_runs),
         skipped=int(skipped),
         oversize=int(oversize),
+        not_readable=int(not_readable),
+        degraded=list(notes) if notes else [],
     )
 
 
@@ -324,43 +389,88 @@ def _open_zcode_readonly(path: Path) -> sqlite3.Connection:
     return sqlite3.connect(uri, uri=True)
 
 
-def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize_box):
+_TOOL_RATE_LIMIT_RE = re.compile(r"^\[(1302|1308)\]\[(.*?)\](?:\[[^\]]*\])?$")
+
+
+def _collapse_digit_runs(text: str) -> str:
+    return re.sub(r"[0-9]+", "<n>", text)
+
+
+def _classify_tool_message(message: str) -> str:
+    """The friction normalizer contract, local: recognized Agent rate-limit
+    bracketed forms keep their provider code and digit-collapsed description
+    (request id dropped); the caller's substring and code arms layer above."""
+    collapsed = " ".join(str(message).split()).lower()
+    match = _TOOL_RATE_LIMIT_RE.match(collapsed)
+    if match:
+        code, description = match.group(1), match.group(2)
+        return f"[{code}][{_collapse_digit_runs(description)}]"
+    return _collapse_digit_runs(collapsed)
+
+
+def _classify_tool_row(tool, cancelled_by_user, error_type, error_code, error_message):
+    """One tool_usage error row -> the bounded recognized class."""
+    if cancelled_by_user == 1 or error_type == "tool_cancelled":
+        return "cancelled"
+    if error_message:
+        bracketed = _TOOL_RATE_LIMIT_RE.match(" ".join(str(error_message).split()).lower())
+        if bracketed:
+            return _classify_tool_message(error_message)
+        lowered = " ".join(str(error_message).split()).lower()
+        if "modified since read" in lowered:
+            return "stale-read"
+        if "has not been read" in lowered or "not been read yet" in lowered:
+            return "not-read"
+        if ("string to replace not found" in lowered or "multiple matches found" in lowered
+                or "matches of the string to replace" in lowered):
+            return "replace-no-match"
+    if error_code is not None and str(error_code) in ("1302", "1308"):
+        return f"[{error_code}][provider-limit]"
+    return "unknown"
+
+
+def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize_box, tool_rows=()):
     """One top-level session's common record from its transcript rows.
 
-    Reads the session's messages and parts only (each read names the
-    session identifier); oversize_box[0] counts the parts whose serialized
-    form is over the per-record ceiling, a count that survives a later
-    shape error in the same session. Raises _ZcodeShapeError when any
+    Streams the session's transcript: the message rows iterate one row at
+    a time over a database cursor, and each message's parts arrive through
+    one bounded per-message SELECT named by the session and message
+    identifiers (each read names the session identifier; no whole-session
+    rows list, no whole-session parts dictionary), so peak memory stops
+    scaling with the session's row or part set for the many-small-record
+    class. The single-giant-record residual stands: a record is measured
+    against the per-record ceiling only after it exists twice (the cursor
+    materializes the full text as str and the ceiling check encodes a
+    second full-sized bytes copy), so one record near the store's length
+    cap can pass the memory guard's ceiling before the verdict. One
+    residual stands beside it: a message's text parts join into one
+    string before the per-message cut, so a session whose many small
+    parts all attach to one message peaks near twice that message's
+    total text.
+    The per-message part SELECT is a point lookup only where the store
+    indexes part(message_id); on a store indexed by session_id only,
+    read cost grows with messages times parts. The observed live store
+    carries part_message_id_id_idx, so the shipped daily pass keeps its
+    point lookup. oversize_box[0] counts the parts whose serialized form
+    is over the per-record ceiling, a count that survives a later shape
+    error in the same session. Streaming scopes the reads: parts of
+    messages after the first raise, and part rows with no message row,
+    are never read and never count. Raises _ZcodeShapeError when any
     record of the session does not match.
     """
+    asks: list = []
+    failures: list = []
+    for (tool_name, cancelled, error_type, error_code, error_message) in tool_rows:
+        failures.append(
+            f"{tool_name}: {_classify_tool_row(tool_name, cancelled, error_type, error_code, error_message)}"
+        )
+    turn_count = 0
+    chain = BoundedChain()
     message_rows = conn.execute(
         "SELECT id, time_created, data FROM message WHERE session_id = ?"
         " ORDER BY time_created, id",
         (sid,),
-    ).fetchall()
-    part_rows = conn.execute(
-        "SELECT message_id, time_created, data FROM part WHERE session_id = ?"
-        " ORDER BY time_created, id",
-        (sid,),
-    ).fetchall()
-    parts_by_message: dict = {}
-    for message_id, _part_time, part_data in part_rows:
-        if not isinstance(part_data, str):
-            raise _ZcodeShapeError(f"part data is not text in session {sid}")
-        if over_record_ceiling(len(part_data.encode("utf-8"))):
-            oversize_box[0] += 1
-            continue
-        try:
-            part = json.loads(part_data)
-        except ValueError:
-            raise _ZcodeShapeError(f"part data is not JSON in session {sid}") from None
-        if not isinstance(part, dict) or "type" not in part:
-            raise _ZcodeShapeError(f"part shape unrecognized in session {sid}")
-        parts_by_message.setdefault(message_id, []).append(part)
-    asks: list = []
-    failures: list = []
-    chain: list = []
-    turn_count = 0
+    )
     for message_id, _time, message_data in message_rows:
         if not isinstance(message_data, str):
             raise _ZcodeShapeError(f"message data is not text in session {sid}")
@@ -372,7 +482,23 @@ def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize
         if role not in ("user", "assistant"):
             raise _ZcodeShapeError(f"message role unrecognized in session {sid}")
         pieces: list = []
-        for part in parts_by_message.get(message_id, ()):
+        part_rows = conn.execute(
+            "SELECT time_created, data FROM part WHERE session_id = ? AND message_id = ?"
+            " ORDER BY time_created, id",
+            (sid, message_id),
+        )
+        for _part_time, part_data in part_rows:
+            if not isinstance(part_data, str):
+                raise _ZcodeShapeError(f"part data is not text in session {sid}")
+            if over_record_ceiling(len(part_data.encode("utf-8"))):
+                oversize_box[0] += 1
+                continue
+            try:
+                part = json.loads(part_data)
+            except ValueError:
+                raise _ZcodeShapeError(f"part data is not JSON in session {sid}") from None
+            if not isinstance(part, dict) or "type" not in part:
+                raise _ZcodeShapeError(f"part shape unrecognized in session {sid}")
             kind = part["type"]
             if kind == "text":
                 text = part.get("text")
@@ -385,8 +511,7 @@ def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize
                 status = state.get("status") if isinstance(state, dict) else None
                 if not isinstance(tool, str) or not isinstance(status, str):
                     raise _ZcodeShapeError(f"tool part without tool or status in session {sid}")
-                if status != "completed":
-                    failures.append(f"{tool}: {status}")
+                # failure evidence surfaces solely through tool_usage now
             elif kind in ZCODE_PART_TYPES:
                 pass  # reasoning, step, and bookkeeping parts carry no message text
             else:
@@ -400,7 +525,7 @@ def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize
                 asks.append(cut_message(text))
         if text:
             chain.append(text)
-    head, tail, _ = cap_messages(chain)
+    head, tail, _ = chain.cap()
     record = SessionRecord(
         agent="zcode",
         session_id=str(sid),
@@ -419,23 +544,36 @@ def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize
     return record
 
 
-def read_zcode(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int]:
-    """ZCode store adapter: (path, start, end) -> (records, child_runs, skipped, oversize).
+def read_zcode(path: Path, start: datetime, end: datetime, notes: list | None = None) -> tuple[list, int, int, int, int]:
+    """ZCode store adapter: (path, start, end) -> (records, child_runs,
+    skipped, oversize, not_readable).
 
     The store is one SQLite database opened read-only. A session is listed
     when its [time_created, time_updated] span meets the window; a child
     run (a parent_id, or the subagent_child task type) is counted and its
     transcript is never read. Every transcript read names a session
-    identifier, so no session outside the selection has a row read. A
-    session whose records no longer match the shape is skipped and
-    counted, never fatal. A whole-store open failure (a file that is not
-    a database, or a store file the process cannot read) raises
-    _StoreUnreadable.
+    identifier, so no session outside the selection has a row read. The
+    per-session reads stream: message rows iterate over a cursor and each
+    message's parts arrive through one bounded per-message SELECT, and the
+    message chain trims as it accumulates, so one giant session of many
+    small records cannot make peak memory scale with the session's rows
+    or parts (a single giant record still materializes whole before its
+    ceiling check, and a message's many small parts join into one string
+    before the per-message cut; see the module contract). A session
+    whose records no longer match the shape is skipped and counted, never
+    fatal. A session the store would not serve (a
+    per-session sqlite3.OperationalError, such as a locked store) is
+    counted as not readable, never fatal, and its already-counted oversize
+    parts survive. The windowed session SELECT failing raises
+    _StoreUnreadable so the whole store degrades to its store-unreadable
+    line. A whole-store open failure (a file that is not a database, or a
+    store file the process cannot read) raises _StoreUnreadable.
     """
     records: list = []
     child_runs = 0
     skipped = 0
     oversize = 0
+    not_readable = 0
     try:
         conn = _open_zcode_readonly(path)
     except (sqlite3.DatabaseError, OSError):
@@ -450,12 +588,10 @@ def read_zcode(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
                 (_epoch_ms(end), _epoch_ms(start)),
             ).fetchall()
         except sqlite3.OperationalError:
-            # The session table itself lost its shape: count what is there.
-            try:
-                rows = conn.execute("SELECT id FROM session").fetchall()
-            except sqlite3.Error:
-                rows = []
-            return [], 0, len(rows), 0
+            # The session table itself cannot be read (a locked store, a
+            # lost column): the whole store degrades to its
+            # store-unreadable line, never a silent empty window.
+            raise _StoreUnreadable(f"cannot read the session table in {path}") from None
         except sqlite3.DatabaseError:
             # a file that is not a database announces itself at the first read
             raise _StoreUnreadable(f"cannot open {path}") from None
@@ -465,11 +601,31 @@ def read_zcode(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
                 continue
             oversize_box = [0]
             try:
+                tool_rows = []
+                try:
+                    tool_rows = conn.execute(
+                        "SELECT tool_name, cancelled_by_user, error_type, error_code,"
+                        " error_message FROM tool_usage"
+                        " WHERE session_id = ? AND status = 'error' ORDER BY started_at, id",
+                        (sid,),
+                    ).fetchall()
+                except sqlite3.OperationalError as exc:
+                    if notes is not None and not any("tool_usage" in n for n in notes):
+                        notes.append(
+                            f"tool_usage unavailable ({exc}); failure evidence degraded"
+                        )
                 record = _zcode_record(
-                    conn, sid, directory, created, updated, last_outcome, oversize_box
+                    conn, sid, directory, created, updated, last_outcome, oversize_box,
+                    tool_rows,
                 )
-            except (sqlite3.OperationalError, _ZcodeShapeError):
-                # the session is skipped, but its oversize parts still count
+            except sqlite3.OperationalError:
+                # the store would not serve this session's reads: one
+                # not-readable session, its oversize parts still count
+                not_readable += 1
+                oversize += oversize_box[0]
+                continue
+            except _ZcodeShapeError:
+                # the session is skipped on shape, but its oversize parts still count
                 skipped += 1
                 oversize += oversize_box[0]
                 continue
@@ -477,7 +633,7 @@ def read_zcode(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
             records.append(record)
     finally:
         conn.close()
-    return records, child_runs, skipped, oversize
+    return records, child_runs, skipped, oversize, not_readable
 
 
 ADAPTERS["zcode"] = read_zcode
@@ -531,7 +687,9 @@ def _codex_content_text(item, path_name):
 def _codex_session_record(path, start, end, oversize_box):
     """One rollout file's common record.
 
-    Reads the file line by line, never whole. A line over the per-record
+    Reads the file line by line, never whole, and the message chain trims
+    as it accumulates (BoundedChain), so the retained chain text stops
+    scaling with the session. A line over the per-record
     ceiling is skipped and counted into oversize_box[0], never parsed; a
     line that is not JSON, a first record that is not session_meta, an
     event_msg whose payload is not an object, and a required record
@@ -542,11 +700,13 @@ def _codex_session_record(path, start, end, oversize_box):
     session carries a timestamp inside [start, end).
     """
     path_name = path.name
-    chain: list = []
+    chain = BoundedChain()
     asks: list = []
     commands: list = []
     failures: list = []
-    moments: list = []
+    first_moment = None
+    last_moment = None
+    in_window = False
     outcome = None
     turn_count = 0
     session_id = None
@@ -570,7 +730,12 @@ def _codex_session_record(path, start, end, oversize_box):
             if moment is None and kind in ("session_meta", "event_msg"):
                 raise _CodexShapeError(f"rollout record without a usable timestamp in {path_name}")
             if moment is not None:
-                moments.append(moment)
+                if first_moment is None or moment < first_moment:
+                    first_moment = moment
+                if last_moment is None or moment > last_moment:
+                    last_moment = moment
+                if start <= moment < end:
+                    in_window = True
             payload = record.get("payload")
             if first:
                 first = False
@@ -619,14 +784,14 @@ def _codex_session_record(path, start, end, oversize_box):
                     outcome = message  # the last task_complete wins
     if session_id is None:
         raise _CodexShapeError(f"no session_meta in {path_name}")  # an empty file
-    head, tail, _ = cap_messages(chain)
+    head, tail, _ = chain.cap()
     record = SessionRecord(
         agent="codex",
         session_id=session_id,
         parent_id=parent_thread_id,
         project_dir=project_dir,
-        start=format_utc(min(moments)),
-        end=format_utc(max(moments)),
+        start=format_utc(first_moment),
+        end=format_utc(last_moment),
         asks=asks,
         last_outcome=outcome,
         tool_failures=failures,
@@ -635,12 +800,12 @@ def _codex_session_record(path, start, end, oversize_box):
         head_text=head,
         tail_text=tail,
     )
-    in_window = any(start <= moment < end for moment in moments)
     return record, in_window
 
 
-def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int]:
-    """Codex store adapter: (path, start, end) -> (records, child_runs, skipped, oversize).
+def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int, int]:
+    """Codex store adapter: (path, start, end) -> (records, child_runs,
+    skipped, oversize, not_readable).
 
     The store is a folder tree of dated subfolders holding one JSON-lines
     rollout file per session. Files are filtered by modification time
@@ -648,15 +813,20 @@ def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
     the files read, a session is listed when any of its records carries a
     timestamp inside the window; a session_meta with a non-null
     parent_thread_id is a child run and is counted, never listed. A file
-    whose records no longer match the shape, or that cannot be read, is
-    skipped and counted, never fatal; an out-of-window file contributes
-    neither a listed session nor oversize lines. A store path that is not
-    a folder, or a folder that cannot be scanned, raises _StoreUnreadable.
+    whose records no longer match the shape is skipped and counted; a file
+    the environment does not let the adapter read (a permission-locked
+    file, a vanished entry whose own stat fails, a directory where a
+    rollout file is expected) is counted as not readable; both are never
+    fatal, and the oversize lines already counted survive. An
+    out-of-window file contributes neither a listed session nor oversize
+    lines. A store path that is not a folder, or a folder that cannot be
+    scanned, raises _StoreUnreadable.
     """
     records: list = []
     child_runs = 0
     skipped = 0
     oversize = 0
+    not_readable = 0
     if not Path(path).is_dir():
         raise _StoreUnreadable(f"not a directory: {path}")
     try:
@@ -668,15 +838,21 @@ def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
         try:
             modified = datetime.fromtimestamp(rollout.stat().st_mtime, tz=timezone.utc)
         except OSError:
-            skipped += 1  # an entry whose own stat fails is one skipped session
+            not_readable += 1  # an entry whose own stat fails is one not-readable session
             continue
         if modified < start:
             continue  # modified before the window start: not read at all
         try:
             record, in_window = _codex_session_record(rollout, start, end, oversize_box)
-        except (_CodexShapeError, OSError):
-            # the session is skipped, but its oversize lines still count
+        except _CodexShapeError:
+            # the session is skipped on shape, but its oversize lines still count
             skipped += 1
+            oversize += oversize_box[0]
+            continue
+        except OSError:
+            # the environment ended the entry: one not-readable session,
+            # its oversize lines still count
+            not_readable += 1
             oversize += oversize_box[0]
             continue
         if not in_window:
@@ -687,7 +863,7 @@ def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
             continue
         records.append(record)
     records.sort(key=lambda record: (record.start, record.session_id))
-    return records, child_runs, skipped, oversize
+    return records, child_runs, skipped, oversize, not_readable
 
 
 ADAPTERS["codex"] = read_codex
@@ -721,10 +897,14 @@ def _claude_content_items(message, path_name):
 def _claude_session_record(path, start, end, oversize_box):
     """One transcript file's common record.
 
-    Reads the file line by line, never whole. A line over the per-record
+    Reads the file line by line, never whole, and the message chain trims
+    as it accumulates (BoundedChain), so the retained chain text stops
+    scaling with the session. A line over the per-record
     ceiling is skipped and counted into oversize_box[0], never parsed; a
-    line that is not JSON, a required record without a usable timestamp, a user
-    record without message.content, and an assistant content list holding
+    line that is not JSON, a required record without a usable timestamp, a
+    user record without message.content, a user record whose text-only
+    content list carries no ask, a user text item without text, and an
+    assistant content list holding
     a text item without text or a Bash tool_use without a command all
     raise _ClaudeShapeError, which skips the whole session while the
     oversize lines already counted survive in the box.
@@ -735,11 +915,13 @@ def _claude_session_record(path, start, end, oversize_box):
     carrying isSidechain true, or a file under a subagents subfolder.
     """
     path_name = path.name
-    chain: list = []
+    chain = BoundedChain()
     asks: list = []
     commands: list = []
     failures: list = []
-    moments: list = []
+    first_moment = None
+    last_moment = None
+    in_window = False
     outcome = None
     turn_count = 0
     session_id = None
@@ -764,7 +946,12 @@ def _claude_session_record(path, start, end, oversize_box):
             if moment is None and kind in ("user", "assistant"):
                 raise _ClaudeShapeError(f"transcript record without a usable timestamp in {path_name}")
             if moment is not None:
-                moments.append(moment)
+                if first_moment is None or moment < first_moment:
+                    first_moment = moment
+                if last_moment is None or moment > last_moment:
+                    last_moment = moment
+                if start <= moment < end:
+                    in_window = True
             if session_id is None:
                 candidate = record.get("sessionId")
                 if isinstance(candidate, str) and candidate:
@@ -773,7 +960,10 @@ def _claude_session_record(path, start, end, oversize_box):
                 project_dir = record["cwd"]
             if kind == "user":
                 # A user record's content is the ask string itself, or a
-                # list of tool_result items carrying no ask.
+                # list whose text items join into one ask (the ZCode
+                # adapter's join idiom) while tool_result items collect
+                # their failures; a text-only list whose text items all
+                # carry empty text is an unrecognized shape.
                 message = record.get("message")
                 content = message.get("content") if isinstance(message, dict) else None
                 if isinstance(content, str):
@@ -782,13 +972,35 @@ def _claude_session_record(path, start, end, oversize_box):
                         asks.append(cut_message(content))
                         chain.append(content)
                 elif isinstance(content, list):
+                    pieces: list = []
+                    has_text_item = False
+                    has_tool_result = False
                     for item in content:
-                        if not isinstance(item, dict) or item.get("type") != "tool_result":
-                            continue
-                        if item.get("is_error") is True:
-                            detail = item.get("content")
-                            detail_text = detail if isinstance(detail, str) and detail else "error"
-                            failures.append(f"{item.get('tool_use_id')}: {detail_text}")
+                        if not isinstance(item, dict):
+                            continue  # an unknown item shape carries nothing
+                        item_type = item.get("type")
+                        if item_type == "tool_result":
+                            has_tool_result = True
+                            if item.get("is_error") is True:
+                                detail = item.get("content")
+                                detail_text = detail if isinstance(detail, str) and detail else "error"
+                                failures.append(f"{item.get('tool_use_id')}: {detail_text}")
+                        elif item_type == "text":
+                            has_text_item = True
+                            text = item.get("text")
+                            if not isinstance(text, str):
+                                raise _ClaudeShapeError(f"text item without text in {path_name}")
+                            pieces.append(text)
+                    joined = "".join(pieces)
+                    if has_text_item and not has_tool_result and not joined:
+                        raise _ClaudeShapeError(
+                            f"user record text items carry no ask in {path_name}"
+                        )
+                    if has_text_item:
+                        turn_count += 1
+                        if joined:
+                            asks.append(cut_message(joined))
+                            chain.append(joined)
                 else:
                     raise _ClaudeShapeError(f"user record without message.content in {path_name}")
             elif kind == "assistant":
@@ -811,16 +1023,16 @@ def _claude_session_record(path, start, end, oversize_box):
                         commands.append(command)
                     # thinking and any other item kind carry no message text
             # any other record kind contributes its timestamp only
-    if session_id is None or not moments:
+    if session_id is None or first_moment is None:
         raise _ClaudeShapeError(f"no sessionId or usable timestamp in {path_name}")
-    head, tail, _ = cap_messages(chain)
+    head, tail, _ = chain.cap()
     record = SessionRecord(
         agent="claude-code",
         session_id=session_id,
         parent_id=None,
         project_dir=project_dir,
-        start=format_utc(min(moments)),
-        end=format_utc(max(moments)),
+        start=format_utc(first_moment),
+        end=format_utc(last_moment),
         asks=asks,
         last_outcome=outcome,
         tool_failures=failures,
@@ -829,12 +1041,12 @@ def _claude_session_record(path, start, end, oversize_box):
         head_text=head,
         tail_text=tail,
     )
-    in_window = any(start <= moment < end for moment in moments)
     return record, in_window, sidechain
 
 
-def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int]:
-    """Claude Code store adapter: (path, start, end) -> (records, child_runs, skipped, oversize).
+def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int, int]:
+    """Claude Code store adapter: (path, start, end) -> (records,
+    child_runs, skipped, oversize, not_readable).
 
     The store is a folder tree with one folder per project holding one
     JSON-lines transcript file per session. Files are filtered by
@@ -843,15 +1055,20 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
     records carries a timestamp inside the window; a child run (records
     carrying isSidechain true, or a transcript under a subagents
     subfolder) is counted, never listed. A transcript whose records no
-    longer match the shape, or that cannot be read, is skipped and
-    counted, never fatal; an out-of-window file contributes neither a
-    listed session nor oversize lines. A store path that is not a folder,
-    or a folder that cannot be scanned, raises _StoreUnreadable.
+    longer match the shape is skipped and counted; a transcript the
+    environment does not let the adapter read (a permission-locked file, a
+    vanished entry whose own stat fails, a directory where a transcript
+    file is expected) is counted as not readable; both are never fatal,
+    and the oversize lines already counted survive. An out-of-window file
+    contributes neither a listed session nor oversize lines. A store path
+    that is not a folder, or a folder that cannot be scanned, raises
+    _StoreUnreadable.
     """
     records: list = []
     child_runs = 0
     skipped = 0
     oversize = 0
+    not_readable = 0
     if not Path(path).is_dir():
         raise _StoreUnreadable(f"not a directory: {path}")
     try:
@@ -863,15 +1080,21 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
         try:
             modified = datetime.fromtimestamp(transcript.stat().st_mtime, tz=timezone.utc)
         except OSError:
-            skipped += 1  # an entry whose own stat fails is one skipped session
+            not_readable += 1  # an entry whose own stat fails is one not-readable session
             continue
         if modified < start:
             continue  # modified before the window start: not read at all
         try:
             record, in_window, sidechain = _claude_session_record(transcript, start, end, oversize_box)
-        except (_ClaudeShapeError, OSError):
-            # the session is skipped, but its oversize lines still count
+        except _ClaudeShapeError:
+            # the session is skipped on shape, but its oversize lines still count
             skipped += 1
+            oversize += oversize_box[0]
+            continue
+        except OSError:
+            # the environment ended the entry: one not-readable session,
+            # its oversize lines still count
+            not_readable += 1
             oversize += oversize_box[0]
             continue
         if not in_window:
@@ -882,7 +1105,7 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
             continue
         records.append(record)
     records.sort(key=lambda record: (record.start, record.session_id))
-    return records, child_runs, skipped, oversize
+    return records, child_runs, skipped, oversize, not_readable
 
 
 ADAPTERS["claude-code"] = read_claude_code
@@ -1089,9 +1312,36 @@ def render_digest_md(day_date: str, start_text: str, end_text: str, outcomes) ->
         lines.append("")
     for record in roster:
         lines.append(f"- {record.start} {record.agent} {record.session_id}")
+    signals = friction_signals(roster)
+    if signals:
+        lines.append("")
+        lines.append("## Friction signals")
+        lines.append("")
+        for tool, cls, count, sessions in signals:
+            lines.append(f"- {tool}: {cls} x{count} (sessions: {', '.join(sessions)})")
     for record in roster:
         lines.extend(render_card(record))
     return "\n".join(lines) + "\n"
+
+
+def friction_signals(roster):
+    """Classed failures per tool with class counts and distinct session keys.
+
+    The summary carries only tool, class, count, and session keys: raw error
+    text and paths never enter this section."""
+    tally: dict = {}
+    for record in roster:
+        for line in record.tool_failures:
+            tool, _sep, cls = line.partition(": ")
+            if not cls:
+                continue
+            entry = tally.setdefault((tool, cls), {"count": 0, "sessions": set()})
+            entry["count"] += 1
+            entry["sessions"].add(record.session_id)
+    return [
+        (tool, cls, entry["count"], sorted(entry["sessions"]))
+        for (tool, cls), entry in sorted(tally.items())
+    ]
 
 
 def render_records_jsonl(outcomes) -> str:
@@ -1614,10 +1864,14 @@ def main(argv=None) -> int:
         out_root = resolve_out_root(args, facts, repo_root)
         ensure_output_root_allowed(out_root, end)
         store_paths = resolve_store_paths(args, facts)
-        outcomes = [
-            read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end)
-            for agent in AGENT_ORDER
-        ]
+        outcomes = []
+        for agent in AGENT_ORDER:
+            # The zcode adapter's tool_usage degradation note flows to the
+            # coverage line; other adapters take no notes channel.
+            notes: list = [] if agent == "zcode" else None
+            outcomes.append(
+                read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end, notes)
+            )
         run_digest(out_root, start, end, outcomes, start_text=args.start, end_text=args.end)
         return 0
     except Exception as exc:  # the exit contract: any unexpected failure exits 1

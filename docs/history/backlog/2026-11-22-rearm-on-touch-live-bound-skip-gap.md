@@ -3,6 +3,7 @@ worth: yes
 reason: script/state-file drift - the script's listing-derived clear can erase a live bound's witness the rearm_note skip clause protects, so the bound's repair suppression loses its witness one touch early
 where: scripts/rearm_on_touch.py:433
 added: 2026-11-22
+plan: docs/history/plans/2026-11-30-rearm-on-touch-live-bound-skip-gap.md
 ---
 
 # Backlog: rearm_on_touch.py's armed-again clear lacks the rearm_note live-bound skip the field paragraph mandates

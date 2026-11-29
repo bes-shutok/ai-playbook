@@ -3,7 +3,7 @@ worth: yes
 reason: Different windows ending on the same UTC date can replace the files that a cited daily evidence folder refers to.
 where: agents/skills/session-rem/SKILL.md
 added: 2026-11-28
-seen: 0
+seen: 1
 level: cause
 ---
 
@@ -20,3 +20,7 @@ level: cause
 **Evidence.** Session-rem day folder 2026-11-28, seven-day run. A temporary fixture reproduced the collision without opening any store. capture hygiene: scan not applicable (private owning repository).
 
 **Follow-up.** In Gather, direct manual windows that differ from the normal daily window to use the existing output-root override under an ignored path, with the companion friction report in that root. Keep the daily and monthly paths as documented.
+
+## Additional witness (2026-11-30)
+
+Observed (Codex session `01a22c5d-6538-72b3-aa7a-37d6fb962baa`, day folder `.ai-playbook/metrics/session-rem/2026-11-30/`): a second 24-hour run ended on the same UTC date but used a later window, 2026-11-29T15:26:56Z through 2026-11-30T15:26:56Z. The digest reader reused the date folder; `digest.md`, `records.jsonl`, and `coverage.json` replaced the earlier run's files while `summary.md` still described the earlier 12:13Z window. This confirms the collision in a production run, beyond the earlier fixture. The new files were preserved under `.ai-playbook/metrics/session-rem/manual/2026-11-30T152656Z/session-rem/2026-11-30/`; the prior summary was copied alongside them, but the prior digest files were not retained.

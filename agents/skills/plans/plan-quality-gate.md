@@ -21,6 +21,7 @@ The plan file is normally already checkpoint-committed, so bare `added-lines` wo
 Also run `bash scripts/scan-public-hygiene.sh`.
 Gate the first review launch on the exit codes of both checks.
 A refusal is fixed as a plain pre-review edit, never discovered post-certification.
+When the plan's decision names a question file, add the new plan's path to that file's `for:` list here, before the first review round. Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
 This step composes existing scripts at an earlier boundary; it adds no new gate.
 
 **Budget gate:**

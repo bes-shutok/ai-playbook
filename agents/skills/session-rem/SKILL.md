@@ -74,7 +74,7 @@ Read its output beside the digest and treat the two sources as one run's evidenc
 
 ### Consolidate
 
-File the patterns the digest shows through the learn and investigate skills under their own rules: skill-usage issues through the learn skill's Step 1.8 capture, project issues through its Step 1.9 capture, and deeper investigation through the investigate skill on the backlog items this pass creates. A finding about another project follows the learn skill's placement rules unchanged. Keep observed claims (what a session shows) apart from inferred claims (what this pass concludes), and name the evidence of every filed item by agent, session identifier, and day folder.
+File the patterns the digest shows through the learn and investigate skills under their own rules: skill-usage issues through the learn skill's Step 1.8 capture, project issues through its Step 1.9 capture, and deeper investigation through the investigate skill on the backlog items this pass creates. A finding about another project follows the learn skill's placement rules unchanged. Keep observed claims (what a session shows) apart from inferred claims (what this pass concludes), and name the evidence of every filed item by agent, session identifier, and day folder. Failure-class friction signals from the digest's `## Friction signals` section route their removal or refactor candidates through the same routes: `learn` Step 1.8 and Step 1.9 capture (with the `recurrence-route-decline` keyed one-liner for declined recurrence pressure), `investigate` backlog items, and `root-cause`'s why-table delete option, keeping matched, applied, and recurrence-changed claims separate and naming the agent, session identifier, and day folder.
 
 ### Prune and index
 

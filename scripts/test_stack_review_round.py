@@ -241,10 +241,12 @@ class AffectedSetTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: pass")
-        self.assertIn("affected branch: feat-a", proc.stdout)
-        self.assertIn("affected branch: feat-b", proc.stdout)
-        self.assertIn("affected branch: feat-c", proc.stdout)
         self.assertIn("lowest edited branch: feat-a", proc.stdout)
+        # The complete affected set prints in recorded chain order.
+        lines = [l for l in proc.stdout.splitlines() if "affected branch: " in l]
+        self.assertEqual(
+            [l.rsplit(": ", 1)[1] for l in lines], ["feat-a", "feat-b", "feat-c"]
+        )
 
     def test_edited_branch_outside_the_chain_is_tool_error(self):
         fx = StackFixture(self, "affected-ghost")
@@ -273,11 +275,18 @@ class RestackTests(unittest.TestCase):
         fx.old_a_recorded, fx.new_a = fx.amend_feat_a()
         return fx
 
+    @staticmethod
+    def base_flags(fx) -> list[str]:
+        """One current recorded-base input per descendant, from the run
+        record: feat-b sits on the amended bottom's pre-amend tip, feat-c on
+        feat-b's pre-restack tip."""
+        return ["--base", f"feat-b:{fx.old_a_recorded}", "--base", f"feat-c:{fx.old_b}"]
+
     def test_replays_chain_in_order_with_parentage_verified(self):
         fx = self.fixture_with_amended_bottom("restack-success")
         proc = fx.run_helper(
             "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
-            "--chain", "feat-b,feat-c",
+            "--chain", "feat-b,feat-c", *self.base_flags(fx),
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: pass")
@@ -310,6 +319,101 @@ class RestackTests(unittest.TestCase):
         # The helper walked the chain: HEAD ends on the last descendant.
         self.assertEqual(fx.rev("HEAD"), fx.rev("feat-c"))
 
+    def test_single_descendant_restack_replays_own_commits(self):
+        fx = self.fixture_with_amended_bottom("restack-single-descendant")
+        proc = fx.run_helper(
+            "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
+            "--chain", "feat-b",
+            "--base", f"feat-b:{fx.old_a_recorded}",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: pass")
+        self.assertEqual(fx.rev("feat-b~1"), fx.new_a)
+        self.assertEqual(
+            fx._git("rev-list", "--count", f"{fx.new_a}..feat-b").stdout.strip(), "1"
+        )
+        self.assertEqual(fx.rev("refs/stack-review-backup/feat-b"), fx.old_b)
+
+    def test_wrong_chain_order_refuses_before_any_backup(self):
+        fx = self.fixture_with_amended_bottom("restack-wrong-order")
+        # The wrong run record carries position-consistent bases: the first
+        # recorded base matches the old tip, so the pure order violation is
+        # what the order witness must catch.
+        proc = fx.run_helper(
+            "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
+            "--chain", "feat-c,feat-b",
+            "--base", f"feat-c:{fx.old_a_recorded}", "--base", f"feat-b:{fx.old_b}",
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: fail")
+        combined = proc.stdout + proc.stderr
+        self.assertIn("wrong chain order", combined)
+        # The refusal happened before any backup reference or rewrite.
+        backup_refs = fx._git(
+            "for-each-ref", "refs/stack-review-backup/"
+        ).stdout.strip()
+        self.assertEqual(backup_refs, "")
+        self.assertEqual(fx.rev("feat-b"), fx.old_b)
+        self.assertEqual(fx.rev("feat-c"), fx.old_c)
+
+    def test_old_tip_ancestor_that_is_not_the_recorded_base_refuses(self):
+        fx = self.fixture_with_amended_bottom("restack-old-tip-not-base")
+        # base_tip IS an ancestor of feat-b (the stack's root); the recorded
+        # base is the descendant's own pre-restack boundary, so an ancestor
+        # that is not that recorded base refuses.
+        side = fx.base_tip
+        proc = fx.run_helper(
+            "restack", "--old-tip", side, "--new-tip", fx.new_a,
+            "--chain", "feat-b,feat-c", *self.base_flags(fx),
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: fail")
+        combined = proc.stdout + proc.stderr
+        self.assertIn("not the recorded base", combined)
+        self.assertIn(side, combined)
+        # Nothing was rewritten and no backup reference exists: the refusal
+        # happened before any backup.
+        self.assertEqual(fx.rev("feat-b"), fx.old_b)
+        self.assertEqual(fx.rev("feat-c"), fx.old_c)
+        backup_refs = fx._git(
+            "for-each-ref", "refs/stack-review-backup/"
+        ).stdout.strip()
+        self.assertEqual(backup_refs, "")
+
+    def test_dirty_starting_tree_refuses_preserving_caller_changes(self):
+        fx = self.fixture_with_amended_bottom("restack-dirty-tree")
+        dirty = fx.repo / "caller-changes.txt"
+        dirty.write_text("caller work in progress\n", encoding="utf-8")
+        proc = fx.run_helper(
+            "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
+            "--chain", "feat-b,feat-c", *self.base_flags(fx),
+        )
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: fail")
+        combined = proc.stdout + proc.stderr
+        self.assertIn("dirty", combined)
+        # The caller's changes are preserved and nothing was rewritten.
+        self.assertTrue(dirty.is_file())
+        self.assertEqual(
+            dirty.read_text(encoding="utf-8"), "caller work in progress\n"
+        )
+        self.assertEqual(fx.rev("feat-b"), fx.old_b)
+        self.assertEqual(fx.rev("feat-c"), fx.old_c)
+
+    def test_missing_base_refuses_before_any_backup(self):
+        fx = self.fixture_with_amended_bottom("restack-missing-base")
+        proc = fx.run_helper(
+            "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
+            "--chain", "feat-b,feat-c",
+            "--base", f"feat-b:{fx.old_a_recorded}",
+        )
+        assert_single_final_outcome(self, proc)
+        assert_exit_matches_outcome(self, proc, "tool_error")
+        combined = proc.stdout + proc.stderr
+        self.assertIn("feat-c", combined)
+        self.assertIn("--base", combined)
+        self.assertEqual(fx.rev("feat-b"), fx.old_b)
+
     def test_missing_old_tip_refuses_before_any_rebase(self):
         fx = self.fixture_with_amended_bottom("restack-no-old-tip")
         proc = fx.run_helper("restack", "--new-tip", fx.new_a, "--chain", "feat-b,feat-c")
@@ -330,40 +434,22 @@ class RestackTests(unittest.TestCase):
         )
         assert_single_final_outcome(self, proc)
         assert_exit_matches_outcome(self, proc, "tool_error")
-        self.assertIn("old tip", proc.stdout + proc.stderr)
-        self.assertIn(bogus, proc.stdout + proc.stderr)
-        self.assertEqual(fx.rev("feat-b"), fx.old_b)
-
-    def test_wrong_range_old_tip_refuses_safety_witness_before_replay(self):
-        fx = self.fixture_with_amended_bottom("restack-wrong-range")
-        side = fx.side_commit_on_main("side commit")
-        proc = fx.run_helper(
-            "restack", "--old-tip", side, "--new-tip", fx.new_a,
-            "--chain", "feat-b,feat-c",
-        )
-        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: fail")
         combined = proc.stdout + proc.stderr
-        # The refusal names the offending old tip and the descendant it would
-        # have replayed.
-        self.assertIn("safety witness", combined)
-        self.assertIn(side, combined)
-        self.assertIn("feat-b", combined)
-        # Nothing was replayed: both descendant tips are unchanged, and no
-        # rebase is left in progress.
+        self.assertIn("old tip", combined)
+        self.assertIn(bogus, combined)
         self.assertEqual(fx.rev("feat-b"), fx.old_b)
         self.assertEqual(fx.rev("feat-c"), fx.old_c)
-        self.assertFalse((fx.repo / ".git" / "rebase-merge").exists())
-        # Backups were captured before any rewrite attempt, so the caller can
-        # always re-derive.
-        self.assertEqual(fx.rev("refs/stack-review-backup/feat-b"), fx.old_b)
 
-    def test_conflict_aborts_rebase_and_restores_from_backups(self):
+    def test_conflict_aborts_rebase_restores_refs_and_caller_checkout(self):
         fx = StackFixture(self, "restack-conflict", shared_conflict=True)
         fx.old_a_recorded, fx.new_a = fx.amend_feat_a()
+        # The caller's checkout target is main; a mid-chain failure must
+        # restore the rewritten refs AND the caller's checkout target, leaving
+        # a clean index/worktree at the original branch.
+        fx._git("checkout", "-q", "main")
         proc = fx.run_helper(
             "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
-            "--chain", "feat-b,feat-c",
+            "--chain", "feat-b,feat-c", *self.base_flags(fx),
         )
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
         self.assertEqual(assert_single_final_outcome(self, proc), "OUTCOME: fail")
@@ -376,10 +462,43 @@ class RestackTests(unittest.TestCase):
         self.assertFalse((fx.repo / ".git" / "rebase-merge").exists())
         status = fx._git("status", "--porcelain").stdout.strip()
         self.assertEqual(status, "")
+        # The caller's checkout target was restored: HEAD is back on main.
+        head_branch = fx._git("symbolic-ref", "--short", "HEAD").stdout.strip()
+        self.assertEqual(head_branch, "main")
         # The backup refs still hold the pre-restack tips for re-derivation.
         self.assertEqual(fx.rev("refs/stack-review-backup/feat-b"), fx.old_b)
         self.assertEqual(fx.rev("refs/stack-review-backup/feat-c"), fx.old_c)
 
+    def test_restore_failure_names_the_path_and_is_tool_error(self):
+        fx = StackFixture(self, "restack-restore-failure", shared_conflict=True)
+        fx.old_a_recorded, fx.new_a = fx.amend_feat_a()
+        # A git shim refuses exactly the restoration's update-ref of
+        # refs/heads/feat-b: the restoration itself fails, the failed path is
+        # named, and the outcome is tool_error. Every other git invocation is
+        # delegated unchanged, so the replay runs its real conflict flow.
+        shim = mktemp_dir("restack-restore-failure-shim")
+        self.addCleanup(shutil.rmtree, shim, True)
+        real_git = shutil.which("git")
+        (shim / "git").write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "update-ref" ] && [ "$2" = "refs/heads/feat-b" ]; then\n'
+            '  echo "shim: refused update-ref refs/heads/feat-b" >&2\n'
+            "  exit 1\n"
+            "fi\n"
+            f'exec "{real_git}" "$@"\n',
+            encoding="utf-8",
+        )
+        (shim / "git").chmod(0o755)
+        proc = fx.run_helper(
+            "restack", "--old-tip", fx.old_a_recorded, "--new-tip", fx.new_a,
+            "--chain", "feat-b,feat-c", *self.base_flags(fx),
+            extra_env={"PATH": str(shim) + os.pathsep + fx.env["PATH"]},
+        )
+        assert_single_final_outcome(self, proc)
+        assert_exit_matches_outcome(self, proc, "tool_error")
+        combined = proc.stdout + proc.stderr
+        self.assertIn("restore failed for refs/heads/feat-b", combined)
+        self.assertIn("refs/stack-review-backup/feat-b", combined)
 
 class PushLeasesTests(unittest.TestCase):
     def test_pushes_one_lease_push_per_branch_with_fresh_tips(self):

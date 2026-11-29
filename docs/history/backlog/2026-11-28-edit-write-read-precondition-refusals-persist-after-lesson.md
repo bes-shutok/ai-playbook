@@ -3,7 +3,7 @@ worth: yes
 reason: Edit and Write refusals for "not read yet" or "modified since read" recur at about 30 per day across many ordinary sessions, long after a lesson named them, so the lesson's narrow trigger does not reach the real cases and the recorded lesson is not being applied.
 where: docs/maintenance/development_lessons.md
 added: 2026-11-28
-seen: 2
+seen: 39
 level: cause
 ---
 
@@ -30,3 +30,7 @@ Investigate first, no new machinery. Questions for the investigation: (1) for 10
 ## Evidence names
 
 zcode sessions sess_db3189ad, sess_dbc2a2ee, sess_b42cfbcf, sess_edb71ac9, sess_5bef92bd; day folder 2026-11-28; friction reader output `session-rem/friction-audit`.
+
+## Recurrence (2026-11-30)
+
+Seen is now 39 for `docs/maintenance/development_lessons.md`. In the 24-hour event window ending 2026-11-30T15:26:56Z, the friction reader counted 7 Edit not-read refusals among 9 Edit errors and 1 stale-read Write error. These event counts are aggregate and have no session-level attribution. Separately, the selected ZCode session cards show 17 lifetime Edit not-read refusals across sessions `sess_2f903c57-aa37-435b-8548-c2ada94e84da`, `sess_300193af-cd7f-41e1-9726-3e7778a16134`, `sess_30100e12-98c6-47de-99f4-3a312133a17d`, `sess_52619038-0929-4c7b-a7c9-9aac43ce6b15`, `sess_55730ad7-ae66-4096-b3fa-22048fbb01e3`, `sess_6562a963-8b42-414a-ae56-59e7b292deb1`, `sess_9f8a8c4f-f224-4df8-b277-cd9943cd289b`, `sess_ac196e84-40a4-4b63-ae99-3672fd8bac15`, `sess_c328bb91-b218-41b8-9bd5-e97b85a318bf`, and `sess_c8fe4c01-b082-4736-9732-0cb2717d1dbf`. The digest's failure rows cover each selected session's lifetime, not only the event window. The reader does not preserve command order, so whether a shell read preceded any refusal remains unknown.

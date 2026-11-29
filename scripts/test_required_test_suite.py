@@ -54,6 +54,47 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.assertTrue(self.report.is_file(), "runner must write a complete report")
         return json.loads(self.report.read_text(encoding="utf-8"))
 
+    def test_worker_env_allowlist_blocks_ambient_leak_end_to_end(self):
+        dump_path = self.repo / "env-dump.json"
+        suite_source = (
+            "import json, os, unittest\n"
+            "class TestEnvProbe(unittest.TestCase):\n"
+            "    def test_env(self):\n"
+            f"        with open({str(dump_path)!r}, 'w') as handle:\n"
+            "            json.dump({key: str(value) for key, value in os.environ.items()}, handle)\n"
+        )
+        self.write_suite("test_env_probe_suite.py", suite_source)
+        result = self.run_runner(
+            env={"REQUIRED_SUITE_MARKED_VAR": "leak-probe", "AI_PLAYBOOK_MARKED_PASS": "through"},
+        )
+        report = self.read_report()
+        suite_record = report["suites"][0]
+        self.assertEqual(suite_record["outcome"], "passed", result.stdout + result.stderr)
+        observed = json.loads(dump_path.read_text(encoding="utf-8"))
+        self.assertNotIn("REQUIRED_SUITE_MARKED_VAR", observed)
+        self.assertIn("AI_PLAYBOOK_MARKED_PASS", observed)
+        self.assertIn("PATH", observed)
+        self.assertIn("HOME", observed)
+        self.assertIn("AI_PLAYBOOK_TEST_VENV", observed)
+
+    def test_child_env_advertises_registration_dir_and_blocks_ambient(self):
+        import run_required_test_suite as runner_module
+
+        runner = runner_module.RequiredTestSuiteRunner(self.repo)
+        token = runner_module._registration_dir_var.set("/tmp/required-suite-registration-probe")
+        try:
+            with patch.dict(os.environ, {"REQUIRED_SUITE_MARKED_VAR": "leak-probe"}):
+                child = runner._child_env()
+        finally:
+            runner_module._registration_dir_var.reset(token)
+        self.assertEqual(
+            child.get(runner_module.REGISTRATION_DIR_ENV),
+            "/tmp/required-suite-registration-probe",
+        )
+        self.assertNotIn("REQUIRED_SUITE_MARKED_VAR", child)
+        self.assertIn("HOME", child)
+        self.assertIn("PATH", child)
+
     def test_mise_required_task_pins_venv_and_uses_single_bounded_command(self):
         import tomllib
 
@@ -613,7 +654,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "    def setUp(self): self.tmp = tempfile.TemporaryDirectory()\n"
             "    def tearDown(self): self.tmp.cleanup()\n"
             "    def test_write_shared_path(self):\n"
-            "        Path(os.environ['SHARED_MARKER']).write_text('shared')\n",
+            "        Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text('shared')\n",
         )
         module = runner_module._module_from_path(source)
         self.assertFalse(runner_module._class_method_shards_are_safe(module.TestSharedEnvironmentWrite))
@@ -630,7 +671,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "    def setUp(self): self.tmp = tempfile.TemporaryDirectory()\n"
             "    def tearDown(self): self.tmp.cleanup()\n"
             "    def test_write_shared_path(self):\n"
-            "        shared = os.environ['SHARED_MARKER']\n"
+            "        shared = os.environ['AI_PLAYBOOK_SHARED_MARKER']\n"
             "        target = Path(shared)\n"
             "        target.write_text('shared')\n",
         )
@@ -655,8 +696,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "    def tearDown(self): self.tmp.cleanup()\n"
             "    def test_write_private_path(self):\n"
             "        env = dict(self.base_env)\n"
-            "        env['SHARED_MARKER'] = str(Path(self.tmp.name) / 'marker')\n"
-            "        Path(env['SHARED_MARKER']).write_text('private')\n",
+            "        env['AI_PLAYBOOK_SHARED_MARKER'] = str(Path(self.tmp.name) / 'marker')\n"
+            "        Path(env['AI_PLAYBOOK_SHARED_MARKER']).write_text('private')\n",
         )
         module = runner_module._module_from_path(source)
 
@@ -675,10 +716,10 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "@pytest.fixture\n"
             "def scoped_marker(tmp_path, monkeypatch):\n"
             "    marker = tmp_path / 'marker'\n"
-            "    monkeypatch.setenv('SHARED_MARKER', str(marker))\n"
+            "    monkeypatch.setenv('AI_PLAYBOOK_SHARED_MARKER', str(marker))\n"
             "    return marker\n"
             "def test_write_scoped_environment_path(scoped_marker):\n"
-            "    Path(os.environ['SHARED_MARKER']).write_text('private')\n",
+            "    Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text('private')\n",
         )
 
         classification, _ = runner_module._scheduling_class(source)
@@ -692,7 +733,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "test_pytest_unscoped_env.py",
             "import os\nfrom pathlib import Path\n"
             "def test_write_inherited_environment_path(tmp_path):\n"
-            "    Path(os.environ['SHARED_MARKER']).write_text('shared')\n",
+            "    Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text('shared')\n",
         )
 
         classification, _ = runner_module._scheduling_class(source)
@@ -709,7 +750,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "@pytest.fixture(scope=choose_scope)\n"
             "def shared_root(tmp_path_factory): return tmp_path_factory.mktemp('shared')\n"
             "def test_write_shared_root(shared_root):\n"
-            "    Path(os.environ['SHARED_MARKER']).write_text(str(shared_root))\n",
+            "    Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text(str(shared_root))\n",
         )
 
         classification, _ = runner_module._scheduling_class(source)
@@ -838,6 +879,74 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                 self.assertEqual(record["returncode"], 0)
                 self.assertEqual(record["outcome"], "accounting_error")
 
+    def test_shard_record_classifies_real_failures_before_accounting_checks(self):
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        source = self.write_suite("test_shard_classifier.py", "# synthetic shard source\n")
+        runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+        expected = [
+            "test_shard_classifier.TestCase.test_one",
+            "test_shard_classifier.TestCase.test_two",
+        ]
+        shard = {"shard_id": "test_shard_classifier.TestCase", "test_ids": expected}
+
+        # Witnessed 2026-11-28 shape: exact counts, real failure, non-zero exit (ok=False).
+        failing_process = SimpleNamespace(
+            outcome="completed", returncode=1, stdout="", stderr="AssertionError\n",
+            started_at=1.0, ended_at=2.0,
+        )
+        failing_worker = {
+            "ok": False, "collected_ids": expected, "executed_ids": expected,
+            "collected": 2, "executed": 2, "failures": 1, "errors": 0, "skipped": 0,
+        }
+        record = runner._shard_record(
+            source.resolve(), shard, "read-only", {}, 0.9, failing_process, failing_worker,
+        )
+        self.assertEqual(record["outcome"], "failed")
+
+        # Real error with non-zero exit also classifies failed.
+        error_worker = {**failing_worker, "failures": 0, "errors": 1}
+        error_record = runner._shard_record(
+            source.resolve(), shard, "read-only", {}, 0.9, failing_process, error_worker,
+        )
+        self.assertEqual(error_record["outcome"], "failed")
+
+        # Broken shards stay accounting_error: missing worker JSON or zero-failure count drift.
+        no_json_record = runner._shard_record(
+            source.resolve(), shard, "read-only", {}, 0.9, failing_process, None,
+        )
+        self.assertEqual(no_json_record["outcome"], "accounting_error")
+        drift_worker = {
+            "ok": True, "collected_ids": expected, "executed_ids": expected[:1],
+            "collected": 2, "executed": 1, "failures": 0, "errors": 0, "skipped": 0,
+        }
+        drift_record = runner._shard_record(
+            source.resolve(), shard, "read-only", {}, 0.9,
+            SimpleNamespace(outcome="completed", returncode=0, stdout="", stderr="", started_at=1.0, ended_at=2.0),
+            drift_worker,
+        )
+        self.assertEqual(drift_record["outcome"], "accounting_error")
+
+        # Healthy baselines stay passed or skipped.
+        ok_process = SimpleNamespace(
+            outcome="completed", returncode=0, stdout="", stderr="",
+            started_at=1.0, ended_at=2.0,
+        )
+        passed_worker = {
+            "ok": True, "collected_ids": expected, "executed_ids": expected,
+            "collected": 2, "executed": 2, "failures": 0, "errors": 0, "skipped": 0,
+        }
+        self.assertEqual(
+            runner._shard_record(source.resolve(), shard, "read-only", {}, 0.9, ok_process, passed_worker)["outcome"],
+            "passed",
+        )
+        skipped_worker = {**passed_worker, "skipped": 2}
+        self.assertEqual(
+            runner._shard_record(source.resolve(), shard, "read-only", {}, 0.9, ok_process, skipped_worker)["outcome"],
+            "skipped",
+        )
+
     def test_pytest_mixed_suite_reports_each_node_id_and_counts_failures_and_skips(self):
         self.write_suite(
             "test_mixed.py",
@@ -875,7 +984,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "test_environment.py",
             "import json, os, sys\nimport pytest\nimport runner_helper\nfrom pathlib import Path\n"
             "def test_environment():\n"
-            "    Path(os.environ['RUNNER_WITNESS']).write_text(json.dumps({"
+            "    Path(os.environ['AI_PLAYBOOK_RUNNER_WITNESS']).write_text(json.dumps({"
             "'executable': sys.executable, 'pytest': pytest.__file__, 'helper': runner_helper.__file__,"
             "'helper_value': runner_helper.VALUE, 'venv': os.environ['AI_PLAYBOOK_TEST_VENV'],"
             "'path': os.environ['PATH'], 'pythonpath': os.environ.get('PYTHONPATH'),"
@@ -889,7 +998,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "PYTEST_ADDOPTS": "-k no_such_case",
             "PYTEST_PLUGINS": "missing_hostile_plugin",
             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "0",
-            "RUNNER_WITNESS": str(witness),
+            "AI_PLAYBOOK_RUNNER_WITNESS": str(witness),
         }
         import run_required_test_suite
         runner = run_required_test_suite.RequiredTestSuiteRunner(
@@ -925,7 +1034,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         )
         result = self.run_runner(
             "--suite", "test_timeout.py", "--workers", "1", "--per-script-timeout", "1",
-            "--suite-timeout", "5", "--cleanup-grace", "0.1", timeout=8,
+            "--suite-timeout", "5", "--cleanup-grace", "0.1", "--timeout-context", "strict", timeout=8,
         )
         self.assertNotEqual(result.returncode, 0)
         suite = self.read_report()["suites"][0]
@@ -950,6 +1059,187 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                 except ProcessLookupError:
                     pass
 
+    def test_routine_context_lets_a_slow_green_suite_pass_and_records_liveness(self):
+        self.write_suite(
+            "test_slow_green.py",
+            "import time\n"
+            "def test_slow_but_green(): time.sleep(2.5)\n",
+        )
+        result = self.run_runner(
+            "--suite", "test_slow_green.py", "--workers", "1", "--per-script-timeout", "2",
+            "--suite-timeout", "30", "--cleanup-grace", "0.1", timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        suite = self.read_report()["suites"][0]
+        self.assertEqual(suite["outcome"], "passed", suite)
+        shard = suite["shards"][0]
+        self.assertEqual(shard["outcome"], "passed")
+        self.assertGreaterEqual(shard["duration"], 2.0, "the shard must survive past the strict wall")
+        self.assertIn("liveness_file", shard, "the routine shard record must carry its liveness file path")
+
+    def test_routine_health_silence_stops_a_wedged_shard_with_timeout_outcome(self):
+        import run_required_test_suite as runner_module
+        self.write_suite(
+            "test_wedged.py",
+            "import time\n"
+            "def test_wedged(): time.sleep(30)\n",
+        )
+        runner = runner_module.RequiredTestSuiteRunner(
+            self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
+            cleanup_grace=0.1, focused_suites=["test_wedged.py"], json_report=self.report,
+        )
+        with patch.object(runner_module, "HEALTH_SILENCE_SECONDS", 1.0):
+            report = runner.run()
+            runner.write_report(report)
+        self.assertNotEqual(report["status"], "passed")
+        self.assertTrue(report["report_complete"])
+        suite = report["suites"][0]
+        self.assertEqual(suite["outcome"], "timeout", suite)
+        shard = suite["shards"][0]
+        self.assertEqual(shard["outcome"], "timeout", shard)
+        self.assertIn("health-silence", shard["output_tail"])
+        self.assertIn("liveness_file", shard)
+
+    def test_worker_heartbeat_appends_to_liveness_file_on_cadence(self):
+        import run_required_test_suite as runner_module
+        liveness = Path(self.tmp.name) / "liveness" / "shard.jsonl"
+        heartbeat = runner_module._LivenessHeartbeat(str(liveness), cadence=0.05)
+        heartbeat.start()
+        try:
+            self.assertTrue(liveness.exists(), "start must create the liveness file")
+            time.sleep(0.2)
+            lines = [line for line in liveness.read_text(encoding="utf-8").splitlines() if line.strip()]
+            self.assertGreaterEqual(len(lines), 2, "heartbeats must arrive on the cadence")
+            records = [json.loads(line) for line in lines]
+            self.assertTrue(all(record.get("kind") == "heartbeat" for record in records))
+        finally:
+            heartbeat.stop()
+        heartbeat._thread.join(timeout=2)
+        self.assertFalse(heartbeat._thread.is_alive())
+
+    def test_zero_failure_flap_recovers_with_recorded_attempts_and_exact_accounting(self):
+        import run_required_test_suite as runner_module
+        self.write_suite("test_flap.py", "def test_flappy(): assert True\n")
+        runner = runner_module.RequiredTestSuiteRunner(
+            self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
+            cleanup_grace=0.1, retry_budget=5.0, retry_base_delay=0.05,
+            focused_suites=["test_flap.py"], json_report=self.report,
+        )
+        original_run_once = runner._run_shard_once
+        calls = 0
+
+        async def flaky_once(path, policy, shard, classification, evidence, source_deadline, queued_at):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return {
+                    "shard_id": shard["shard_id"], "source_suite": "scripts/test_flap.py",
+                    "scheduling_class": classification, "scheduling_evidence": evidence,
+                    "source_sha256": None, "test_ids": list(shard["test_ids"]),
+                    "collected_ids": list(shard["test_ids"]), "executed_ids": list(shard["test_ids"]),
+                    "queued_at": queued_at, "started_at": queued_at, "ended_at": queued_at + 0.01,
+                    "duration": 0.01, "queue_wait": 0.0, "collected": 1, "executed": 1,
+                    "failures": 0, "errors": 0, "skipped": 0, "outcome": "accounting_error",
+                    "returncode": 1, "collection_exact": True, "execution_exact": True,
+                    "counts_exact": True, "stdout_sha256": "", "stderr_sha256": "", "output_tail": "",
+                }
+            return await original_run_once(path, policy, shard, classification, evidence, source_deadline, queued_at)
+
+        with patch.object(runner, "_run_shard_once", side_effect=flaky_once):
+            report = runner.run()
+        self.assertEqual(report["status"], "passed", report)
+        suite = report["suites"][0]
+        self.assertEqual(suite["outcome"], "passed")
+        self.assertTrue(suite["accounting_exact"])
+        self.assertEqual(len(suite["shards"]), 1, "shards list keeps one final record per shard")
+        attempts = suite["shards"][0]["attempts"]
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], {"attempt": 1, "delay": 0.0, "outcome": "accounting_error"})
+        self.assertEqual(attempts[1]["attempt"], 2)
+        self.assertAlmostEqual(attempts[1]["delay"], 0.05)
+        self.assertEqual(attempts[1]["outcome"], "passed")
+
+    def test_flap_retry_scales_waits_respects_budget_and_skips_real_failures(self):
+        import run_required_test_suite as runner_module
+        self.write_suite("test_real_fail.py", "def test_broken(): assert False\n")
+        fail_runner = runner_module.RequiredTestSuiteRunner(
+            self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
+            cleanup_grace=0.1, retry_budget=5.0, retry_base_delay=0.05,
+            focused_suites=["test_real_fail.py"], json_report=self.report,
+        )
+        fail_report = fail_runner.run()
+        self.assertEqual(fail_report["suites"][0]["outcome"], "failed")
+        self.assertEqual(len(fail_report["suites"][0]["shards"][0]["attempts"]), 1, "real failure must never retry")
+
+        # Repeated zero-failure timeouts scale delays and stop when retry_budget expires.
+        self.write_suite("test_always_flap.py", "def test_one(): assert True\n")
+        budget_runner = runner_module.RequiredTestSuiteRunner(
+            self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
+            cleanup_grace=0.1, retry_budget=0.22, retry_base_delay=0.05,
+            retry_pre_pause=0.06,
+            focused_suites=["test_always_flap.py"], json_report=self.report,
+        )
+
+        async def always_timeout(path, policy, shard, classification, evidence, source_deadline, queued_at):
+            return {
+                "shard_id": shard["shard_id"], "source_suite": "scripts/test_always_flap.py",
+                "scheduling_class": classification, "scheduling_evidence": evidence,
+                "source_sha256": None, "test_ids": list(shard["test_ids"]),
+                "collected_ids": [], "executed_ids": [],
+                "queued_at": queued_at, "started_at": queued_at, "ended_at": queued_at + 0.01,
+                "duration": 0.01, "queue_wait": 0.0, "collected": 0, "executed": 0,
+                "failures": 0, "errors": 0, "skipped": 0, "outcome": "timeout",
+                "returncode": -15, "collection_exact": False, "execution_exact": False,
+                "counts_exact": False, "stdout_sha256": "", "stderr_sha256": "", "output_tail": "",
+            }
+
+        with patch.object(budget_runner, "_run_shard_once", side_effect=always_timeout):
+            budget_report = budget_runner.run()
+        suite = budget_report["suites"][0]
+        self.assertEqual(suite["outcome"], "timeout")
+        attempts = suite["shards"][0]["attempts"]
+        self.assertGreaterEqual(len(attempts), 2)
+        self.assertAlmostEqual(attempts[1]["delay"], 0.06, msg="pre-rerun pause must apply before first rerun")
+        if len(attempts) >= 3:
+            self.assertGreater(attempts[2]["delay"], attempts[1]["delay"], "subsequent waits must scale up")
+
+    def test_cancel_during_retry_wait_records_cancelled_shape_and_attempts(self):
+        import asyncio
+        import run_required_test_suite as runner_module
+        self.write_suite("test_cancel_retry.py", "def test_one(): assert True\n")
+        runner = runner_module.RequiredTestSuiteRunner(
+            self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
+            cleanup_grace=0.1, retry_budget=5.0, retry_base_delay=2.0,
+            focused_suites=["test_cancel_retry.py"], json_report=self.report,
+        )
+
+        async def timeout_then_cancel(path, policy, shard, classification, evidence, source_deadline, queued_at):
+            async def trigger_cancel():
+                await asyncio.sleep(0.05)
+                runner.cancel_reason = "signal"
+                runner.cancelled.set()
+            asyncio.create_task(trigger_cancel())
+            return {
+                "shard_id": shard["shard_id"], "source_suite": "scripts/test_cancel_retry.py",
+                "scheduling_class": classification, "scheduling_evidence": evidence,
+                "source_sha256": None, "test_ids": list(shard["test_ids"]),
+                "collected_ids": [], "executed_ids": [],
+                "queued_at": queued_at, "started_at": queued_at, "ended_at": queued_at + 0.01,
+                "duration": 0.01, "queue_wait": 0.0, "collected": 0, "executed": 0,
+                "failures": 0, "errors": 0, "skipped": 0, "outcome": "timeout",
+                "returncode": -15, "collection_exact": False, "execution_exact": False,
+                "counts_exact": False, "stdout_sha256": "", "stderr_sha256": "", "output_tail": "",
+            }
+
+        with patch.object(runner, "_run_shard_once", side_effect=timeout_then_cancel):
+            report = runner.run()
+        self.assertNotEqual(report["status"], "passed")
+        suite = report["suites"][0]
+        self.assertEqual(suite["outcome"], "cancelled")
+        shard = suite["shards"][0]
+        self.assertEqual(shard["outcome"], "cancelled")
+        self.assertEqual(shard["attempts"], [{"attempt": 1, "delay": 0.0, "outcome": "timeout"}])
+
     def test_inventory_drift_and_zero_collection_fail_closed(self):
         source = self.write_suite(
             "test_drift.py",
@@ -973,7 +1263,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         source = (
             "import os, time\nfrom pathlib import Path\n"
             "def test_shared_path():\n"
-            "    marker = Path(os.environ['SHARED_MARKER'])\n"
+            "    marker = Path(os.environ['AI_PLAYBOOK_SHARED_MARKER'])\n"
             "    marker.mkdir()\n"
             "    time.sleep(.2)\n"
             "    marker.rmdir()\n"
@@ -981,7 +1271,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.write_suite("test_a.py", source)
         self.write_suite("test_b.py", source)
         result = self.run_runner(
-            "--workers", "4", env={"SHARED_MARKER": str(active)}, timeout=45,
+            "--workers", "4", env={"AI_PLAYBOOK_SHARED_MARKER": str(active)}, timeout=45,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         report = self.read_report()
@@ -1031,7 +1321,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
 
         result = self.run_runner(
             "--workers", "1", "--per-script-timeout", "1.0",
-            "--suite-timeout", "5", "--cleanup-grace", "0.1", timeout=8,
+            "--suite-timeout", "5", "--cleanup-grace", "0.1", "--timeout-context", "strict", timeout=8,
         )
 
         self.assertNotEqual(result.returncode, 0, "the intentionally slow source must time out")
@@ -1051,13 +1341,13 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "import os, tempfile, time, unittest\nfrom pathlib import Path\n"
             "class TestAUnsafe(unittest.TestCase):\n"
             "    def test_shared_path_write(self):\n"
-            "        Path(os.environ['SHARED_MARKER']).write_text('unsafe')\n"
+            "        Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text('unsafe')\n"
             "        time.sleep(.2)\n"
             "    def test_shared_path_write_again(self):\n"
-            "        Path(os.environ['SHARED_MARKER']).write_text('unsafe again')\n"
+            "        Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text('unsafe again')\n"
             "        time.sleep(.2)\n"
             "    def test_shared_path_write_last(self):\n"
-            "        Path(os.environ['SHARED_MARKER']).write_text('unsafe last')\n"
+            "        Path(os.environ['AI_PLAYBOOK_SHARED_MARKER']).write_text('unsafe last')\n"
             "        time.sleep(.2)\n"
             "class TestBSafe(unittest.TestCase):\n"
             "    def setUp(self): self.tmp = tempfile.TemporaryDirectory()\n"
@@ -1067,7 +1357,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
 
         result = self.run_runner(
             "--suite", "test_serial_batch.py", "--workers", "4",
-            env={"SHARED_MARKER": str(marker)}, timeout=45,
+            env={"AI_PLAYBOOK_SHARED_MARKER": str(marker)}, timeout=45,
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1109,12 +1399,12 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "    child = subprocess.Popen([sys.executable, '-c', "
             "'import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(300)'])\n"
             f"    Path({str(pidfile)!r}).write_text(json.dumps({{'pid': child.pid, 'pgid': os.getpgid(child.pid)}}))\n"
-            "    Path(os.environ['START_MARKER']).write_text('started')\n"
+            "    Path(os.environ['AI_PLAYBOOK_START_MARKER']).write_text('started')\n"
             "    time.sleep(20)\n",
         )
         result = self.run_runner(
             "--suite", "test_slow.py", "--workers", "1", "--per-script-timeout", "5",
-            "--suite-timeout", "1", env={"START_MARKER": str(marker)}, timeout=5,
+            "--suite-timeout", "1", env={"AI_PLAYBOOK_START_MARKER": str(marker)}, timeout=5,
         )
         self.assertNotEqual(result.returncode, 0)
         report = self.read_report()
@@ -1137,7 +1427,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
         env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
-        env["START_MARKER"] = str(marker)
+        env["AI_PLAYBOOK_START_MARKER"] = str(marker)
         for cancellation_signal in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=cancellation_signal.name):
                 self.report.unlink(missing_ok=True)
@@ -1350,7 +1640,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         result = self.run_runner(
             "--suite", "test_detached_timeout.py", "--workers", "1",
             "--per-script-timeout", "2", "--suite-timeout", "6",
-            "--cleanup-grace", "1", timeout=10,
+            "--cleanup-grace", "1", "--timeout-context", "strict", timeout=10,
             env={
                 "PATH": str(fake_bin) + os.pathsep + os.environ.get("PATH", ""),
                 "PS_FAILURE_LOG": str(ps_marker),

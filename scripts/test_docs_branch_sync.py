@@ -1062,15 +1062,18 @@ class DocsBranchSyncTests(unittest.TestCase):
         reviews = self.repo.root / ".ai-playbook" / "reviews"
         reviews.mkdir(parents=True)
         try:
-            (self.repo.root / "docs" / "escape").symlink_to("../outside", target_is_directory=True)
-            (reviews / "traversal.md").symlink_to("../../escape/../history/reviews/branch.md")
+            (reviews / "escape").symlink_to(".", target_is_directory=True)
+            (reviews / "traversal.md").symlink_to("escape/../history/reviews/branch.md")
         except OSError as exc:
             self.skipTest(f"symlink creation unavailable: {exc}")
         tip = self.repo.seed_docs([(".ai-playbook/metrics/keep.json", b"{}\n", "2026-04-20T00:00:00Z", None)])
         trace = self.repo.root / "intermediate-link-trace.log"
         result = self.repo.run(extra_env={"DOCS_SYNC_TRACE_FILE": str(trace)})
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("archive symlink escapes its allowed root", result.stdout + result.stderr)
+        self.assertIn(
+            "archive symlink escapes its allowed root: .ai-playbook/reviews/traversal.md -> escape/../history/reviews/branch.md",
+            result.stdout + result.stderr,
+        )
         self.assertEqual(self.repo.git("rev-parse", "refs/heads/docs").stdout.strip(), tip)
         trace_body = trace.read_text(encoding="utf-8")
         self.assertIn("candidate-walk", trace_body)

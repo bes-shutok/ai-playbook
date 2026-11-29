@@ -13,7 +13,7 @@ description: Use this skill whenever the user wants to send, post, draft, or upd
 2. Format the message per the rules below.
 3. When the user provides a Slack channel, channel URL, or thread URL for a standup or other Slack-ready message, save the draft to Slack Drafts by default after preparing the final text. Always show the final text in a fenced block in the response too, even after the draft is saved, so the user has a copy.
 4. If no Slack destination is provided, show the preview and ask: "Does this look good, or any changes?"
-5. After approval, or immediately when a Slack destination was provided, save to **Slack Drafts** using your environment's **draft-save** Slack integration only. Tell the user to open Slack → **Drafts & Sent** and click **Send** themselves.
+5. After approval, or immediately when a Slack destination was provided, save to **Slack Drafts** using your environment's **draft-save** Slack integration only. Tell the user to open Slack → **Drafts & Sent** and click **Send** themselves. If your connector status lists no Slack server (check once per request), show the full preview fence in one fenced block, state plainly that no draft was saved and why, and tell the user how to connect the Slack integration if they want the draft saved; never claim a draft was saved.
 
 **Never use immediate/direct send, even when the user says "post", "send it", or "send the message".** Treat every send-like instruction as draft-only: save to Slack Drafts and let the user send from the Slack client. Do not call a direct-send tool at all; use the draft-save tool exclusively. Some integrations add an agent attribution footer on direct send, and direct send removes the user's final review. Draft-only keeps the post attributed to the user when they send from Slack. If the user explicitly wants it sent without review, still save a draft and tell them to click Send themselves.
 
@@ -124,7 +124,7 @@ Extract the ID directly from a Slack URL: `https://.../archives/C0123456789` mea
 
 ## Saving the draft (required delivery method)
 
-Use the **draft-save** Slack integration with the channel ID and approved message text. Return any draft or channel link the integration provides so the user can open Slack and send.
+Use the **draft-save** Slack integration with the channel ID and approved message text. Return any draft or channel link the integration provides so the user can open Slack and send. With no Slack integration in your connector status (checked once per request), do not call any draft-save tool: show the full preview fence, state plainly that no draft was saved and why, and tell the user how to connect the Slack integration if they want the draft saved.
 
 - Before draft-save, scan the message body: every hyperlink must use the active Slack draft tool's supported link syntax. For the current Slack draft-save tool, use `[label](url)`, not `<url|label>` or bare URLs with a separate label line.
 - For thread replies, pass the parent message timestamp when the integration supports it.

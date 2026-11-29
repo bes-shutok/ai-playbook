@@ -267,22 +267,23 @@ class WorktreeBootstrapTest(unittest.TestCase):
         worktree = add_worktree(primary, tmp / "wt", "run-branch")
         return primary, worktree
 
-    def test_gate_fails_without_bootstrap(self):
+    def test_unbootstrapped_worktree_resolves_main_checkout_facts(self):
+        """The operator-approved main-checkout facts fallback (the plan
+        readiness worktree-facts resolution, answer "1") supplies reviews_dir
+        for an un-bootstrapped linked worktree, so the gate passes without the
+        transfer-in pre-step; the bootstrap recipe stays load-bearing for the
+        run's own review-record transfer-in, which the positive test covers,
+        and the fail-closed paths are pinned by the worktree-facts tests."""
         _primary, worktree = self._fresh_fixture("negative")
 
         gate = run_readiness_validator(worktree)
-        self.assertNotEqual(
+        self.assertEqual(
             gate.returncode,
             0,
-            "readiness gate passed from an UN-bootstrapped worktree; the "
-            "bootstrap recipe is not load-bearing against this fixture",
+            f"readiness gate did not fall back to the main checkout's facts: "
+            f"{gate.stderr!r}",
         )
-        stderr = gate.stderr.lower()
-        self.assertTrue(
-            "facts" in stderr or "reviews" in stderr,
-            f"expected an environment failure naming facts or reviews, "
-            f"got: {gate.stderr!r}",
-        )
+        self.assertTrue(gate.stdout.endswith("OUTCOME: pass\n"))
 
     def test_gate_passes_after_bootstrap(self):
         primary, worktree = self._fresh_fixture("positive")

@@ -4,6 +4,25 @@
 The runner owns the inventory and aggregate timers. A source suite is admitted
 once, discovered in the configured test environment, and executed as complete
 unittest classes or bounded pytest node groups. Unknown effects serialize.
+
+Shard classification and recovery contract:
+- A completed shard whose worker JSON carries exact counts with at least one
+  failure or error classifies ``failed`` before any accounting verdict, even
+  when the worker exited non-zero; genuinely broken shards (missing worker
+  JSON, count or id drift) keep ``accounting_error``.
+- In routine context (the default; strict is opt-in via ``--timeout-context``),
+  the per-script wall re-bases onto the run-level deadline. Liveness comes from
+  worker heartbeats appended to run-scoped liveness files (paths recorded in
+  the shard's ``liveness_file`` field, one heartbeat per roughly 30-second
+  cadence); a shard silent past the health-silence bound is stopped with the
+  ``timeout`` outcome (the stopped-while-running arm).
+- A zero-failure flap (an accounting_error with intact exactness flags and zero
+  failures/errors, or a zero-failure timeout stop) is retried inside the same
+  suite run with scaling delays, bounded by the retry budget and the remaining
+  run budget; every attempt is recorded in the shard's ``attempts`` array as
+  ``{"attempt": n, "delay": seconds-before, "outcome": outcome}`` and the
+  shards list keeps exactly one final record per shard id. A real failure
+  never retries.
 """
 from __future__ import annotations
 
@@ -23,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import statistics
@@ -34,6 +54,16 @@ from typing import Any, Iterable
 
 MARKER = "__AI_PLAYBOOK_REQUIRED_SUITE_JSON__="
 DEFAULT_PER_SCRIPT_TIMEOUT = 60.0
+# Routine contexts poll worker heartbeats instead of enforcing the per-script
+# wall: a shard that stays silent for this many cadence intervals is wedged.
+HEALTH_CADENCE_SECONDS = 30.0
+HEALTH_SILENCE_CADENCES = 3
+HEALTH_SILENCE_SECONDS = HEALTH_SILENCE_CADENCES * HEALTH_CADENCE_SECONDS
+# Zero-failure load-flap scaling retry defaults: waits double between attempts,
+# bounded by both the 10-minute retry budget and the remaining run budget.
+RETRY_BUDGET_SECONDS = 600.0
+RETRY_BASE_DELAY_SECONDS = 5.0
+RETRY_PRE_PAUSE_SECONDS = 60.0
 DEFAULT_SUITE_TIMEOUT = 270.0
 DEFAULT_CLEANUP_GRACE = 2.0
 MAX_WORKERS = 8
@@ -1077,6 +1107,46 @@ def _cleanup_worker_descendants(grace: float) -> str | None:
     return None
 
 
+class _LivenessHeartbeat:
+    """Append a heartbeat to the run-scoped liveness file on a fixed cadence.
+
+    A daemon thread owns the file so worker code cannot silence the signal by
+    blocking; the coordinator polls size and mtime for its silence stop.
+    """
+
+    def __init__(self, path_text: str, cadence: float = HEALTH_CADENCE_SECONDS):
+        self.path = Path(path_text)
+        self.cadence = cadence
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8"):
+                pass
+        except OSError:
+            return
+        self._thread = threading.Thread(target=self._beat, daemon=True)
+        self._thread.start()
+
+    def _beat(self) -> None:
+        while not self._stop.wait(self.cadence):
+            try:
+                with self.path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps({
+                        "kind": "heartbeat", "monotonic": time.monotonic(),
+                        "pid": os.getpid(),
+                    }, sort_keys=True) + "\n")
+            except OSError:
+                return
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=1.0)
+
+
 def _worker_main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--_worker", choices=("collect", "run"), required=True)
@@ -1086,11 +1156,15 @@ def _worker_main(argv: list[str]) -> int:
     parser.add_argument("--_shard", default="")
     parser.add_argument("--_test-ids", default="[]")
     parser.add_argument("--_cleanup-grace", type=float, default=DEFAULT_CLEANUP_GRACE)
+    parser.add_argument("--_liveness-file", default="")
     args = parser.parse_args(argv)
     path = Path(args._source)
     result: dict[str, Any] | None = None
     worker_error: str | None = None
+    liveness = _LivenessHeartbeat(args._liveness_file) if args._liveness_file else None
     try:
+        if liveness is not None:
+            liveness.start()
         if args._worker == "collect":
             result = _unittest_collection(path) if args._policy == "unittest" else _pytest_collection(path)
         elif args._policy == "unittest":
@@ -1100,6 +1174,9 @@ def _worker_main(argv: list[str]) -> int:
             result = _run_pytest_shard(path, json.loads(args._test_ids))
     except BaseException as exc:
         worker_error = f"{type(exc).__name__}: {exc}"
+    finally:
+        if liveness is not None:
+            liveness.stop()
     try:
         cleanup_error = _cleanup_worker_descendants(args._cleanup_grace)
     except BaseException as exc:
@@ -1297,6 +1374,10 @@ class RequiredTestSuiteRunner:
                  per_script_timeout: float = DEFAULT_PER_SCRIPT_TIMEOUT,
                  suite_timeout: float = DEFAULT_SUITE_TIMEOUT,
                  cleanup_grace: float = DEFAULT_CLEANUP_GRACE,
+                 timeout_context: str = "routine",
+                 retry_budget: float = RETRY_BUDGET_SECONDS,
+                 retry_base_delay: float = RETRY_BASE_DELAY_SECONDS,
+                 retry_pre_pause: float = 0.0,
                  focused_suites: list[str] | None = None,
                  focused_test_ids: dict[str, list[str]] | None = None,
                  capture_process_context: bool = False,
@@ -1306,6 +1387,12 @@ class RequiredTestSuiteRunner:
         self.per_script_timeout = per_script_timeout
         self.suite_timeout = suite_timeout
         self.cleanup_grace = cleanup_grace
+        if timeout_context not in {"routine", "strict"}:
+            raise ValueError("timeout_context must be 'routine' or 'strict'")
+        self.timeout_context = timeout_context
+        self.retry_budget = max(0.0, float(retry_budget))
+        self.retry_base_delay = max(0.0, float(retry_base_delay))
+        self.retry_pre_pause = max(0.0, float(retry_pre_pause))
         self.focused_test_ids = dict(focused_test_ids or {})
         self.focused_suites = list(focused_suites or list(self.focused_test_ids))
         self.capture_process_context = capture_process_context
@@ -1345,7 +1432,15 @@ class RequiredTestSuiteRunner:
         return str(executable), str(bin_dir)
 
     def _child_env(self) -> dict[str, str]:
-        env = dict(os.environ)
+        # Wholesale pin: the worker environment is built from an explicit
+        # allowlist, not a wholesale os.environ copy, so an ambient variable
+        # in the deciding shell cannot change suite behavior between the
+        # runner and standalone forms (the origin row's witnessed class).
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key in ("PATH", "HOME", "TMPDIR") or key.startswith("AI_PLAYBOOK_")
+        }
         env["AI_PLAYBOOK_TEST_VENV"] = self.venv_bin
         env["PATH"] = self.venv_bin + (os.pathsep + env.get("PATH", "") if env.get("PATH") else "")
         env["PYTHONPATH"] = os.pathsep.join((str(self.root / "scripts"), str(self.root)))
@@ -1554,7 +1649,9 @@ class RequiredTestSuiteRunner:
             stderr_text = (stderr_text + "\n" + cleanup_note).strip()
         return stdout.decode(errors="replace"), stderr_text
 
-    async def _run_process(self, args: list[str], *, deadline: float) -> _ProcessResult:
+    async def _run_process(self, args: list[str], *, deadline: float,
+                           liveness_file: Path | None = None,
+                           silence_bound: float | None = None) -> _ProcessResult:
         started = time.monotonic()
         if self.cancelled.is_set():
             return _ProcessResult(self.cancel_reason or "cancelled", None, "", "", started, time.monotonic(), None)
@@ -1584,32 +1681,66 @@ class RequiredTestSuiteRunner:
             self.max_active_children = max(self.max_active_children, len(self.processes))
             communicate = asyncio.create_task(process.communicate())
             signal_wait = asyncio.create_task(self.cancelled.wait())
-            usable = max(0.0, deadline - time.monotonic() - self.cleanup_grace)
+            watch_liveness = self.timeout_context == "routine" and liveness_file is not None
+            effective_silence = HEALTH_SILENCE_SECONDS if silence_bound is None else silence_bound
+            poll_step = min(1.0, max(0.05, effective_silence / 6.0))
+            last_activity = time.monotonic()
+            last_stat: tuple[int, int] | None = None
             try:
-                done, _ = await asyncio.wait(
-                    (communicate, signal_wait), timeout=usable,
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                if communicate in done:
-                    stdout_bytes, stderr_bytes = communicate.result()
-                    # Closing the test child is also the point at which any
-                    # leaked descendants are terminated and captured.
-                    out, err = await self._cleanup_process(process, communicate, grace=self.cleanup_grace)
-                    return _ProcessResult(
-                        "completed", process.returncode,
-                        out or stdout_bytes.decode(errors="replace"),
-                        err or stderr_bytes.decode(errors="replace"), started, time.monotonic(), None,
+                while True:
+                    now = time.monotonic()
+                    usable = max(0.0, deadline - now - self.cleanup_grace)
+                    if watch_liveness:
+                        if liveness_file is not None and liveness_file.exists():
+                            try:
+                                stat = liveness_file.stat()
+                                sig = (stat.st_size, stat.st_mtime_ns)
+                                if sig != last_stat and stat.st_size > 0:
+                                    last_stat = sig
+                                    last_activity = now
+                            except OSError:
+                                pass
+                        silence_remaining = effective_silence - (now - last_activity)
+                        if silence_remaining <= 0:
+                            out, err = await self._cleanup_process(
+                                process, communicate, grace=self.cleanup_grace, capture_descendants=True,
+                            )
+                            note = f"health-silence stop after {effective_silence:.2f}s without heartbeat"
+                            err = f"{err}\n{note}".strip() if err else note
+                            return _ProcessResult("timeout", process.returncode, out, err, started, time.monotonic(), None)
+                        wait_slice = min(usable, silence_remaining, poll_step)
+                    else:
+                        wait_slice = usable
+                    done, _ = await asyncio.wait(
+                        (communicate, signal_wait), timeout=wait_slice,
+                        return_when=asyncio.FIRST_COMPLETED,
                     )
-                signalled = signal_wait in done and signal_wait.result()
-                reason = (
-                    "cancelled" if self.cancel_reason == "signal" else self.cancel_reason
-                ) if signalled or self.cancelled.is_set() else "timeout"
-                if reason == "signal":
-                    reason = "cancelled"
-                out, err = await self._cleanup_process(
-                    process, communicate, grace=self.cleanup_grace, capture_descendants=True,
-                )
-                return _ProcessResult(reason, process.returncode, out, err, started, time.monotonic(), None)
+                    if communicate in done:
+                        stdout_bytes, stderr_bytes = communicate.result()
+                        # Closing the test child is also the point at which any
+                        # leaked descendants are terminated and captured.
+                        out, err = await self._cleanup_process(process, communicate, grace=self.cleanup_grace)
+                        return _ProcessResult(
+                            "completed", process.returncode,
+                            out or stdout_bytes.decode(errors="replace"),
+                            err or stderr_bytes.decode(errors="replace"), started, time.monotonic(), None,
+                        )
+                    signalled = signal_wait in done and signal_wait.result()
+                    if signalled or self.cancelled.is_set():
+                        reason = (
+                            "cancelled" if self.cancel_reason == "signal" else self.cancel_reason
+                        ) or "cancelled"
+                        if reason == "signal":
+                            reason = "cancelled"
+                        out, err = await self._cleanup_process(
+                            process, communicate, grace=self.cleanup_grace, capture_descendants=True,
+                        )
+                        return _ProcessResult(reason, process.returncode, out, err, started, time.monotonic(), None)
+                    if not watch_liveness or time.monotonic() >= deadline - self.cleanup_grace:
+                        out, err = await self._cleanup_process(
+                            process, communicate, grace=self.cleanup_grace, capture_descendants=True,
+                        )
+                        return _ProcessResult("timeout", process.returncode, out, err, started, time.monotonic(), None)
             except asyncio.CancelledError:
                 await self._cleanup_process(
                     process, communicate, grace=self.cleanup_grace, capture_descendants=True,
@@ -1630,7 +1761,8 @@ class RequiredTestSuiteRunner:
         return None
 
     async def _worker(self, mode: str, path: Path, policy: str, deadline: float,
-                      shard_id: str = "", test_ids: list[str] | None = None) -> _ProcessResult:
+                      shard_id: str = "", test_ids: list[str] | None = None,
+                      liveness_file: Path | None = None) -> _ProcessResult:
         args = [
             str(Path(__file__).resolve()), "--_worker", mode,
             "--_repo-root", str(self.root), "--_source", str(path), "--_policy", policy,
@@ -1640,7 +1772,11 @@ class RequiredTestSuiteRunner:
             args.extend(("--_shard", shard_id))
         if test_ids is not None:
             args.extend(("--_test-ids", json.dumps(test_ids, separators=(",", ":"))))
-        return await self._run_process(args, deadline=deadline)
+        if liveness_file is not None:
+            args.extend(("--_liveness-file", str(liveness_file)))
+        return await self._run_process(
+            args, deadline=deadline, liveness_file=liveness_file,
+        )
 
     def _shard_record(self, path: Path, shard: dict[str, Any], classification: str,
                       evidence: dict[str, list[str]], queued_at: float,
@@ -1661,10 +1797,15 @@ class RequiredTestSuiteRunner:
         )
         outcome = process.outcome
         if outcome == "completed":
-            if not worker or not worker.get("ok") or not exact or not executed_exact or not counts_exact:
+            if not worker:
                 outcome = "accounting_error"
             elif worker.get("failures") or worker.get("errors"):
+                # A worker that reported exact counts with real failures or
+                # errors failed on content, whatever its exit code: classify
+                # the truth before any accounting verdict.
                 outcome = "failed"
+            elif not worker.get("ok") or not exact or not executed_exact or not counts_exact:
+                outcome = "accounting_error"
             elif worker.get("skipped") == worker.get("collected"):
                 outcome = "skipped"
             else:
@@ -1700,40 +1841,111 @@ class RequiredTestSuiteRunner:
             "output_tail": process.stderr[-2000:] or process.stdout[-2000:],
         }
 
+    @staticmethod
+    def _is_zero_failure_flap(record: dict[str, Any]) -> bool:
+        """Return True when a shard record matches the unit-level zero-failure flap shape.
+
+        Composes with (and never re-keys) the suite-level signature: zero
+        failures and zero errors, with either an accounting_error carrying
+        intact exactness flags or a timeout stop (including routine silence).
+        """
+        if record.get("failures") or record.get("errors"):
+            return False
+        outcome = record.get("outcome")
+        if outcome == "timeout":
+            return True
+        if outcome == "accounting_error":
+            return bool(
+                record.get("collection_exact")
+                and record.get("execution_exact")
+                and record.get("counts_exact")
+            )
+        return False
+
+    async def _run_shard_once(self, path: Path, policy: str, shard: dict[str, Any],
+                              classification: str, evidence: dict[str, list[str]],
+                              source_deadline: float, queued_at: float) -> dict[str, Any]:
+        ids = shard["test_ids"]
+        liveness_file: Path | None = None
+        try:
+            if self.timeout_context == "routine":
+                liveness_file = self._allocate_liveness_file(shard["shard_id"])
+            if policy == "unittest":
+                process = await self._worker(
+                    "run", path, policy, source_deadline,
+                    shard_id=shard["shard_id"], test_ids=ids, liveness_file=liveness_file,
+                )
+            else:
+                process = await self._worker(
+                    "run", path, policy, source_deadline, test_ids=ids, liveness_file=liveness_file,
+                )
+            worker = self._parse_marker(process.stdout)
+            record = self._shard_record(path, shard, classification, evidence, queued_at, process, worker)
+            if liveness_file is not None:
+                record["liveness_file"] = str(liveness_file)
+            return record
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            record = self._exception_shard_record(
+                path, shard, classification, evidence, queued_at, exc,
+            )
+            if liveness_file is not None:
+                record["liveness_file"] = str(liveness_file)
+            return record
+
     async def _run_shard(self, path: Path, policy: str, shard: dict[str, Any],
                          classification: str, evidence: dict[str, list[str]],
                          source_deadline: float, queued_at: float) -> dict[str, Any]:
         if self.cancelled.is_set():
-            now = time.monotonic()
-            return {
-                "shard_id": shard["shard_id"], "source_suite": _relative(self.root, path),
-                "scheduling_class": classification, "scheduling_evidence": evidence,
-                "source_sha256": _sha256(path) if path.exists() else None,
-                "test_ids": list(shard.get("test_ids", [])), "queued_at": queued_at,
-                "started_at": None, "ended_at": now, "duration": 0.0,
-                "queue_wait": max(0.0, now - queued_at), "collected": 0, "executed": 0,
-                "failures": 0, "errors": 0, "skipped": 0, "outcome": "cancelled",
-                "returncode": None, "collection_exact": False, "execution_exact": False,
-                "stdout_sha256": hashlib.sha256(b"").hexdigest(), "stderr_sha256": hashlib.sha256(b"").hexdigest(),
-                "output_tail": "",
-            }
-        ids = shard["test_ids"]
-        try:
-            if policy == "unittest":
-                process = await self._worker(
-                    "run", path, policy, source_deadline,
-                    shard_id=shard["shard_id"], test_ids=ids,
-                )
-            else:
-                process = await self._worker("run", path, policy, source_deadline, test_ids=ids)
-            worker = self._parse_marker(process.stdout)
-            return self._shard_record(path, shard, classification, evidence, queued_at, process, worker)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            return self._exception_shard_record(
-                path, shard, classification, evidence, queued_at, exc,
+            return self._cancelled_shard(path, shard, classification, evidence)
+        retry_started = time.monotonic()
+        attempts: list[dict[str, Any]] = []
+        attempt_no = 1
+        record = await self._run_shard_once(
+            path, policy, shard, classification, evidence, source_deadline, queued_at,
+        )
+        attempts.append({"attempt": attempt_no, "delay": 0.0, "outcome": record["outcome"]})
+        while (
+            self.timeout_context == "routine"
+            and self.retry_budget > 0
+            and not self.cancelled.is_set()
+            and self._is_zero_failure_flap(record)
+        ):
+            delay = (
+                self.retry_pre_pause
+                if attempt_no == 1 and self.retry_pre_pause > 0
+                else self.retry_base_delay * (2 ** (attempt_no - 1))
             )
+            now = time.monotonic()
+            remaining_retry = self.retry_budget - (now - retry_started)
+            remaining_run = source_deadline - now - self.cleanup_grace
+            effective_remaining = min(remaining_retry, remaining_run)
+            if effective_remaining <= 0 or delay >= effective_remaining:
+                break
+            if delay > 0:
+                try:
+                    await asyncio.wait_for(self.cancelled.wait(), timeout=delay)
+                except asyncio.TimeoutError:
+                    pass
+            if self.cancelled.is_set():
+                cancelled = self._cancelled_shard(path, shard, classification, evidence)
+                cancelled["attempts"] = attempts
+                return cancelled
+            attempt_no += 1
+            record = await self._run_shard_once(
+                path, policy, shard, classification, evidence, source_deadline, queued_at,
+            )
+            attempts.append({"attempt": attempt_no, "delay": delay, "outcome": record["outcome"]})
+        record["attempts"] = attempts
+        return record
+
+    def _allocate_liveness_file(self, shard_id: str) -> Path:
+        """Create the run-scoped per-shard liveness file the worker heartbeats into."""
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", shard_id)[:80] or "shard"
+        directory = self.root / "docs" / "tmp" / f"required-suite-liveness-{os.getpid()}"
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory / f"{safe}.jsonl"
 
     def _exception_shard_record(self, path: Path, shard: dict[str, Any],
                                 classification: str, evidence: dict[str, list[str]],
@@ -1800,7 +2012,15 @@ class RequiredTestSuiteRunner:
             self.suite_semaphore.release()
             return self._cancelled_suite(path, queued_at, classification, evidence)
         started_at = time.monotonic()
-        source_deadline = min(started_at + self.per_script_timeout, self.global_deadline - self.report_reserve)
+        # Routine contexts re-base the per-script wall onto the run-level
+        # deadline so a slow but healthy suite rolls up on its own merits;
+        # strict contexts keep the wall byte-equivalent.
+        if self.timeout_context == "strict":
+            source_deadline = min(
+                started_at + self.per_script_timeout, self.global_deadline - self.report_reserve,
+            )
+        else:
+            source_deadline = self.global_deadline - self.report_reserve
         registration_directory: Path | None = None
         suite: dict[str, Any] = {
             "source_suite": relative, "scheduling_class": classification,
@@ -1999,6 +2219,9 @@ class RequiredTestSuiteRunner:
             self.suite_semaphore.release()
             if registration_directory is not None:
                 shutil.rmtree(registration_directory, ignore_errors=True)
+            liveness_dir = self.root / "docs" / "tmp" / f"required-suite-liveness-{os.getpid()}"
+            if self.timeout_context == "routine" and liveness_dir.exists():
+                shutil.rmtree(liveness_dir, ignore_errors=True)
 
     def _cancelled_shard(self, path: Path, shard: dict[str, Any], classification: str,
                          evidence: dict[str, list[str]]) -> dict[str, Any]:
@@ -2011,7 +2234,7 @@ class RequiredTestSuiteRunner:
             "started_at": None, "ended_at": now, "duration": 0.0,
             "queue_wait": 0.0, "collected": 0, "executed": 0, "failures": 0,
             "errors": 0, "skipped": 0, "outcome": "cancelled", "returncode": None,
-            "collection_exact": False, "execution_exact": False,
+            "collection_exact": False, "execution_exact": False, "counts_exact": False,
             "stdout_sha256": hashlib.sha256(b"").hexdigest(),
             "stderr_sha256": hashlib.sha256(b"").hexdigest(), "output_tail": "",
         }
@@ -2396,7 +2619,8 @@ def _run_matched_campaign(args: argparse.Namespace, focused_ids: dict[str, list[
     first = RequiredTestSuiteRunner(
         args.repo_root, workers=1, per_script_timeout=args.per_script_timeout,
         suite_timeout=min(args.suite_timeout, args.campaign_timeout),
-        cleanup_grace=args.cleanup_grace, focused_suites=args.suite,
+        cleanup_grace=args.cleanup_grace, timeout_context="strict",
+        focused_suites=args.suite,
         focused_test_ids=focused_ids, json_report=None,
     )
     initial_paths, inventory_digest, all_digests = first._inventory()
@@ -2455,6 +2679,7 @@ def _run_matched_campaign(args: argparse.Namespace, focused_ids: dict[str, list[
                 per_script_timeout=args.per_script_timeout,
                 suite_timeout=run_timeout,
                 cleanup_grace=args.cleanup_grace,
+                timeout_context="strict",
                 focused_suites=args.suite, focused_test_ids=focused_ids,
                 capture_process_context=True,
                 json_report=None,
@@ -2549,6 +2774,10 @@ def _parser() -> argparse.ArgumentParser:
                         help="run a focused test ID from one suite; repeatable")
     parser.add_argument("--workers", type=int, default=1, choices=(1, 4, 8))
     parser.add_argument("--per-script-timeout", type=float, default=DEFAULT_PER_SCRIPT_TIMEOUT)
+    parser.add_argument("--timeout-context", choices=("routine", "strict"), default="routine",
+                        help="routine re-bases shard deadlines to the run deadline; strict keeps the per-script wall")
+    parser.add_argument("--retry-pre-pause", type=float, default=0.0,
+                        help="optional pre-rerun pause in seconds before the first flap retry (e.g. 60 for parallel landings)")
     parser.add_argument("--suite-timeout", type=float, default=DEFAULT_SUITE_TIMEOUT)
     parser.add_argument("--cleanup-grace", type=float, default=DEFAULT_CLEANUP_GRACE)
     parser.add_argument("--json-report", default="docs/tmp/required-test-suite.json")
@@ -2592,7 +2821,9 @@ def main(argv: list[str] | None = None) -> int:
         runner = RequiredTestSuiteRunner(
             args.repo_root, workers=args.workers,
             per_script_timeout=args.per_script_timeout, suite_timeout=args.suite_timeout,
-            cleanup_grace=args.cleanup_grace, focused_suites=args.suite,
+            cleanup_grace=args.cleanup_grace, timeout_context=args.timeout_context,
+            retry_pre_pause=args.retry_pre_pause,
+            focused_suites=args.suite,
             focused_test_ids=focused_ids,
             json_report=args.json_report,
         )

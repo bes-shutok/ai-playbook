@@ -850,6 +850,14 @@ SANCTIONED_LANDING_SHAS = (
     # if needed") through the interactive operator-directed ad-hoc
     # arm after the red blocked a peer parked execution landing.
     "5894df8c177dda9078e829fe224784207238f431",
+    # fa4bb3ffc (context-wall landing: archive the
+    # loop-context-ceiling-continuation-arm plan): rewrote D-18
+    # (the context-wall exit class) while archiving the executed
+    # plan; its constant join was missed at landing. Sanctioned by
+    # the operator's interactive direction (2026-11-30, "Sanction
+    # constant join") in the required-suite pin landing session
+    # after the red blocked that landing.
+    "fa4bb3ffc6a9b32ce79299a804aaf6bf0157f13b",
 )
 
 

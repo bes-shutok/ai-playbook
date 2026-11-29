@@ -28,7 +28,10 @@ See `agent_workflow_guidelines.md #4` for the general rule. Python-specific comm
 
 2.1. Run `ruff check <source_file> --select=F401,F811` on the source module before
 committing. F401 catches unused imports left behind; F811 catches redefined functions
-from incomplete removal.
+from incomplete removal. When ruff is unavailable on the host, never skip the check
+silently: run `python3 -m py_compile <source_file>` as the syntax sanity step, verify
+every import line the diff adds is referenced in the module, and record the
+substitution in the run output.
 
 2.2. Search for duplicate function definitions in the source file:
 `grep -n "def <function_name>" <source_file>`.
@@ -623,7 +626,7 @@ Rules:
 - Production: every `while True` / cursor-based loop must carry an explicit hard ceiling (max iterations or max accumulated items) AND a no-progress guard (zero new items on an iteration -> log at warning+ naming the potential data loss and stop). A refactor that changes the loop's dedup/advance strategy must re-verify the termination proof, not just the happy path (the old bound often does not carry over).
 - Tests: enable a per-test wall-clock timeout (`pytest-timeout`, `timeout = <generous multiple of suite runtime>` in `pyproject.toml`) so a runaway test dies in seconds instead of eating the host. A timeout failure is a bug in the loop, never something to raise, disable, or override.
 - Fixtures: synthetic rows standing in for external API/report data must carry the fields the production code branches on (identity fields, status/error flags, pagination keys), not just the fields the test asserts on; skinny fixtures make "safe" strategies collapse exactly when tested.
-- On macOS, `ulimit -v` is not enforced, so there is no shell-level memory cap; the timeout plus the loop ceilings ARE the memory guard. (Optional extra belt: a watchdog wrapper that polls the test process RSS and SIGKILLs above a cap.)
+- On macOS, `ulimit -v` is not enforced, so there is no shell-level memory cap; the timeout plus the loop ceilings ARE the memory guard. (Optional extra belt: a watchdog wrapper that polls the test process RSS and SIGKILLs above a cap.) A polled RSS guard can miss an above-cap window shorter than one poll interval, so a memory-boundedness witness must carry its own in-process peak assertion (for example `tracemalloc`), never relying on the guard kill as the discriminator (2026-11-30: a 1.17 GiB peak completed un-killed under a 1 s poll).
 
 ## 22. Monkeypatched module attributes are invisible to from-import consumers
 
@@ -985,3 +988,11 @@ A `subprocess.run(..., text=True)` on output you do not control (commit subjects
 The import cache is keyed on the module name, not the file: re-importing under the same name returns the cached `sys.modules` entry even after `sys.path` surgery. A probe that imports a module, swaps the file or path, and imports again silently compares the first version against itself and reports the versions identical. Run each version in its own subprocess (a fresh interpreter per version), or reason from the diff directly.
 
 **Why:** witnessed 2026-11-26 (a verification pass over a behavioral rewrite): an in-process comparison of the old and new module's parse behavior returned the cached first import; the worker caught the cached result and completed the comparison with per-version subprocesses instead.
+
+## 45. Classify stdlib Modules by Three Provenance Legs, Not the Name Set Alone
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+A tool that classifies imported modules as stdlib versus third-party to gate a probe, allowlist, or scan (import probes, dependency audits, module enumeration, import-linter configuration) treats a module as stdlib only when at least one of three legs holds: its name is in `sys.stdlib_module_names`, its name is in `sys.builtin_module_names`, or its resolved `__file__` lies beneath the running interpreter's stdlib directory (`dirname(realpath(os.__file__))`). Never ship the name-set legs alone: distribution builds of CPython ship real stdlib-directory modules that `sys.stdlib_module_names` omits, so a name-set-only classifier misfiles genuine stdlib modules as third-party on exactly those machines. Before trusting a green probe, preview it in a clean environment on every interpreter the tool supports, not only the authoring virtualenv.
+
+**Why:** witnessed 2026-10-21 (a deployment verifier's import probe): under a Homebrew CPython 3.15 distribution build, `unittest` imports a genuine stdlib-directory module absent from `sys.stdlib_module_names`; the name-set-only assertion produced 10 probe failures on a clean home until the directory-provenance leg was added.

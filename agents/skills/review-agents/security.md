@@ -2,6 +2,10 @@
 
 Review code for security vulnerabilities and unsafe practices.
 
+## Single-user and pet-project boundary
+
+When repo facts declare `project_type = "pet"`, or a personal-profile project (never a `company` project; see `agent_workflow_guidelines.md` §64 and §68) declares `security-hardening` in `deferred_classes`, do not stage findings premised on a local malicious attacker or a malicious same-user worker. Skip local-attacker checks such as crafted local directory or file names, TOCTOU symlink swaps, local path non-disclosure, adversarial local-file ReDoS, forged local CLI flags, and multi-tenant input length limits. Keep only protections that make sense locally: rule enforcements, fool-proof checks (accidental-damage guardrails, honest crash and concurrency safety, fail-closed error handling), and secret or PII hygiene on public or outbound surfaces. Company projects stay under the full security checklist and section 68's per-instance consultation rule.
+
 ## Input Validation
 
 1. All user inputs validated and sanitized before use

@@ -27,6 +27,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -94,7 +95,8 @@ def make_task_index(tmp_path: Path) -> Path:
         );
         CREATE TABLE automation_runs (
             run_id TEXT PRIMARY KEY, automation_id TEXT, session_id TEXT,
-            created_at INTEGER, scheduled_at INTEGER, outcome TEXT
+            created_at INTEGER, scheduled_at INTEGER, outcome TEXT,
+            updated_at INTEGER
         );
         CREATE TABLE tasks (
             task_id TEXT PRIMARY KEY, task_status TEXT
@@ -143,13 +145,14 @@ def add_run_row(
     automation_id: str,
     session_id: str,
     created_at_ms: int,
+    updated_at_ms: int | None = None,
 ) -> None:
     conn = sqlite3.connect(task_index)
     conn.execute(
         "INSERT INTO automation_runs"
-        " (run_id, automation_id, session_id, created_at, scheduled_at, outcome)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        (run_id, automation_id, session_id, created_at_ms, created_at_ms, "succeeded"),
+        " (run_id, automation_id, session_id, created_at, scheduled_at, outcome, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (run_id, automation_id, session_id, created_at_ms, created_at_ms, "succeeded", updated_at_ms),
     )
     conn.commit()
     conn.close()
@@ -244,6 +247,39 @@ def make_git_repo_with_exec_branches(repo_root: Path, branches: list[str]) -> No
         )
 
 
+def iso(epoch_s: float) -> str:
+    """UTC Z-suffixed ISO stamp, the landed at/ts shape the state surfaces
+    carry."""
+    return datetime.fromtimestamp(epoch_s, tz=timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
+def add_branch_commit(repo_root: Path, branch: str, message: str, epoch_s: float) -> None:
+    """One commit on an existing branch with pinned author/committer
+    dates, via plumbing (no checkout), under the same sanitized fixture
+    environment."""
+    fixture_env = dict(HERMETIC_GIT_ENV)
+    fixture_env["GIT_CEILING_DIRECTORIES"] = str(repo_root)
+    stamp = datetime.fromtimestamp(epoch_s, tz=timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%S+00:00"
+    )
+    fixture_env["GIT_AUTHOR_DATE"] = stamp
+    fixture_env["GIT_COMMITTER_DATE"] = stamp
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), *args],
+            check=True, capture_output=True, text=True, env=fixture_env,
+        )
+        return result.stdout.strip()
+
+    head = git("rev-parse", branch)
+    tree = git("rev-parse", f"{branch}^{{tree}}")
+    new = git("commit-tree", tree, "-p", head, "-m", message)
+    git("branch", "-f", branch, new)
+
+
 class StrandFixture:
     """One hermetic consult fixture: stores, state file, and payload."""
 
@@ -259,9 +295,11 @@ class StrandFixture:
         self.state_path = tmp_path / "scheduler-state.json"
         self.payload: dict = {}
 
-    def write_state(self, entries: list[dict]) -> None:
+    def write_state(self, entries: list[dict], **extra) -> None:
+        state = {"children": entries}
+        state.update(extra)
         self.state_path.write_text(
-            json.dumps({"children": entries}), encoding="utf-8"
+            json.dumps(state), encoding="utf-8"
         )
 
     def payload_with(self, **overrides) -> dict:
@@ -623,8 +661,11 @@ def test_stale_worktree_and_missing_branch_leave_no_strand(tmp_path) -> None:
 
 def test_genuinely_absent_branch_reads_no_strand(tmp_path) -> None:
     """A real repository whose exec/* listing succeeds but carries no
-    matching branch reads ok/no-standing-strands with zero probe errors:
-    a genuine absence, not a blindness."""
+    branch matching the tracked entry's stem reads zero probe errors: a
+    genuine tracked absence, not a blindness. The listing's own claim
+    branch (a stem no tracked candidate covers) surfaces as an
+    unattributed claim-level consultative row, never as a tracked strand
+    and never as a probe error."""
     fixture = StrandFixture(tmp_path, dispatch_s=DISPATCH_PAST_S)
     make_git_repo_with_exec_branches(fixture.repo_root, ["exec/example-plan-t1"])
     add_run_row(fixture.task_index, RUN_ID, AUTOMATION_ID, SESSION_ID, fixture.dispatch_ms)
@@ -643,8 +684,12 @@ def test_genuinely_absent_branch_reads_no_strand(tmp_path) -> None:
     verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
 
     assert verdict["status"] == "ok"
-    assert verdict["reason"] == "no-standing-strands"
-    assert verdict["strands"] == []
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["outcome"] == "claim-level"
+    assert row["target"] == "example-plan"
+    assert row["verdict"] == "live"
+    assert "unattributed" in row["reason"]
     assert verdict["claim_probe_errors"] == 0
     assert_report_only(verdict)
 
@@ -773,7 +818,9 @@ def test_resume_annotated_target_matches_claim_branch(tmp_path) -> None:
 
 def test_sibling_prefix_branch_does_not_match(tmp_path) -> None:
     """A branch whose body only shares the stem as a prefix (exec/foobar
-    for stem foo) keeps the strand out of the set: no false membership."""
+    for stem foo) keeps the tracked strand out of the set: no false
+    membership for the tracked entry. The foobar stem itself enumerates
+    as its own unattributed claim-level consultative row."""
     fixture = StrandFixture(tmp_path, dispatch_s=DISPATCH_PAST_S)
     make_git_repo_with_exec_branches(fixture.repo_root, ["exec/foobar-t1"])
     add_run_row(fixture.task_index, RUN_ID, AUTOMATION_ID, SESSION_ID, fixture.dispatch_ms)
@@ -792,8 +839,12 @@ def test_sibling_prefix_branch_does_not_match(tmp_path) -> None:
     verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
 
     assert verdict["status"] == "ok"
-    assert verdict["reason"] == "no-standing-strands"
-    assert verdict["strands"] == []
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["outcome"] == "claim-level"
+    assert row["target"] == "foobar"
+    assert "unattributed" in row["reason"]
+    assert all(r["target"] != "foo" for r in verdict["strands"])
     assert verdict["claim_probe_errors"] == 0
     assert_report_only(verdict)
 
@@ -953,5 +1004,226 @@ def test_all_unevaluable_claims_read_claim_probe_blind(tmp_path) -> None:
     assert verdict["reason"] == "claim-probe-blind"
     assert verdict["strands"] == []
     assert verdict["unevaluable_claim_candidates"] == 2
-    assert verdict["claim_probe_errors"] == 0
+    # The claim-level enumeration probe fails in the same non-repository
+    # root, and its failure is visible beside the unevaluable count.
+    assert verdict["claim_probe_errors"] == 1
+    assert_report_only(verdict)
+
+
+def _nested_fixture(tmp_path: Path, name: str) -> StrandFixture:
+    """One fixture per sub-case under its own directory, so one test can
+    walk several hermetic consult scenarios independently."""
+    root = tmp_path / name
+    root.mkdir()
+    return StrandFixture(root)
+
+
+STALL_S = NOW_EPOCH - 3 * 60 * 60  # a stall instant past the grace window
+
+
+def test_claim_branch_without_entry_enumerates_claim_level_candidate(tmp_path) -> None:
+    """A live exec/* claim branch whose stem no tracked candidate covers is
+    enumerated as a claim-level candidate (the unattributed report-only
+    fence reading); two branches sharing the stem dedup to one candidate."""
+    fixture = _nested_fixture(tmp_path, "enumeration")
+    make_git_repo_with_exec_branches(
+        fixture.repo_root, ["exec/unclaimed-plan-t1", "exec/unclaimed-plan-t2"]
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["outcome"] == "claim-level"
+    assert row["target"] == "unclaimed-plan"
+    assert row["verdict"] == "live"
+    assert "unattributed" in row["reason"]
+    assert row["automation_id"] is None
+    assert row["session_id"] is None
+    assert_report_only(verdict)
+
+
+def test_wall_or_pause_attribution_admits_claim_candidates(tmp_path) -> None:
+    """Each admitting leg (commit-message wall token, rate_limited_events
+    entry, manifest stop line, recorded-state wall record, ledger
+    terminal-failed row) reaches the stranded evaluation past the grace
+    window; the same claim with none of the five reads unattributed and
+    report-only."""
+    # (a) commit-message wall token on the claim branch's last commit
+    commit = _nested_fixture(tmp_path, "commit-token")
+    make_git_repo_with_exec_branches(commit.repo_root, ["exec/attributed-plan-t1"])
+    add_branch_commit(
+        commit.repo_root, "exec/attributed-plan-t1",
+        "wip: checkpoint before quota wall", STALL_S,
+    )
+    commit.write_state([])
+    verdict = run_strand_liveness(commit.payload_with(), commit.repo_root)
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    assert verdict["strands"][0]["verdict"] == "stranded"
+    assert verdict["strands"][0]["reason"] == "strand-resume-recovery"
+    assert_report_only(verdict)
+
+    # (b) a rate_limited_events entry naming the target within 24h
+    event = _nested_fixture(tmp_path, "rate-event")
+    make_git_repo_with_exec_branches(event.repo_root, ["exec/attributed-plan-t1"])
+    event.write_state(
+        [],
+        rate_limited_events=[
+            {
+                "ts": iso(STALL_S),
+                "kind": "turn",
+                "target": "docs/history/plans/2026-11-27-attributed-plan.md",
+            }
+        ],
+    )
+    verdict = run_strand_liveness(event.payload_with(), event.repo_root)
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    assert verdict["strands"][0]["verdict"] == "stranded"
+    assert_report_only(verdict)
+
+    # (a) a session manifest rate-limited stop line naming the target
+    manifest = _nested_fixture(tmp_path, "manifest-stop")
+    make_git_repo_with_exec_branches(manifest.repo_root, ["exec/attributed-plan-t1"])
+    manifest_dir = manifest.repo_root / "execute-plan" / "attributed-plan"
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.md").write_text(
+        f"updated: {iso(NOW_EPOCH - 60 * 60)}\n"
+        f"rate_limited: {iso(STALL_S)} run stopped at the usage wall\n",
+        encoding="utf-8",
+    )
+    manifest.write_state([])
+    verdict = run_strand_liveness(manifest.payload_with(), manifest.repo_root)
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    assert verdict["strands"][0]["verdict"] == "stranded"
+    assert_report_only(verdict)
+
+    # (a/c) a recorded-state wall record: a notes[] stall record naming the stem
+    recorded = _nested_fixture(tmp_path, "recorded-wall")
+    make_git_repo_with_exec_branches(recorded.repo_root, ["exec/attributed-plan-t1"])
+    recorded.write_state(
+        [],
+        notes=[
+            {
+                "at": iso(STALL_S),
+                "note": "scheduler-turn|attributed-plan claimed by a stalled exec"
+                        " session, branch tip frozen",
+            }
+        ],
+    )
+    verdict = run_strand_liveness(recorded.payload_with(), recorded.repo_root)
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    assert verdict["strands"][0]["verdict"] == "stranded"
+    assert_report_only(verdict)
+
+    # (b/c) the ledger's terminal-failed row joined through the stem's
+    # terminal-outcome entry's automation id
+    ledger = _nested_fixture(tmp_path, "ledger-terminal")
+    make_git_repo_with_exec_branches(ledger.repo_root, ["exec/attributed-plan-t1"])
+    add_run_row(
+        ledger.task_index, RUN_ID, AUTOMATION_ID, SESSION_ID,
+        int(STALL_S * 1000), updated_at_ms=int(STALL_S * 1000),
+    )
+    conn = sqlite3.connect(ledger.task_index)
+    conn.execute("UPDATE automation_runs SET outcome = 'failed' WHERE run_id = ?", (RUN_ID,))
+    conn.commit()
+    conn.close()
+    ledger.write_state(
+        [
+            exec_entry(
+                ledger.worktree,
+                worktree=str(ledger.tmp_path / "gone"),
+                target="docs/history/plans/2026-11-27-attributed-plan.md",
+                outcome="failed",
+            )
+        ]
+    )
+    verdict = run_strand_liveness(ledger.payload_with(), ledger.repo_root)
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    assert verdict["strands"][0]["verdict"] == "stranded"
+    assert_report_only(verdict)
+
+    # the negative arm: none of the five legs, the unattributed report-only
+    # verdict (consultative row, never stranded, never a dispatch)
+    bare = _nested_fixture(tmp_path, "unattributed")
+    make_git_repo_with_exec_branches(bare.repo_root, ["exec/unattributed-plan-t1"])
+    bare.write_state([])
+    verdict = run_strand_liveness(bare.payload_with(), bare.repo_root)
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["verdict"] == "live"
+    assert "unattributed" in row["reason"]
+    assert "dispatch_instant_epoch" not in row
+    assert_report_only(verdict)
+
+
+def test_claim_side_stranded_dispatch_shape_and_fresh_activity_live(tmp_path) -> None:
+    """The stranded claim-level row carries the resume-shaped recovery's
+    recognition fields (the strand-resume-recovery token keyed beside the
+    claim branch name and target stem, the stall instant as the dispatch
+    instant); fresh claim activity strictly after the stall instant reads
+    live."""
+    fixture = _nested_fixture(tmp_path, "dispatch-shape")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/dispatch-plan-t1"])
+    add_branch_commit(
+        fixture.repo_root, "exec/dispatch-plan-t1",
+        "wip: checkpoint before quota wall", STALL_S,
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["verdict"] == "stranded"
+    assert row["reason"] == "strand-resume-recovery"
+    assert row["target"] == "dispatch-plan"
+    assert row["outcome"] == "claim-level"
+    assert row["automation_id"] is None
+    assert row["session_id"] is None
+    assert row["dispatch_instant_epoch"] == STALL_S
+    assert "strand-resume-recovery" in row["detail"]
+    assert "exec/dispatch-plan-t1" in row["detail"]
+    assert_report_only(verdict)
+
+    live = _nested_fixture(tmp_path, "fresh-activity")
+    make_git_repo_with_exec_branches(live.repo_root, ["exec/dispatch-plan-t1"])
+    add_branch_commit(
+        live.repo_root, "exec/dispatch-plan-t1",
+        "wip: checkpoint before quota wall", STALL_S,
+    )
+    add_branch_commit(
+        live.repo_root, "exec/dispatch-plan-t1",
+        "wip: resume after the wall", NOW_EPOCH - 30 * 60,
+    )
+    # The stall attribution rides a recorded-state surface (the last
+    # commit carries no wall token once the resume commit landed on top),
+    # while the fresh activity rides the branch commit strictly after the
+    # stall instant.
+    live.write_state(
+        [],
+        rate_limited_events=[
+            {
+                "ts": iso(STALL_S),
+                "kind": "turn",
+                "target": "docs/history/plans/2026-11-27-dispatch-plan.md",
+            }
+        ],
+    )
+
+    verdict = run_strand_liveness(live.payload_with(), live.repo_root)
+
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["verdict"] == "live"
+    assert row["reason"] == "claim-activity-after-stall"
     assert_report_only(verdict)

@@ -4,8 +4,8 @@
 Covers the mtime-first file filter and the any-record-in-window listing
 rule, child runs counted and never listed, asks, commands, tool failures,
 and the last task_complete outcome, the per-line and head-and-tail caps at
-their exact boundary values, the fail-open arms, and the adapter's
-installation in the digest registry.
+their exact boundary values, the bounded-retention tracemalloc witnesses,
+the fail-open arms, and the adapter's installation in the digest registry.
 
 All fixtures are invented Codex-shaped rollout files built under temporary
 directories; no real session text is used.
@@ -21,9 +21,11 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import tracemalloc
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
@@ -49,6 +51,17 @@ CREATE TABLE message (
 CREATE TABLE part (
     id INTEGER PRIMARY KEY, message_id INTEGER, session_id TEXT,
     time_created INTEGER, sequence INTEGER, data TEXT
+);
+CREATE TABLE IF NOT EXISTS tool_usage (
+    id INTEGER PRIMARY KEY,
+    session_id TEXT,
+    tool_name TEXT,
+    status TEXT,
+    started_at INTEGER,
+    cancelled_by_user INTEGER,
+    error_type TEXT,
+    error_code TEXT,
+    error_message TEXT
 );
 """
 
@@ -152,6 +165,80 @@ def codex_line_of_exact_size(marker, target_bytes):
     )
     assert len(data.encode("utf-8")) == target_bytes
     return data
+
+
+# The bounded-retention witness fixture sizes, mirroring the ZCode
+# giant-witness pattern: two tracemalloc runs through the digest entry
+# point, each asserting its traced peak, never relying on the memory
+# guard as the discriminator (python_guidelines 21). The giant rollout
+# (whole-session uncut messages) discriminates the chain accumulation
+# regression; the thin rollout (very many timestamp-only records, no
+# message text) discriminates the O(1) moments regression on its own.
+# Measured at exactly these sizes with fixtures only: the fixed reader
+# peaks at 3.5 MiB on the giant rollout and 0.3 MiB on the thin one, the
+# chain-reverted reader peaks at 96.6 MiB traced, and the
+# moments-reverted reader peaks at 5.5 MiB traced, so the 50 MiB and
+# 2 MiB bounds hold with wide margins on both sides.
+GIANT_MESSAGES = 2_000
+GIANT_TEXT_CHARS = 48_000
+GIANT_PEAK_BOUND = 50 * 1024 * 1024
+THIN_RECORDS = 100_000
+THIN_PEAK_BOUND = 2 * 1024 * 1024
+
+
+def giant_text(index):
+    """The giant message text at `index`, unique, padded, under the ceiling."""
+    marker = f"m{index:05d}|"
+    return marker + "p" * (GIANT_TEXT_CHARS - len(marker))
+
+
+def giant_event_line(index):
+    """One giant rollout event line: a user ask every fifth, agent between."""
+    moment = INSIDE + timedelta(seconds=index)
+    text = giant_text(index)
+    if index % 5 == 0:
+        return json.dumps(user_message_event(iso(moment), text), separators=(",", ":"))
+    return json.dumps({
+        "timestamp": iso(moment), "type": "event_msg",
+        "payload": {"type": "item_completed",
+                    "item": {"type": "AgentMessage", "content": [{"text": text}]}},
+    }, separators=(",", ":"))
+
+
+def thin_note_line(index):
+    """One timestamp-only note line: a kind the adapter only timestamps."""
+    stamp = f"2026-11-25T08:00:00.{index:06d}Z"
+    return json.dumps({"timestamp": stamp, "type": "note"}, separators=(",", ":"))
+
+
+def rollout_meta_line(session_id):
+    """The one session_meta line every rollout file must start with."""
+    return json.dumps({
+        "timestamp": iso(INSIDE), "type": "session_meta",
+        "payload": {"id": session_id, "cwd": "/proj/giant",
+                    "timestamp": iso(INSIDE), "source": "fixture",
+                    "parent_thread_id": None},
+    }, separators=(",", ":"))
+
+
+def write_witness_rollout(case, name, first_lines, body_line, count):
+    """Stream a witness rollout to disk, one rendered line at a time.
+
+    The fixture is never held in memory as a whole: each body line is
+    rendered, written, and dropped, so the traced window sees the reader
+    alone (the ZCode giant-witness streaming discipline).
+    """
+    folder = case.sessions / "2026" / "11" / "25"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"rollout-{name}.jsonl"
+    with path.open("w", encoding="utf-8") as handle:
+        for line in first_lines:
+            handle.write(line + "\n")
+        for index in range(1, count + 1):
+            handle.write(body_line(index) + "\n")
+    stamp = INSIDE.timestamp()
+    os.utime(path, (stamp, stamp))
+    return path
 
 
 class RolloutBuilder:
@@ -280,7 +367,7 @@ class WindowTests(CodexFixtureCase):
                        ).user_message("2026-11-25T09:05:00Z", "late fixture ask").write(self, "late")
         RolloutBuilder("sess-early", meta_timestamp=iso(datetime(2026, 11, 25, 8, 0, tzinfo=timezone.utc)),
                        ).user_message("2026-11-25T08:05:00Z", "early fixture ask").write(self, "early")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-early", "sess-late"])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
@@ -294,7 +381,7 @@ class WindowTests(CodexFixtureCase):
         builder.user_message(iso(INSIDE), "ask inside an old file")
         builder.raw_line("this is not json at all")
         builder.write(self, "old", mtime=BEFORE_WINDOW)
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(records, [])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
@@ -307,14 +394,14 @@ class WindowTests(CodexFixtureCase):
         builder.user_message("2026-11-23T11:00:00Z", "before fixture ask")
         builder.raw_line(codex_line_of_exact_size("big-line-marker", 65537))
         builder.write(self, "before-oversize")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((records, child_runs, skipped, oversize), ([], 0, 0, 0))
 
     def test_file_modified_exactly_at_window_start_is_read(self):
         builder = RolloutBuilder("sess-touched", meta_timestamp=iso(INSIDE))
         builder.user_message(iso(INSIDE), "ask in a file touched at the start")
         builder.write(self, "touched", mtime=WINDOW_START)
-        records, _, skipped, oversize = self.read()
+        records, _, skipped, oversize, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-touched"])
         self.assertEqual(skipped, 0)
 
@@ -327,7 +414,7 @@ class WindowTests(CodexFixtureCase):
         # window: read, and not listed.
         RolloutBuilder("sess-before", meta_timestamp="2026-11-23T10:00:00Z",
                        ).user_message("2026-11-23T11:00:00Z", "before fixture ask").write(self, "before")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-spanning"])
         self.assertEqual(records[0].start, utc_text(datetime(2026, 11, 23, 20, 0, tzinfo=timezone.utc)))
         self.assertEqual(records[0].end, utc_text(INSIDE))
@@ -344,7 +431,7 @@ class WindowTests(CodexFixtureCase):
             {"type": "other", "timestamp": iso(ancillary_time)},
         ])
         builder.write(self, "ancillary")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-ancillary"])
         self.assertEqual(records[0].start, utc_text(ancillary_time))
         self.assertEqual(records[0].end, utc_text(INSIDE))
@@ -355,7 +442,7 @@ class WindowTests(CodexFixtureCase):
         builder.user_message(iso(BEFORE_WINDOW), "fixture ask")
         builder.lines.append({"type": "other", "timestamp": iso(INSIDE)})
         builder.write(self, "ancillary-window")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-ancillary-window"])
         self.assertEqual(records[0].start, utc_text(BEFORE_WINDOW))
         self.assertEqual(records[0].end, utc_text(INSIDE))
@@ -369,7 +456,7 @@ class WindowTests(CodexFixtureCase):
         event_malformed = RolloutBuilder("sess-event-malformed")
         event_malformed.user_message("not-a-timestamp", "fixture ask")
         event_malformed.write(self, "event-malformed")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(records, [])
         self.assertEqual((child_runs, skipped, oversize), (0, 2, 0))
 
@@ -378,7 +465,7 @@ class WindowTests(CodexFixtureCase):
                        ).user_message(iso(WINDOW_START), "at-start fixture ask").write(self, "at-start")
         RolloutBuilder("sess-at-end", meta_timestamp=iso(WINDOW_END),
                        ).user_message(iso(WINDOW_END), "at-end fixture ask").write(self, "at-end")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-at-start"])
 
 
@@ -389,7 +476,7 @@ class ExclusionTests(CodexFixtureCase):
         RolloutBuilder("sess-top").user_message(iso(INSIDE), "top fixture ask").write(self, "top")
         RolloutBuilder("sess-child", parent_thread_id="sess-top",
                        ).user_message(iso(INSIDE), "child fixture ask").write(self, "child")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-top"])
         self.assertEqual(child_runs, 1)
         self.assertEqual(skipped, 0)
@@ -401,7 +488,7 @@ class ExclusionTests(CodexFixtureCase):
         RolloutBuilder("sess-old-child", parent_thread_id="sess-live-top",
                        meta_timestamp="2026-11-23T10:00:00Z",
                        ).user_message("2026-11-23T11:00:00Z", "old child fixture ask").write(self, "old-child")
-        records, child_runs, _, _ = self.read()
+        records, child_runs, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-live-top"])
         self.assertEqual(child_runs, 0)
 
@@ -420,7 +507,7 @@ class ExtractionTests(CodexFixtureCase):
         # Two content items in one UserMessage join into one ask text.
         builder.user_message("2026-11-25T08:07:00Z", "join piece one", "join piece two")
         builder.write(self, "flow")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         record = records[0]
         self.assertEqual(record.agent, "codex")
         self.assertEqual(record.session_id, "sess-flow")
@@ -441,7 +528,7 @@ class ExtractionTests(CodexFixtureCase):
         builder = RolloutBuilder("sess-truncated")
         builder.user_message(iso(INSIDE), "truncated fixture ask")
         builder.write(self, "truncated")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertIsNone(records[0].last_outcome)
 
     def test_failed_command_without_exit_code_renders_failed(self):
@@ -449,7 +536,7 @@ class ExtractionTests(CodexFixtureCase):
         builder.user_message("2026-11-25T08:01:00Z", "fixture ask one")
         builder.command("2026-11-25T08:02:00Z", "fixture command bad", None, "failed")
         builder.write(self, "nocode")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual(records[0].tool_failures, ["fixture command bad: failed"])
 
 
@@ -461,7 +548,7 @@ class CapsBoundaryTests(CodexFixtureCase):
         builder.raw_line(codex_line_of_exact_size("ok-line-marker", 65536))
         builder.raw_line(codex_line_of_exact_size("big-line-marker", 65537))
         builder.write(self, "capped")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 0)
         self.assertEqual(oversize, 1)
@@ -473,7 +560,7 @@ class CapsBoundaryTests(CodexFixtureCase):
         builder = RolloutBuilder("sess-sized")
         builder.raw_line(codex_line_of_exact_size("big-line-marker", 65537))
         builder.write(self, "sized")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((len(records), child_runs, skipped, oversize), (1, 0, 0, 1))
         outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
         self.assertEqual(outcome.line(), "codex: 1 sessions listed, 1 records skipped on size")
@@ -489,7 +576,7 @@ class CapsBoundaryTests(CodexFixtureCase):
         builder.raw_line(codex_line_of_exact_size("big-line-marker", 65537))
         builder.raw_line("this is not json at all")
         builder.write(self, "mixed")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual((len(records), child_runs), (0, 0))
         self.assertEqual((skipped, oversize), (1, 1))
         outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
@@ -501,7 +588,7 @@ class CapsBoundaryTests(CodexFixtureCase):
         for index in range(1, 46):
             builder.user_message(f"2026-11-25T08:{index:02d}:00Z", f"message-{index:02d}")
         builder.write(self, "forty-five")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         record = records[0]
         self.assertEqual(record.head_text, [f"message-{index:02d}" for index in range(1, 21)])
         self.assertEqual(record.tail_text, [f"message-{index:02d}" for index in range(26, 46)])
@@ -511,7 +598,7 @@ class CapsBoundaryTests(CodexFixtureCase):
 
     def test_message_of_2001_characters_keeps_2000(self):
         RolloutBuilder("sess-long").user_message(iso(INSIDE), "z" * 2001).write(self, "long")
-        records, _, _, _ = self.read()
+        records, _, _, _, _ = self.read()
         self.assertEqual(records[0].head_text, ["z" * 2000])
 
 
@@ -534,7 +621,7 @@ class FailOpenTests(CodexFixtureCase):
         # A file whose first record is not session_meta.
         RolloutBuilder("sess-badfirst", with_meta=False,
                        ).user_message(iso(INSIDE), "also doomed fixture ask").write(self, "badfirst")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-good"])
         self.assertEqual(child_runs, 0)
         self.assertEqual(skipped, 2)
@@ -562,11 +649,13 @@ class FailOpenTests(CodexFixtureCase):
             "payload": "a plain string, not an object",
         })
         builder.write(self, "drift")
-        records, child_runs, skipped, oversize = self.read()
+        records, child_runs, skipped, oversize, not_readable = self.read()
         self.assertEqual([record.session_id for record in records], ["sess-good"])
         self.assertEqual((child_runs, skipped, oversize), (0, 1, 0))
 
-    def test_stray_directory_entry_counts_one_skip_and_other_stores_still_listed(self):
+    def test_stray_directory_entry_counts_one_not_readable_and_other_stores_still_listed(self):
+        # A directory where a rollout file is expected is an environmental
+        # failure: one not-readable session, never the shape phrase.
         stray = self.sessions / "rollout-stray.jsonl"  # a directory, not a rollout file
         stray.mkdir()
         zcode_db = self.tmp / "zcode-fixture.sqlite"
@@ -579,7 +668,7 @@ class FailOpenTests(CodexFixtureCase):
             coverage_lines(self.digest_text()),
             [
                 "zcode: 1 sessions listed",
-                "codex: 1 sessions skipped on unrecognized shape",
+                "codex: 1 sessions not readable",
                 "claude-code: 1 sessions listed",
             ],
         )
@@ -608,10 +697,10 @@ class FailOpenTests(CodexFixtureCase):
             ],
         )
 
-    def test_dangling_symlink_entry_counts_one_skip_with_exit_zero(self):
+    def test_dangling_symlink_entry_counts_one_not_readable_with_exit_zero(self):
         # An entry matching the rollout glob whose own stat fails (a
-        # dangling symlink) is one skipped session, exit 0, and the other
-        # stores are still listed (r2 testing F2).
+        # dangling symlink) is one not-readable session, exit 0, and the
+        # other stores are still listed.
         day_folder = self.sessions / "2026" / "11" / "25"
         day_folder.mkdir(parents=True)
         os.symlink(self.tmp / "no-such-target.jsonl", day_folder / "rollout-dangling.jsonl")
@@ -619,18 +708,191 @@ class FailOpenTests(CodexFixtureCase):
         write_zcode_session(zcode_db, "zc-fix")
         claude_dir = self.tmp / "claude-fixture"
         write_claude_transcript(claude_dir, "proj-fix", "cc-fix")
-        records, child_runs, skipped, oversize = self.read()
-        self.assertEqual((len(records), child_runs, skipped, oversize), (0, 0, 1, 0))
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped, oversize, not_readable),
+                         (0, 0, 0, 0, 1))
         rc, _, _ = run_main(self.digest_argv(zcode_db=zcode_db, claude_dir=claude_dir))
         self.assertEqual(rc, 0)
         self.assertEqual(
             coverage_lines(self.digest_text()),
             [
                 "zcode: 1 sessions listed",
-                "codex: 1 sessions skipped on unrecognized shape",
+                "codex: 1 sessions not readable",
                 "claude-code: 1 sessions listed",
             ],
         )
+
+    def test_oversize_lines_survive_an_environmental_failure(self):
+        # The not-readable catch preserves the oversize box exactly as the
+        # shape catch does: lines counted before the environmental failure
+        # ends the entry still report on the size phrase. A real locked
+        # entry cannot guarantee oversize lines were counted first, so the
+        # failure point is simulated after one counted line.
+        builder = RolloutBuilder("sess-env-oversize")
+        builder.raw_line(codex_line_of_exact_size("big-line-marker", 65537))
+        builder.write(self, "env-oversize")
+
+        def lines_with_oversize_then_locked_entry(path, start, end, oversize_box):
+            oversize_box[0] += 1
+            raise PermissionError("simulated locked entry")
+
+        with mock.patch.object(sd, "_codex_session_record", lines_with_oversize_then_locked_entry):
+            outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+            records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped), (0, 0, 0))
+        self.assertEqual((oversize, not_readable), (1, 1))
+        self.assertIn("1 records skipped on size", outcome.line())
+        self.assertIn("1 sessions not readable", outcome.line())
+        self.assertNotIn("unrecognized shape", outcome.line())
+
+    def test_message_item_without_a_content_list_skips_the_session(self):
+        # A UserMessage item whose content is not a list is an
+        # unrecognized shape: one skipped session, never a crash.
+        builder = RolloutBuilder("sess-nocontent")
+        builder.lines.append({"timestamp": iso(INSIDE), "type": "event_msg",
+                              "payload": {"type": "item_completed",
+                                          "item": {"type": "UserMessage"}}})
+        builder.write(self, "nocontent")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_content_item_without_text_skips_the_session(self):
+        # A content piece carrying no text string is an unrecognized
+        # shape: one skipped session, never a crash.
+        builder = RolloutBuilder("sess-notextpiece")
+        builder.lines.append({"timestamp": iso(INSIDE), "type": "event_msg",
+                              "payload": {"type": "item_completed",
+                                          "item": {"type": "UserMessage",
+                                                   "content": [{"no_text": True}]}}})
+        builder.write(self, "notextpiece")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_rollout_record_that_is_not_an_object_skips_the_session(self):
+        # A line that parses as JSON but is not an object is an
+        # unrecognized shape: one skipped session, never a crash.
+        RolloutBuilder("sess-nonobject").user_message(iso(INSIDE), "doomed fixture ask"
+                                                      ).raw_line("[1, 2]").write(self, "nonobject")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_session_meta_without_an_id_skips_the_session(self):
+        # A session_meta payload without an id is an unrecognized shape:
+        # one skipped session, never a crash.
+        builder = RolloutBuilder("sess-noid")
+        del builder.lines[0]["payload"]["id"]
+        builder.write(self, "no-id")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_item_completed_without_an_item_skips_the_session(self):
+        # An item_completed event whose payload carries no item object is
+        # an unrecognized shape: one skipped session, never a crash.
+        builder = RolloutBuilder("sess-noitem")
+        builder.lines.append({"timestamp": iso(INSIDE), "type": "event_msg",
+                              "payload": {"type": "item_completed"}})
+        builder.write(self, "noitem")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_command_execution_without_a_command_skips_the_session(self):
+        # A CommandExecution item carrying no command string is an
+        # unrecognized shape: one skipped session, never a crash.
+        builder = RolloutBuilder("sess-nocmd")
+        builder.lines.append({"timestamp": iso(INSIDE), "type": "event_msg",
+                              "payload": {"type": "item_completed",
+                                          "item": {"type": "CommandExecution"}}})
+        builder.write(self, "nocmd")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_empty_rollout_file_skips_the_session(self):
+        # A rollout file with no records at all has no session_meta: one
+        # skipped session, never a crash.
+        RolloutBuilder("sess-empty", with_meta=False).write(self, "empty")
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, oversize, not_readable), (0, 0, 0, 0))
+        self.assertEqual(skipped, 1)
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+
+class BoundedRetentionWitnessTests(CodexFixtureCase):
+    """Tracemalloc peak witnesses for the bounded codex reader.
+
+    Mirrors the ZCode giant-witness pattern: the digest run is in-process
+    under tracemalloc and the traced peak itself is the discriminator,
+    never the memory guard (python_guidelines 21). Between them the two
+    runs pin both halves of the boundedness property the running-extremes
+    fix landed: the chain trims while it accumulates, and the timestamp
+    extremes stay two scalars however many records a session carries.
+    """
+
+    def test_giant_rollout_peaks_under_the_chain_bound(self):
+        # The chain accumulation regression: a whole-session list of uncut
+        # 48,000 character messages peaks at 96.6 MiB traced at this size,
+        # while the fixed reader cuts on arrival and stays about 14x under
+        # the bound. The exact cap_messages windows still
+        # hold on the giant chain.
+        write_witness_rollout(self, "giant", [rollout_meta_line("sess-giant")],
+                              giant_event_line, GIANT_MESSAGES)
+        tracemalloc.start()
+        try:
+            rc, _, _ = run_main(self.digest_argv())
+            traced_peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(rc, 0)
+        self.assertLess(traced_peak, GIANT_PEAK_BOUND)
+        self.assertIn("codex: 1 sessions listed", self.digest_text())
+        records = [json.loads(line) for line in (
+            self.tmp / "out" / "session-rem" / "2026-11-25" / "records.jsonl"
+        ).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(record["turn_count"], GIANT_MESSAGES // 5)
+        self.assertEqual(record["head_text"],
+                         [giant_text(index)[:sd.MESSAGE_CHARS] for index in range(1, 21)])
+        self.assertEqual(
+            record["tail_text"],
+            [giant_text(index)[:sd.MESSAGE_CHARS]
+             for index in range(GIANT_MESSAGES - 19, GIANT_MESSAGES + 1)])
+
+    def test_many_record_rollout_peaks_under_the_moments_bound(self):
+        # The O(1) moments regression: an unbounded moments list (the
+        # pre-running-extremes shape) peaks at 5.5 MiB traced at 100,000
+        # timestamp-only records, while the fixed running extremes keep
+        # one scalar pair. The thin records carry no message text, so this
+        # witness discriminates the moments shape alone.
+        write_witness_rollout(self, "thin", [rollout_meta_line("sess-thin")],
+                              thin_note_line, THIN_RECORDS)
+        tracemalloc.start()
+        try:
+            rc, _, _ = run_main(self.digest_argv())
+            traced_peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(rc, 0)
+        self.assertLess(traced_peak, THIN_PEAK_BOUND)
+        self.assertIn("codex: 1 sessions listed", self.digest_text())
 
 
 class AdapterRegistryTests(CodexFixtureCase):

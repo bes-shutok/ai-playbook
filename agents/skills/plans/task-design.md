@@ -19,7 +19,7 @@ Plan tasks MUST be ordered so that failing tests come before implementation:
 2. **GREEN tasks after**; implement the minimal code to pass
 3. **Refactor tasks last**; DDD extraction, naming, cleanup
 
-Never place implementation tasks before their corresponding test tasks. Group related RED/GREEN pairs when tests and implementation are tightly coupled.
+Never place implementation tasks before their corresponding test tasks. Group related RED/GREEN pairs when tests and implementation are tightly coupled. In a stack plan (`plan-stack`), RED and GREEN are checklist items inside one task, never separate tasks or pull requests.
 Order tasks so earlier tasks establish prerequisites for later ones in the same phase. This applies when a phase plan contains multiple code changes. For example, order retry semantics before activating new traffic paths.
 
 **Pure-refactoring tasks (no new behavior):** use concise `- [ ]` action items instead of RED→GREEN cycles. However, the refactor can risk breaking unstated invariants (ordering, error attribution, mutable side effects, pre-condition checks). In that case add characterization test items in `given/expects` format. These run GREEN before the refactor and must remain GREEN after. Write them as `- [ ] Run → expect GREEN (characterization: captures existing behaviour before refactor)`, not RED→GREEN. Reference existing tests by class and method name where they cover the invariant. Add a new test only for invariants with no existing coverage.

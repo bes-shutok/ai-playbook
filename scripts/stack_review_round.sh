@@ -153,7 +153,12 @@ Subcommands:
       position among the edited names) plus its chain descendants in chain
       order. The chain is the stack's ordered branch chain, lowest-first, as
       recorded in the stack run record.
-  restack --old-tip <sha> --new-tip <sha> [--chain <d1,d2,...>]
+  restack --old-tip <sha> --new-tip <sha> --base <branch>:<sha>
+            [--base <branch>:<sha> ...] [--chain <d1,d2,...>]
+      One recorded base per descendant is required; the bases and the
+      chain order are preflighted before any backup or rewrite, a dirty
+      starting index/worktree refuses, and a restoration failure names
+      the failed path and is a tool error.
       Restack the descendants of the amended branch in chain order, wrapping
       Method C: one backup ref per descendant tip
       (refs/stack-review-backup/<branch>) before any rewrite, then per
@@ -339,21 +344,72 @@ cmd_affected() {
 # restack
 # ---------------------------------------------------------------------------
 restore_chain_from_backups() {
-  local d b_sha
+  # Restores every rewritten branch ref from its backup, then restores the
+  # caller's checkout: the original checkout target (symbolic branch or
+  # detached HEAD) and the checked-out index/worktree. Any restoration
+  # failure names the failed path and sets RESTORE_FAILED, which the caller
+  # reports as tool_error; partial restoration still happens for every
+  # branch whose backup is restorable.
+  local d b_sha failed_path=""
+  RESTORE_FAILED=0
   for d in ${CHAIN_ARR[@]+"${CHAIN_ARR[@]}"}; do
     b_sha="$(git rev-parse --verify --quiet "refs/stack-review-backup/${d}")" || true
     if [[ -n "$b_sha" ]]; then
       if git update-ref "refs/heads/${d}" "$b_sha"; then
         echo "${PROG}: restack: restored ${d} from refs/stack-review-backup/${d}"
       else
-        echo "${PROG}: restack: WARNING: restore failed for ${d}; re-derive from refs/stack-review-backup/${d}"
+        echo "${PROG}: restack: restore failed for refs/heads/${d}; the failed path is named: refs/stack-review-backup/${d}"
+        RESTORE_FAILED=1
+        failed_path="refs/heads/${d}"
       fi
     fi
   done
+  if [[ "${#CHAIN_ARR[@]}" -gt 0 ]]; then
+    local last="${CHAIN_ARR[$(( ${#CHAIN_ARR[@]} - 1 ))]}"
+    # Reset --hard first: the ref moves above may have left staged changes in
+    # the index/worktree of whatever is checked out, and switching branches
+    # with a dirty index can fail.
+    if git reset --hard; then
+      echo "${PROG}: restack: checked-out index/worktree reset before the checkout restore"
+    else
+      echo "${PROG}: restack: restore failed for the checked-out index/worktree reset"
+      RESTORE_FAILED=1
+      failed_path="index/worktree reset"
+    fi
+    if git checkout --quiet "$last"; then
+      echo "${PROG}: restack: checkout restored to ${last}"
+    else
+      echo "${PROG}: restack: restore failed for the checkout target ${last}"
+      RESTORE_FAILED=1
+      failed_path="checkout target ${last}"
+    fi
+  fi
+  if [[ "$orig_target_mode" == "branch" ]]; then
+    if git checkout --quiet "$orig_target"; then
+      echo "${PROG}: restack: caller's checkout target restored: ${orig_target}"
+    else
+      echo "${PROG}: restack: restore failed for the caller's checkout target ${orig_target}"
+      RESTORE_FAILED=1
+      failed_path="checkout target ${orig_target}"
+    fi
+  elif [[ "$orig_target_mode" == "detached" ]]; then
+    if git checkout --quiet --detach "$orig_target"; then
+      echo "${PROG}: restack: caller's detached checkout restored: ${orig_target}"
+    else
+      echo "${PROG}: restack: restore failed for the caller's detached checkout ${orig_target}"
+      RESTORE_FAILED=1
+      failed_path="detached checkout ${orig_target}"
+    fi
+  fi
+  RESTORE_FAILED_PATH="$failed_path"
 }
 
 cmd_restack() {
   local old_tip_arg="" new_tip_arg="" chain_present=0 chain_arg=""
+  local base_args_present=0
+  BASE_BASE_ARGS=()
+  BASE_BRANCH_ARR=()
+  BASE_SHA_ARR=()
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --old-tip)
@@ -365,12 +421,32 @@ cmd_restack() {
       --chain)
         need_flag_value --chain $# "${2:-}"
         chain_present=1; chain_arg="$2"; shift 2 ;;
+      --base)
+        need_flag_value --base $# "${2:-}"
+        base_args_present=1; BASE_BASE_ARGS+=("$2"); shift 2 ;;
       *)
         echo "${PROG}: restack: unknown argument: $1" >&2
         finish tool_error 3 ;;
     esac
   done
   require_git_repo
+
+  # The clean-starting-tree refusal: a dirty index or worktree refuses before
+  # any mutation, preserving the caller's changes.
+  if [[ -n "$(git status --porcelain)" ]]; then
+    echo "${PROG}: restack: the starting index or worktree is dirty; refusing before any mutation (the caller's changes are preserved)"
+    finish fail 1
+  fi
+
+  # Capture the caller's checkout target before any work: a symbolic branch
+  # or a detached HEAD.
+  orig_target="$(git symbolic-ref --quiet --short HEAD || true)"
+  if [[ -n "$orig_target" ]]; then
+    orig_target_mode="branch"
+  else
+    orig_target_mode="detached"
+    orig_target="$(git rev-parse HEAD)"
+  fi
 
   # The old tip gates everything: refuse before any rebase when missing or
   # unresolvable, naming the old tip.
@@ -419,6 +495,49 @@ cmd_restack() {
     finish pass 0
   fi
 
+  # One current recorded-base input for each descendant: parse the --base
+  # pairs (branch:sha) into parallel arrays and require exactly one per
+  # descendant, no unknown branches.
+  local base_pair bb_name bb_sha
+  if [[ "$base_args_present" -eq 1 ]]; then
+    for base_pair in ${BASE_BASE_ARGS[@]+"${BASE_BASE_ARGS[@]}"}; do
+      bb_name="${base_pair%%:*}"
+      bb_sha="${base_pair#*:}"
+      BASE_BRANCH_ARR+=("$bb_name")
+      BASE_SHA_ARR+=("$bb_sha")
+    done
+  fi
+  local d
+  for d in ${CHAIN_ARR[@]+"${CHAIN_ARR[@]}"}; do
+    local found=0
+    local bi
+    for bi in ${BASE_BRANCH_ARR[@]+"${!BASE_BRANCH_ARR[@]}"}; do
+      if [[ "${BASE_BRANCH_ARR[$bi]}" == "$d" ]]; then
+        found=1
+        break
+      fi
+    done
+    if [[ "$found" -ne 1 ]]; then
+      echo "${PROG}: restack: no recorded base input for descendant ${d} (--base ${d}:<sha> is required for each descendant); refusing before any backup"
+      finish tool_error 3
+    fi
+  done
+  local bi
+  for bi in ${BASE_BRANCH_ARR[@]+"${!BASE_BRANCH_ARR[@]}"}; do
+    local known=0
+    local d
+    for d in ${CHAIN_ARR[@]+"${CHAIN_ARR[@]}"}; do
+      if [[ "${BASE_BRANCH_ARR[$bi]}" == "$d" ]]; then
+        known=1
+        break
+      fi
+    done
+    if [[ "$known" -ne 1 ]]; then
+      echo "${PROG}: restack: recorded base input for unknown branch ${BASE_BRANCH_ARR[$bi]}; refusing"
+      finish tool_error 3
+    fi
+  done
+
   # Every descendant must resolve before anything is rewritten.
   local d d_tip
   for d in ${CHAIN_ARR[@]+"${CHAIN_ARR[@]}"}; do
@@ -427,6 +546,64 @@ cmd_restack() {
       echo "${PROG}: restack: descendant branch does not resolve: ${d}; refusing before any rewrite"
       finish tool_error 3
     fi
+  done
+
+  # Recorded-base preflight, BEFORE any backup reference: each descendant's
+  # recorded base must resolve and match the chain's recorded lineage.
+  # (a) the amended branch's old tip must equal the first descendant's
+  # recorded base: an old tip that is merely an ancestor (not the recorded
+  # base) refuses here, before any backup.
+  local d1_base=""
+  local bi
+  for bi in ${BASE_BRANCH_ARR[@]+"${!BASE_BRANCH_ARR[@]}"}; do
+    if [[ "${BASE_BRANCH_ARR[$bi]}" == "${CHAIN_ARR[0]}" ]]; then
+      d1_base="${BASE_SHA_ARR[$bi]}"
+      break
+    fi
+  done
+  if [[ -z "$d1_base" ]]; then
+    echo "${PROG}: restack: no recorded base for ${CHAIN_ARR[0]}; refusing before any backup"
+    finish tool_error 3
+  fi
+  if ! git rev-parse --verify --quiet "${d1_base}^{commit}" >/dev/null; then
+    echo "${PROG}: restack: the recorded base of ${CHAIN_ARR[0]} does not resolve to a commit: ${d1_base}; refusing before any backup"
+    finish tool_error 3
+  fi
+  if [[ "$old_tip" != "$d1_base" ]]; then
+    echo "${PROG}: restack: the recorded old tip ${old_tip} is not the recorded base of ${CHAIN_ARR[0]} (${d1_base}); refusing before any backup"
+    finish fail 1
+  fi
+  if ! git merge-base --is-ancestor "$d1_base" "refs/heads/${CHAIN_ARR[0]}"; then
+    echo "${PROG}: restack: the recorded base of ${CHAIN_ARR[0]} (${d1_base}) is not an ancestor of its tip; refusing before any backup"
+    finish fail 1
+  fi
+  # (b) the chain-order witness: each later descendant's recorded base must
+  # equal the previous descendant's pre-restack tip. A wrong chain order
+  # breaks this equality and refuses before any backup.
+  local i prev_tip
+  prev_tip="$(git rev-parse --verify "refs/heads/${CHAIN_ARR[0]}")"
+  for ((i = 1; i < ${#CHAIN_ARR[@]}; i++)); do
+    local di_base=""
+    local bi
+    for bi in ${BASE_BRANCH_ARR[@]+"${!BASE_BRANCH_ARR[@]}"}; do
+      if [[ "${BASE_BRANCH_ARR[$bi]}" == "${CHAIN_ARR[$i]}" ]]; then
+        di_base="${BASE_SHA_ARR[$bi]}"
+        break
+      fi
+    done
+    if [[ -z "$di_base" ]] || ! git rev-parse --verify --quiet "${di_base}^{commit}" >/dev/null; then
+      echo "${PROG}: restack: the recorded base of ${CHAIN_ARR[$i]} does not resolve: ${di_base}; refusing before any backup"
+      finish tool_error 3
+    fi
+    if [[ "$di_base" != "$prev_tip" ]]; then
+      echo "${PROG}: restack: wrong chain order: the recorded base of ${CHAIN_ARR[$i]} (${di_base}) is not ${CHAIN_ARR[$((i - 1))]}'s pre-restack tip (${prev_tip}); refusing before any backup"
+      finish fail 1
+    fi
+    if ! git merge-base --is-ancestor "$di_base" "refs/heads/${CHAIN_ARR[$i]}"; then
+      echo "${PROG}: restack: the recorded base of ${CHAIN_ARR[$i]} (${di_base}) is not an ancestor of its tip; refusing before any backup"
+      finish fail 1
+    fi
+    prev_tip="$(git rev-parse --verify "refs/heads/${CHAIN_ARR[$i]}")"
   done
 
   # Backup refs for every rewritten tip BEFORE any rewrite (Method C Phase 0
@@ -439,8 +616,9 @@ cmd_restack() {
 
   # Per-link replay in chain order. For link 0 the predecessor is the
   # amended branch (its recorded new tip and old tip); for link i the
-  # predecessor is chain[i-1] (its tip after its own link, and its pre-restack
-  # backup as the old boundary).
+  # predecessor is chain[i-1]: its tip after its own link is the replay
+  # target and the descendant's recorded base (preflighted above) is the old
+  # boundary.
   local i pred_old pred_new backup_sha count_old count_new
   for i in ${CHAIN_ARR[@]+"${!CHAIN_ARR[@]}"}; do
     d="${CHAIN_ARR[$i]}"
@@ -448,8 +626,14 @@ cmd_restack() {
       pred_old="$old_tip"
       pred_new="$new_tip"
     else
-      pred_old="$(git rev-parse --verify "refs/stack-review-backup/${CHAIN_ARR[$((i - 1))]}")"
       pred_new="$(git rev-parse --verify "refs/heads/${CHAIN_ARR[$((i - 1))]}")"
+      local bi
+      for bi in ${BASE_BRANCH_ARR[@]+"${!BASE_BRANCH_ARR[@]}"}; do
+        if [[ "${BASE_BRANCH_ARR[$bi]}" == "$d" ]]; then
+          pred_old="${BASE_SHA_ARR[$bi]}"
+          break
+        fi
+      done
     fi
     backup_sha="$(git rev-parse --verify "refs/stack-review-backup/${d}")"
 
@@ -460,20 +644,20 @@ cmd_restack() {
       echo "${PROG}: restack: safety witness failed: recorded old tip ${pred_old} is not an ancestor of ${d} at $(git rev-parse "refs/heads/${d}"); refusing before replaying ${d}"
       echo "${PROG}: restack: restoring rewritten branches from backups"
       restore_chain_from_backups
-      finish fail 1
+      finish_with_restore_status fail 1
     fi
 
     if ! git checkout --quiet "$d"; then
       echo "${PROG}: restack: checkout failed for ${d}; restoring rewritten branches from backups"
       restore_chain_from_backups
-      finish tool_error 3
+      finish_with_restore_status tool_error 3
     fi
 
     if ! git rebase --onto "$pred_new" "$pred_old" "$d"; then
       echo "${PROG}: restack: rebase failed for ${d} (conflict or rejection); aborting and restoring from backups"
       git rebase --abort >/dev/null 2>&1 || true
       restore_chain_from_backups
-      finish fail 1
+      finish_with_restore_status fail 1
     fi
 
     # Parentage verification: the descendant sits on the predecessor's new
@@ -482,14 +666,14 @@ cmd_restack() {
     if ! git merge-base --is-ancestor "$pred_new" "refs/heads/${d}"; then
       echo "${PROG}: restack: parentage verification failed for ${d}: predecessor tip ${pred_new} is not an ancestor of the replayed ${d}; restoring from backups"
       restore_chain_from_backups
-      finish fail 1
+      finish_with_restore_status fail 1
     fi
     count_old="$(git rev-list --count "${pred_old}..${backup_sha}")"
     count_new="$(git rev-list --count "${pred_new}..refs/heads/${d}")"
     if [[ "$count_old" != "$count_new" ]]; then
       echo "${PROG}: restack: parentage verification failed for ${d}: commit count changed across the replay (before ${count_old}, after ${count_new}); restoring from backups"
       restore_chain_from_backups
-      finish fail 1
+      finish_with_restore_status fail 1
     fi
     echo "${PROG}: restack: link ${d}: replayed ${count_new} commit(s) onto ${pred_new}; parentage verified"
   done
@@ -497,6 +681,17 @@ cmd_restack() {
   echo "${PROG}: restack: chain restacked in order ($(join_args ${CHAIN_ARR[@]+"${CHAIN_ARR[@]}"}))"
   echo "${PROG}: restack: backup refs kept for caller verification: refs/stack-review-backup/<branch>"
   finish pass 0
+}
+
+finish_with_restore_status() {
+  # A restoration failure outranks the flow outcome: the failed path is
+  # named and the outcome is tool_error, whatever the replay produced.
+  local outcome="$1" code="$2"
+  if [[ "$RESTORE_FAILED" -eq 1 ]]; then
+    echo "${PROG}: restack: restoration itself failed${RESTORE_FAILED_PATH:+; the failed path is named: $RESTORE_FAILED_PATH}"
+    finish tool_error 3
+  fi
+  finish "$outcome" "$code"
 }
 
 # ---------------------------------------------------------------------------
