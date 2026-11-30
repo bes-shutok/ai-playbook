@@ -5,7 +5,7 @@ Load this file only when you write a question for the operator. The ask conditio
 
 ## Question file
 
-Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered.
+Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered; a Gate-scope plan relying on a standing answered file under `docs/history/questions/answered/` also appends its plan path to `for:` (pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`).
 
 Front matter:
 
@@ -33,8 +33,9 @@ answer: ""
 - its `answer:` holds a quoted statement that is not empty and is not a placeholder (`""`, `~`,
   `null`, `none`, `TBD`, `TODO`, `n/a`).
 
-Only the operator's own words fill `answer:` (see `SKILL.md`). An agent that asked in chat copies
-the operator's reply into the file, quoted.
+Only the operator's own words fill `answer:` (see `SKILL.md`). In an interactive session, the agent
+copies the operator's chat reply (or authorizing chat ask, when it settles the decision without a
+separate question) into the file, quoted. An unattended run never fills `answer:`.
 
 ## Question standard
 

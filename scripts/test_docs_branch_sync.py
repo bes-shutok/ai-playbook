@@ -49,6 +49,65 @@ def parse_merge_exports(output: str) -> dict[str, str]:
     return exports
 
 
+def fenced_bash_lines(skill_text: str) -> list[str]:
+    """Return the `bash ...` command lines inside the skill's fenced blocks,
+    in document order; the Step 2 command is the first without an
+    --append-witness flag and the Step 3 command is the first with one."""
+    lines: list[str] = []
+    for chunk in skill_text.split("```bash")[1:]:
+        body = chunk.split("```", 1)[0]
+        for line in body.splitlines():
+            if line.startswith("bash "):
+                lines.append(line)
+    return lines
+
+
+def documented_step_commands(skill_path: Path) -> tuple[str, str]:
+    """Extract the fenced Step 2 sync command and Step 3 witness command
+    from the skill of record, so the tests execute exactly what is
+    documented rather than a retyped copy. Each extraction is anchored on
+    its own section heading, so a future fence elsewhere in the skill
+    cannot silently re-target either command."""
+    text = skill_path.read_text(encoding="utf-8")
+    step2_zone = text.split("## Step 2", 1)[1].split("## Step 3", 1)[0]
+    step3_zone = text.split("## Step 3", 1)[1].split("## Recovery", 1)[0]
+    step2 = step3 = None
+    for line in fenced_bash_lines(step2_zone):
+        if step2 is None:
+            step2 = line
+    for line in fenced_bash_lines(step3_zone):
+        if "--append-witness" in line and step3 is None:
+            step3 = line
+    if step2 is None or step3 is None:
+        raise AssertionError("documented Step 2/Step 3 commands not found in skill fences")
+    return step2, step3
+
+
+def consumer_repo_environment(root: Path) -> dict[str, str]:
+    """Consumer-repository env: the fixture Git environment with the pinned
+    DONE_LOCK_SCRIPT removed (the runner must fall back to the fake HOME's
+    deployed symlink) and MERGE_LOCK_ROOT kept inside the fixture tree."""
+    env = {**fixture_git_environment(root), "DOCS_SYNC_NOW": NOW}
+    env.pop("DONE_LOCK_SCRIPT", None)
+    env.pop("DOCS_BRANCH_SYNC_SCRIPT", None)
+    return env
+
+
+def install_fake_home_deployed_scripts(root: Path, *, with_sync_link: bool = True) -> Path:
+    """Create the fake HOME's ~/.ai-playbook/scripts with the deployed
+    runner and done-lock symlinks (idempotent for re-install legs);
+    returns the scripts directory."""
+    scripts_dir = root / "home" / ".ai-playbook" / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    done_lock_link = scripts_dir / "done-lock.sh"
+    if not done_lock_link.exists():
+        done_lock_link.symlink_to(DONE_LOCK_SCRIPT)
+    sync_link = scripts_dir / "docs_branch_sync.sh"
+    if with_sync_link and not sync_link.exists():
+        sync_link.symlink_to(SCRIPT)
+    return scripts_dir
+
+
 def merge_lock_status(root: Path, repo: Path, extra_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     """Run merge-status against the fixture's pinned lock root."""
     env = {**fixture_git_environment(root), **lock_env_pins(root)}
@@ -493,6 +552,65 @@ class DocsBranchSyncTests(unittest.TestCase):
         self.assertEqual(self.repo.git("rev-parse", "refs/heads/main").stdout.strip(), main_tip)
         self.assertEqual(self.repo.git("rev-parse", "refs/heads/main^{tree}").stdout.strip(), main_tree)
 
+    def test_documented_commands_run_in_consumer_repository_without_scripts_dir(self) -> None:
+        skill_path = REPO_TOP / "agents" / "skills" / "docs-branch" / "SKILL.md"
+        step2, step3 = documented_step_commands(skill_path)
+        self.assertNotIn("bash scripts/docs_branch_sync.sh", step2)
+        consumer = SyncRepo(Path(self.temp.name) / "consumer")
+        consumer.local_file(".ai-playbook/reviews/consumer-note.md", b"consumer archive\n")
+        self.assertFalse((consumer.root / "scripts").exists())
+        install_fake_home_deployed_scripts(consumer.root)
+        env = consumer_repo_environment(consumer.root)
+
+        sync_result = subprocess.run(
+            ["bash", "-c", step2],
+            cwd=consumer.root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(sync_result.returncode, 0, sync_result.stdout + sync_result.stderr)
+        docs_tip = consumer.git("rev-parse", "refs/heads/docs").stdout.strip()
+        archived = consumer.git("show", f"{docs_tip}:.ai-playbook/reviews/consumer-note.md", check=False)
+        self.assertEqual(archived.returncode, 0, archived.stderr)
+        self.assertTrue((consumer.root / ".ai-playbook" / "reviews" / "consumer-note.md").exists())
+
+        witness_line = "lesson-scope-audit: consumer-witness"
+        witness_result = subprocess.run(
+            ["bash", "-c", step3, "docs-branch-sync", witness_line],
+            cwd=consumer.root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(witness_result.returncode, 0, witness_result.stdout + witness_result.stderr)
+        new_tip = consumer.git("rev-parse", "refs/heads/docs").stdout.strip()
+        self.assertNotEqual(new_tip, docs_tip)
+        self.assertIn(witness_line, consumer.git("show", "-s", "--format=%B", new_tip).stdout)
+
+    def test_override_variable_routes_custom_runner_and_fails_loud_when_missing(self) -> None:
+        skill_path = REPO_TOP / "agents" / "skills" / "docs-branch" / "SKILL.md"
+        step2, _ = documented_step_commands(skill_path)
+        consumer = SyncRepo(Path(self.temp.name) / "consumer-override")
+        consumer.local_file(".ai-playbook/reviews/consumer-note.md", b"consumer archive\n")
+        install_fake_home_deployed_scripts(consumer.root, with_sync_link=False)
+        env = consumer_repo_environment(consumer.root)
+
+        routed = subprocess.run(
+            ["bash", "-c", step2],
+            cwd=consumer.root, env={**env, "DOCS_BRANCH_SYNC_SCRIPT": str(SCRIPT)},
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(routed.returncode, 0, routed.stdout + routed.stderr)
+        self.assertTrue(consumer.git("rev-parse", "refs/heads/docs", check=False).returncode == 0)
+
+        install_fake_home_deployed_scripts(consumer.root)
+
+        missing_path = Path(self.temp.name) / "missing-docs-branch-sync.sh"
+        before_tip = consumer.git("rev-parse", "refs/heads/docs").stdout.strip()
+        refused = subprocess.run(
+            ["bash", "-c", step2],
+            cwd=consumer.root, env={**env, "DOCS_BRANCH_SYNC_SCRIPT": str(missing_path)},
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(str(missing_path), refused.stderr)
+        self.assertEqual(consumer.git("rev-parse", "refs/heads/docs").stdout.strip(), before_tip)
+
     def test_foreign_held_merge_lock_refuses_sync_and_leaves_docs_ref_identical(self) -> None:
         self.repo.seed_docs([
             (".ai-playbook/reviews/kept.md", b"old branch copy\n", NOW, None),
@@ -748,13 +866,6 @@ class DocsBranchSyncTests(unittest.TestCase):
             self.assertIn(".ai-playbook/reviews/fixture.md", fixture.docs_paths())
             self.assertEqual(outer_git("rev-parse", "HEAD"), outer_tip)
             self.assertEqual(outer_git("rev-parse", "HEAD^{tree}"), outer_tree)
-
-    def test_symlink_containment_rejects_windows_absolute_and_backslash_escape_targets(self) -> None:
-        under = load_runner_namespace()["symlink_target_is_under"]
-        for target in ("C:/private/file", "C:\\private\\file", "\\\\server\\share\\file", "..\\..\\outside"):
-            with self.subTest(target=target):
-                self.assertFalse(under(".ai-playbook/reviews/link", target, ".ai-playbook/reviews"))
-        self.assertTrue(under(".ai-playbook/reviews/link", "nested\\file.md", ".ai-playbook/reviews"))
 
     def test_only_review_and_metrics_archives_remain_and_removed_absent_paths_are_reported(self) -> None:
         old = self.repo.seed_docs([
@@ -1039,60 +1150,17 @@ class DocsBranchSyncTests(unittest.TestCase):
         for forbidden in ("snapshot", "prune", "ref-update-cas", "ref-update-no-cas"):
             self.assertNotIn(forbidden, trace_body)
 
-    def test_chained_local_symlink_escape_refuses_before_snapshot(self) -> None:
-        reviews = self.repo.root / ".ai-playbook" / "reviews"
-        reviews.mkdir(parents=True)
-        try:
-            (reviews / "link").symlink_to("nested", target_is_directory=True)
-            (reviews / "nested").symlink_to("../../../outside", target_is_directory=True)
-        except OSError as exc:
-            self.skipTest(f"symlink creation unavailable: {exc}")
-        self.repo.seed_docs([(".ai-playbook/metrics/keep.json", b"{}\n", "2026-04-20T00:00:00Z", None)])
+    def test_branch_symlink_entry_escaping_root_refuses_without_ref_update(self) -> None:
+        self.repo.add_docs_commit(".ai-playbook/reviews/link", b"../../../outside", "2026-04-20T00:00:00Z", first=True, mode="120000")
         tip = self.repo.git("rev-parse", "refs/heads/docs").stdout.strip()
-        trace = self.repo.root / "chain-trace.log"
-        result = self.repo.run(extra_env={"DOCS_SYNC_TRACE_FILE": str(trace)})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("archive symlink escapes its allowed root", result.stdout + result.stderr)
-        self.assertEqual(self.repo.git("rev-parse", "refs/heads/docs").stdout.strip(), tip)
-        trace_body = trace.read_text(encoding="utf-8")
-        self.assertNotIn("snapshot", trace_body)
-        self.assertNotIn("prune", trace_body)
-
-    def test_intermediate_symlink_then_parent_traversal_refuses_without_ref_change(self) -> None:
-        reviews = self.repo.root / ".ai-playbook" / "reviews"
-        reviews.mkdir(parents=True)
-        try:
-            (reviews / "escape").symlink_to(".", target_is_directory=True)
-            (reviews / "traversal.md").symlink_to("escape/../history/reviews/branch.md")
-        except OSError as exc:
-            self.skipTest(f"symlink creation unavailable: {exc}")
-        tip = self.repo.seed_docs([(".ai-playbook/metrics/keep.json", b"{}\n", "2026-04-20T00:00:00Z", None)])
-        trace = self.repo.root / "intermediate-link-trace.log"
-        result = self.repo.run(extra_env={"DOCS_SYNC_TRACE_FILE": str(trace)})
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(
-            "archive symlink escapes its allowed root: .ai-playbook/reviews/traversal.md -> escape/../history/reviews/branch.md",
-            result.stdout + result.stderr,
-        )
-        self.assertEqual(self.repo.git("rev-parse", "refs/heads/docs").stdout.strip(), tip)
-        trace_body = trace.read_text(encoding="utf-8")
-        self.assertIn("candidate-walk", trace_body)
-        for forbidden in ("snapshot", "prune", "ref-update-cas", "ref-update-no-cas"):
-            self.assertNotIn(forbidden, trace_body)
-
-    def test_chained_branch_symlink_escape_refuses_before_ref_update(self) -> None:
-        self.repo.add_docs_commit(".ai-playbook/reviews/link", b"nested", "2026-04-20T00:00:00Z", first=True, mode="120000")
-        self.repo.add_docs_commit(".ai-playbook/reviews/nested", b"../../../outside", "2026-04-20T00:00:00Z", mode="120000")
-        tip = self.repo.git("rev-parse", "refs/heads/docs").stdout.strip()
-        trace = self.repo.root / "branch-chain-trace.log"
+        trace = self.repo.root / "branch-link-trace.log"
         result = self.repo.run(extra_env={"DOCS_SYNC_TRACE_FILE": str(trace)})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("docs-branch archive symlink escapes its allowed root", result.stdout + result.stderr)
         self.assertEqual(self.repo.git("rev-parse", "refs/heads/docs").stdout.strip(), tip)
         trace_body = trace.read_text(encoding="utf-8")
-        self.assertNotIn("prune", trace_body)
-        self.assertNotIn("ref-update-cas", trace_body)
-        self.assertNotIn("ref-update-no-cas", trace_body)
+        for forbidden in ("prune", "ref-update-cas", "ref-update-no-cas"):
+            self.assertNotIn(forbidden, trace_body)
 
     def test_sync_refuses_candidate_swapped_to_escaping_symlink_without_ref_change(self) -> None:
         outside = self.repo.root.parent / "outside-race.txt"

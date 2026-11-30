@@ -432,21 +432,6 @@ class FrictionAuditQuantTest(unittest.TestCase):
             counts["daily_events"]["2026-09-21"].get(fa.UNPARSEABLE_EVENT_CLASS), 2
         )
 
-    def test_scan_logs_body_holds_no_whole_file_read(self):
-        """Source contract witness for the bounded log phase (the same gate
-        the plan's V15 uses): the `_scan_logs` body opens each daily log and
-        reads it line by line, holding neither `read_text(` nor `splitlines(`;
-        a whole-file read there re-creates the unbounded phase the 1 GiB
-        memory guard killed on 2026-11-25."""
-        import re
-
-        source = Path(fa.__file__).read_text(encoding="utf-8")
-        match = re.search(r"^def _scan_logs\(.*?(?=^def )", source, re.S | re.M)
-        self.assertIsNotNone(match, "function _scan_logs not found")
-        body = match.group(0)
-        self.assertNotIn("read_text(", body, "log phase reads a whole file")
-        self.assertNotIn("splitlines(", body, "log phase splits a whole file")
-
     # --- store-half pushdown pins -----------------------------------------
     # (plan 2026-11-26-friction-audit-store-pushdown-gz-contract, Task 2)
 

@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+import difflib
+import unittest.mock
 
 SCRIPT_PATH = Path(__file__).resolve().parent / "check_lesson_scope.py"
 
@@ -542,3 +544,188 @@ class CheckLessonScopeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FocusModeTest(unittest.TestCase):
+    """The focused cross-corpus duplicate check (the
+    lesson-scope-gate-quadratic-runtime plan): --focus corpus:<line> /
+    --focus master:<line> selectors, quick_ratio prefilter, and the
+    dispatch-moment behaviors Done and Learn consume."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+        self.corpus = self.dir / "development_lessons.md"
+        self.master = self.dir / "company-guidelines.md"
+
+    def _write(self, path: Path, text: str) -> Path:
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _full_corpus(self) -> str:
+        # Line map: 1 "# Project lessons", 3 the duplicated RULE_A lesson,
+        # 7 a clean RULE_B lesson, 11 the tail lesson.
+        return (
+            "# Project lessons\n\n"
+            "## 12. Keep rollout PR titles in sync\n\n"
+            f"{RULE_A}\n\n"
+            "## 13. File database migration plans\n\n"
+            f"{RULE_B}\n\n"
+            "## 14. Keep the audit tail\n\n"
+            f"{TAIL}\n"
+        )
+
+    def test_full_mode_regression_witness(self) -> None:
+        # The regression witness: the no-selector two-path invocation keeps
+        # its full-corpus reports and exit status (green before the focus
+        # implementation landed; re-run here at the same bytes).
+        self._write(self.corpus, self._full_corpus())
+        self._write(
+            self.master,
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+        )
+        code, out, _err = _run(str(self.corpus), str(self.master))
+        self.assertEqual(code, 1)
+        self.assertIn("DUPLICATE:", out)
+        self.assertIn("development_lessons.md:3", out)
+        self.assertIn("company-guidelines.md:3", out)
+
+    def test_focus_corpus_selector_matches_full_mode_subset(self) -> None:
+        self._write(self.corpus, self._full_corpus())
+        self._write(
+            self.master,
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+        )
+        code, out, _err = _run(str(self.corpus), str(self.master), "--focus", "corpus:3")
+        self.assertEqual(code, 1)
+        # The report is identical to the full-mode report line for the
+        # selected block: original paths and heading lines preserved.
+        self.assertIn("DUPLICATE:", out)
+        self.assertIn("development_lessons.md:3", out)
+        self.assertIn("company-guidelines.md:3", out)
+        # The clean block (line 7) produced no extra comparison output.
+        self.assertNotIn("development_lessons.md:7", out)
+
+    def test_focus_master_selector_is_symmetric(self) -> None:
+        self._write(self.corpus, self._full_corpus())
+        self._write(
+            self.master,
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+        )
+        code, out, _err = _run(str(self.corpus), str(self.master), "--focus", "master:3")
+        self.assertEqual(code, 1)
+        self.assertIn("DUPLICATE:", out)
+        self.assertIn("development_lessons.md:3", out)
+        self.assertIn("company-guidelines.md:3", out)
+
+    def test_focus_repeated_selectors_on_one_side(self) -> None:
+        self._write(self.corpus, self._full_corpus())
+        master_with_both = (
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n\n"
+            f"## 52. File database migration plans\n\n{RULE_B}\n"
+        )
+        self._write(self.master, master_with_both)
+        code, out, _err = _run(
+            str(self.corpus), str(self.master), "--focus", "corpus:3", "--focus", "corpus:7"
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("development_lessons.md:3", out)
+        self.assertIn("development_lessons.md:7", out)
+
+    def test_focus_merged_block_selected_by_current_heading_line(self) -> None:
+        # A removed h2 boundary merges the tail text into the preceding
+        # block; the caller selects the merged block's current heading line
+        # and the checker compares the merged text.
+        merged = (
+            "# Project lessons\n\n"
+            "## 12. Keep rollout PR titles in sync\n\n"
+            f"{RULE_A}\n\n{TAIL}\n"
+        )
+        self._write(self.corpus, merged)
+        self._write(
+            self.master,
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+        )
+        code, out, err = _run(str(self.corpus), str(self.master), "--focus", "corpus:3")
+        # The merged block was checked against the full opposite input
+        # without a checker error; its extra tail text legitimately lowers
+        # the similarity, so no duplicate report is demanded here.
+        self.assertIn(code, (0, 1))
+        self.assertNotIn("ERROR:", err)
+
+    def test_invalid_and_mixed_selectors_exit_2_without_full_fallback(self) -> None:
+        self._write(self.corpus, self._full_corpus())
+        self._write(
+            self.master,
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+        )
+        for selector in ("foo:3", "corpus:notaline", "corpus:"):
+            code, _out, err = _run(str(self.corpus), str(self.master), "--focus", selector)
+            self.assertEqual(code, 2, selector)
+            self.assertNotIn("DUPLICATE:", _out)
+        # Mixed sides refuse.
+        code, _out, _err = _run(
+            str(self.corpus), str(self.master), "--focus", "corpus:3", "--focus", "master:3"
+        )
+        self.assertEqual(code, 2)
+        # A line that is not an h1/h2 start (line 2 is blank) refuses.
+        code, _out, err = _run(str(self.corpus), str(self.master), "--focus", "corpus:2")
+        self.assertEqual(code, 2)
+        self.assertIn("not an h1/h2 block start", err)
+
+    def test_quick_ratio_prefilter_via_spy(self) -> None:
+        spec = importlib.util.spec_from_file_location("check_lesson_scope_spy", SCRIPT_PATH)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        low = module._make_block(["## Low", "", "totally unrelated short words here"], 1)
+        dup_a = module._make_block(["## Dup", "", RULE_A], 3)
+        dup_b = module._make_block(["## Dup master", "", RULE_A], 5)
+        calls = {"ratio": 0}
+
+        real_matcher = difflib.SequenceMatcher
+
+        class SpyMatcher:
+            def __init__(self, *args, **kwargs):
+                self._inner = real_matcher(*args, **kwargs)
+
+            def quick_ratio(self):
+                return self._inner.quick_ratio()
+
+            def ratio(self):
+                calls["ratio"] += 1
+                return self._inner.ratio()
+
+        with unittest.mock.patch.object(module.difflib, "SequenceMatcher", SpyMatcher):
+            reports = module.find_duplicates(
+                "corpus.md", [dup_a, low], "master.md", [dup_b]
+            )
+        self.assertEqual(len(reports), 1)
+        # The low-similarity pair skipped the exact ratio call; the
+        # duplicate pair paid it.
+        self.assertEqual(calls["ratio"], 1)
+
+    def test_focused_run_completes_within_60_seconds(self) -> None:
+        import time
+
+        blocks = ["# Project lessons", ""]
+        for index in range(1, 200):
+            blocks.append(f"## {index}. Lesson number {index} about rollout titles")
+            blocks.append("")
+            blocks.append(
+                f"Rule body {index} describing an unrelated operational step "
+                "with enough words to clear the minimum word floor for the "
+                "comparison bounds and nothing else of note here."
+            )
+            blocks.append("")
+        self._write(self.corpus, "\n".join(blocks))
+        self._write(
+            self.master,
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+        )
+        start = time.monotonic()
+        code, out, _err = _run(str(self.corpus), str(self.master), "--focus", "corpus:3")
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 60.0, f"focused run took {elapsed:.1f}s")
+        self.assertTrue(code in (0, 1))

@@ -9343,3 +9343,30 @@ the same run-report discipline family).
 **Why:** witnessed twice in one run (playbook repo, review rounds over an execution fold): a read-only store witness pinned "no sidecar files are created" on a fixture whose journal mode never creates them, while the real store's mode created sidecars on every read; the repair added a fixture in the claimed mode and reworded the plan contract to the achievable guarantee. Same run: a hermeticity fold logged the suite green under a four-variable environment set, but the original failure fired on one variable alone; the focused re-review reran the single-variable mode, reproduced 28 failures, and the true repair hoisted the sanitizer into the shared fixtures where the single-variable run went green.
 
 **See also:** #580 (the tool's real semantics are the contract, not the familiar idiom), #582 (trace the real thing a guard's release condition reads).
+
+## 586. In ripgrep, `-r` Is `--replace` and Consumes the Next Argument; a Bundle Like `-rln` Silently Rewrites the Output
+
+**Principle:** Family H (verify the real thing, not the abstraction) cross with Family D (single source of truth: the grep tool's flag semantics are NOT portable across grep implementations; single-letter bundles silently change meaning instead of erroring). The abstraction "`-rn` means recursive plus line numbers" is false for ripgrep: `-r` is `--replace` and consumes the rest of the bundle as replacement text, so `rg -rn '<pattern>'` prints every match with the match text rewritten to the literal `n`, and `rg -rln` does the same while listing files. The command exits 0 and the survey reads plausible; the corruption is visible only in the printed bytes.
+
+**Trigger:** an `rg` invocation bundles single-letter flags where one of them is `-r` (`-rn`, `-rln`, `-rnfoo`), usually composed from grep muscle memory (`-rn` meaning "recursive, numbered") or by appending letters without checking the bundle; the command's output feeds a census, dedupe survey, or record-bearing claim.
+
+**Rule:**
+1. `-r` is `--replace` and takes a value. Line numbers are `-n`; files-with-matches is `-l`; ripgrep walks recursively by default, so no recursive flag is needed. Never bundle `-r` with boolean flags.
+2. When output looks impossible (an identifier collapsed to one letter, a match line showing the bundle tail instead of the symbol), suspect a `-r` bundle before trusting the result; re-run with the flags spelled out (`rg -n --no-... ` or separate flags).
+3. Same positive control as #171: run the command against input known to match and read one full output line before recording a census fact from it.
+
+**Why:** witnessed twice in one session (playbook repo, dedupe surveys during a learn tail): a bundle composed as `-rln` displayed a symbol definition with the symbol name replaced by the literal letters (`def n(` for a `def decision_problem(` match), and a second bundle appeared to return nothing for a pattern that had matches; both surveys were record-bearing (dedupe before filing), and the corruption was caught by re-reading the printed lines, not by any exit code.
+
+**See also:** #171 (the `-E` sibling: ripgrep flag semantics are not grep-portable), #352 (assert checkout state after scripted git commands; the same verify-the-real-thing discipline).
+
+## 587. A Rebase Naming a Branch Argument Checks That Branch Out in the Current Worktree
+
+**Principle:** Family H (verify the real thing, not the abstraction: a git command's effect on the CURRENT checkout is part of its contract, not an implementation detail to assume away).
+
+**Trigger:** a session rebases a branch that is checked out nowhere by running `git rebase <upstream> <branch>` from some worktree (often the primary checkout), expecting a headless ref update like `git fetch . <upstream>:<branch>`.
+
+**Rule:** `git rebase <upstream> <branch>` first checks `<branch>` out in the current worktree, then rebases it; run from the primary checkout, the primary silently lands on the task branch, breaking the "primary stays on the base branch" invariant that landing helpers and merge locks verify. To rebase an un-checked-out branch, run the rebase from a worktree that already holds the branch (`git -C <worktree> rebase <upstream>`), or after any branch-argument rebase assert `git symbolic-ref HEAD` still names the expected branch and switch back before continuing.
+
+**Why:** witnessed once (playbook repo, landing preparation for a kept branch): the branch-argument rebase moved the primary checkout onto the task branch; the next `git worktree add` for that branch refused ("already used by worktree at <primary>"), exposing the move. Recovery was a clean `git switch <base>` before any write; the landing helper's primary-on-base check would have refused later with the cause less obvious.
+
+**See also:** #352 (the worktree-add detached-HEAD sibling: assert checkout state after scripted git commands that touch branch topology).

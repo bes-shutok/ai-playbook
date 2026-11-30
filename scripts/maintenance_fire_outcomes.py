@@ -58,6 +58,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -142,6 +143,120 @@ _TASKS_TABLE = "tasks"
 _AUTOMATIONS_TABLE = "automations"
 
 DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000
+
+_ISO_TS_RE = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
+_ARMED_LINE_RE = re.compile(
+    r"^(?:-\s+)?scheduler armed one-shot (?P<automation_id>[A-Za-z0-9._-]+)"
+    r"(?: fires at (?P<scheduled_at>%s))?(?P<rest>.*)$" % _ISO_TS_RE
+)
+_PAUSED_LINE_RE = re.compile(
+    r"^(?:-\s+)?(?P<automation_id>automation-[A-Za-z0-9._-]+)\s+PAUSED"
+    r"(?:\s+at\s+(?P<scheduled_at>%s))?(?P<rest>.*)$" % _ISO_TS_RE
+)
+_INFLIGHT_LINE_RE = re.compile(
+    r"^(?:-\s+)?(?P<automation_id>automation-[A-Za-z0-9._-]+)\s+"
+    r"(?:FIRED\s+\d{4}-\d{2}-\d{2}\s+)?IN FLIGHT"
+    r"(?:\s+at\s+(?P<scheduled_at>%s))?(?P<rest>.*)$" % _ISO_TS_RE
+)
+_TARGET_PLAN_RE = re.compile(
+    r"(?:^|[\s(|])(?:plan|target)=(?P<target>[^\s)|,]+)"
+)
+_RESUME_CARRIER_RE = re.compile(
+    r"(?:^|[\s(|])resume(?: via)?\s+(?P<resume_id>automation-[A-Za-z0-9._-]+)"
+    r"(?:@(?P<resume_at>%s|\d+))?" % _ISO_TS_RE
+)
+_SCHED_MS_RE = re.compile(r"(?:^|[\s(|])scheduled_at=(?P<scheduled_at_ms>\d+)")
+
+
+def _now_ms():
+    return int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+
+
+def _parse_ts_ms(token):
+    if token is None:
+        return None
+    if isinstance(token, int):
+        return token
+    if token.isdigit():
+        return int(token)
+    try:
+        dt = datetime.fromisoformat(token.replace("Z", "+00:00"))
+        return int(dt.timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def parse_liveness_record(line):
+    """Exact, anchored recognition of supported armed, paused, and in-flight
+    memory-index liveness records. Returns a structured dict or None."""
+    if not isinstance(line, str):
+        return None
+    stripped = line.strip()
+    if not stripped or stripped.startswith(CORRECTION_PREFIX) \
+            or stripped.startswith(NOTE_PREFIX):
+        return None
+    kind = None
+    match = _ARMED_LINE_RE.match(stripped)
+    if match:
+        kind = "armed"
+    else:
+        match = _PAUSED_LINE_RE.match(stripped)
+        if match:
+            kind = "paused"
+        else:
+            match = _INFLIGHT_LINE_RE.match(stripped)
+            if match:
+                kind = "in_flight"
+    if match is None:
+        return None
+    rest = match.group("rest") or ""
+    scheduled_at = _parse_ts_ms(match.group("scheduled_at"))
+    if scheduled_at is None:
+        ms_match = _SCHED_MS_RE.search(rest)
+        if ms_match:
+            scheduled_at = int(ms_match.group("scheduled_at_ms"))
+    target_plan = None
+    target_match = _TARGET_PLAN_RE.search(rest)
+    if target_match:
+        raw_target = target_match.group("target")
+        if raw_target.endswith(".md"):
+            target_plan = Path(raw_target).name
+    resume_id = None
+    resume_at = None
+    if kind == "paused":
+        res_match = _RESUME_CARRIER_RE.search(rest)
+        if res_match:
+            resume_id = res_match.group("resume_id")
+            resume_at = _parse_ts_ms(res_match.group("resume_at"))
+    return {
+        "kind": kind,
+        "automation_id": match.group("automation_id"),
+        "scheduled_at": scheduled_at,
+        "target_plan": target_plan,
+        "resume_id": resume_id,
+        "resume_at": resume_at,
+    }
+
+
+def _classify_target_plan(plans_root, target_plan):
+    if plans_root is None:
+        return "plans-root-absent"
+    root = Path(plans_root)
+    if not root.is_dir():
+        return "plans-root-unreadable"
+    try:
+        list(root.iterdir())
+    except OSError:
+        return "plans-root-unreadable"
+    if (root / target_plan).is_file():
+        return "open"
+    if (root / "completed" / target_plan).is_file():
+        return "completed"
+    if (root / "deferred" / target_plan).is_file():
+        return "deferred"
+    if (root / "rejected" / target_plan).is_file():
+        return "rejected"
+    return "absent"
 
 
 # ---------------------------------------------------------------------------
@@ -716,8 +831,34 @@ def _trace_index_surface(index_path):
     return "ok", _split_lines(raw)
 
 
+def _evaluate_resume_carrier(db_path, session_store_path, retained_by_id,
+                             resume_id, resume_at):
+    """Check whether a paused record's explicitly named resume carrier has
+    one corroborated terminal event. Returns (True, None) on stale proof or
+    (False, reason) otherwise."""
+    rows = [r for r in retained_by_id.get(resume_id, [])
+            if isinstance(r[2], int)]
+    if resume_at is not None:
+        rows = [r for r in rows if int(r[2]) == int(resume_at)]
+    if not rows:
+        return False, "resume-missing-event"
+    if len(rows) > 1:
+        return False, "resume-ambiguous"
+    _, _, _, outcome, session_id, dispatch_status, attempts, _ = rows[0]
+    dclass = dispatch_terminal_class(dispatch_status, attempts)
+    if outcome not in TERMINAL_OUTCOMES and dclass is None:
+        return False, "resume-nonterminal"
+    if outcome in TERMINAL_OUTCOMES and dclass is None:
+        demotion = consult_session_store(db_path, session_store_path,
+                                         session_id, outcome)
+        if demotion is not None:
+            return False, demotion["reason"]
+    return True, None
+
+
 def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
-                   state_path=None, index_path=None, session_db=None):
+                   state_path=None, index_path=None, session_db=None,
+                   plans_root=None):
     """Enumerate the post-fire verification arm's member set from the
     task-index fire ledger, runs-driven: each retained ``automation_runs``
     row at ``scheduled_at`` inside the lookback window enumerates a
@@ -820,6 +961,17 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
                 (workspace_key, since_ms, now_ms),
             )
             rows = cur.fetchall()
+            retained_rows = conn.execute(
+                "SELECT r.run_id, r.automation_id, r.scheduled_at, r.outcome,"
+                " r.session_id, r.dispatch_status, r.attempts, a.recurring"
+                " FROM %s r LEFT JOIN %s a"
+                " ON a.automation_id = r.automation_id"
+                " AND a.workspace_key = r.workspace_key"
+                " WHERE r.workspace_key = ?"
+                " ORDER BY r.scheduled_at ASC, r.run_id ASC"
+                % (_RUNS_TABLE, _AUTOMATIONS_TABLE),
+                (workspace_key,),
+            ).fetchall()
         except sqlite3.Error as exc:
             return _census_unknown("db-error", workspace_key, since_ms,
                                    now_ms, detail=str(exc))
@@ -832,6 +984,11 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
     grouped = {}
     for (run_id, automation_id, scheduled_at, outcome, session_id,
          dispatch_status, attempts, recurring) in rows:
+        if not isinstance(scheduled_at, int):
+            # a NULL or non-integer scheduled_at never keys a member: the
+            # windowed query already excludes SQL NULLs, this guard keeps a
+            # drifted row from raising out of the census
+            continue
         key = (automation_id, int(scheduled_at))
         grouped.setdefault(key, []).append(
             (run_id, outcome, session_id, dispatch_status, attempts,
@@ -902,8 +1059,137 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
         if len(entries) > 1:
             member["matched_run_ids"] = sorted(entry[0] for entry in entries)
         members.append(member)
-    members.sort(key=lambda member: (member["scheduled_at"],
-                                     member["automation_id"]))
+
+    # Reconcile target-linked memory-index liveness records against retained
+    # workspace events and plans_root (plan
+    # docs/history/plans/2026-11-30-carrier-fire-failure-silent-gap.md Task 1)
+    if index_status == "ok":
+        seen_keys = {(m["automation_id"], m["scheduled_at"]) for m in members}
+        retained_by_id = {}
+        for r in retained_rows:
+            if not isinstance(r[2], int):
+                # a NULL or non-integer scheduled_at row is excluded from
+                # candidate and resume matching instead of raising
+                continue
+            retained_by_id.setdefault(r[1], []).append(r)
+        for line in index_lines:
+            rec = parse_liveness_record(line)
+            if rec is None:
+                continue
+            if rec["target_plan"] is None and rec["resume_id"] is None:
+                continue
+            aid = rec["automation_id"]
+            explicit_ts = rec["scheduled_at"]
+            cand_rows = retained_by_id.get(aid, [])
+            if explicit_ts is not None:
+                matched_rows = [r for r in cand_rows
+                                if int(r[2]) == int(explicit_ts)]
+                resolved_ts = int(explicit_ts)
+            else:
+                matched_rows = cand_rows
+                resolved_ts = (int(matched_rows[0][2])
+                               if len(matched_rows) == 1 else None)
+            if (aid, resolved_ts) in seen_keys:
+                continue
+            seen_keys.add((aid, resolved_ts))
+
+            # Evaluate stale evidence: target plan or paused resume carrier
+            stale_ok = False
+            stale_reason = None
+            if rec["target_plan"] is not None:
+                p_status = _classify_target_plan(plans_root, rec["target_plan"])
+                if p_status in ("completed", "absent"):
+                    stale_ok = True
+                elif p_status in ("plans-root-absent", "plans-root-unreadable"):
+                    stale_reason = p_status
+                else:
+                    stale_reason = "target-plan-%s" % p_status
+            if not stale_ok and rec["kind"] == "paused" and rec["resume_id"]:
+                res_ok, res_reason = _evaluate_resume_carrier(
+                    db_path, session_store_path, retained_by_id,
+                    rec["resume_id"], rec["resume_at"])
+                if res_ok:
+                    stale_ok = True
+                    stale_reason = None
+                else:
+                    stale_reason = res_reason
+
+            # Evaluate candidate's own ledger event
+            if not matched_rows:
+                unknown_reason = "missing-event"
+                run_id = None
+                outcome = None
+                session_id = None
+                dispatch_status = None
+                record_present = False
+                recurring = UNKNOWN
+            elif len(matched_rows) > 1:
+                unknown_reason = "ambiguous"
+                run_id = matched_rows[0][0]
+                outcome = matched_rows[0][3]
+                session_id = matched_rows[0][4]
+                dispatch_status = matched_rows[0][5]
+                record_present = matched_rows[0][7] is not None
+                recurring = matched_rows[0][7] if record_present else UNKNOWN
+            else:
+                (run_id, _, resolved_ts, outcome, session_id,
+                 dispatch_status, attempts, recurring_val) = matched_rows[0]
+                resolved_ts = int(resolved_ts)
+                record_present = recurring_val is not None
+                recurring = recurring_val if record_present else UNKNOWN
+                dclass = dispatch_terminal_class(dispatch_status, attempts)
+                if not stale_ok:
+                    unknown_reason = stale_reason or "stale-evidence-absent"
+                elif not record_present:
+                    unknown_reason = "aged-out"
+                elif outcome not in TERMINAL_OUTCOMES and dclass is None:
+                    unknown_reason = "nonterminal"
+                else:
+                    unknown_reason = None
+                    if outcome in TERMINAL_OUTCOMES and dclass is None:
+                        demotion = consult_session_store(
+                            db_path, session_store_path, session_id, outcome)
+                        if demotion is not None:
+                            unknown_reason = demotion["reason"]
+
+            if state_status == "ok" and resolved_ts is not None:
+                note_state = ("present"
+                              if (aid, str(resolved_ts)) in state_note_keys
+                              else "absent")
+            else:
+                note_state = UNKNOWN
+            if resolved_ts is not None:
+                bodies = {l for l in index_lines
+                          if l.startswith(_correction_key(aid, resolved_ts))}
+                if len(bodies) > 1:
+                    correction_state = "ambiguous"
+                else:
+                    correction_state = "present" if bodies else "absent"
+            else:
+                correction_state = UNKNOWN
+            member = {
+                "automation_id": aid,
+                "scheduled_at": resolved_ts,
+                "outcome": outcome,
+                "session_id": session_id or UNKNOWN,
+                "run_id": run_id,
+                "dispatch_status": dispatch_status,
+                "record_present": record_present,
+                "recurring": recurring,
+                "eligible": unknown_reason is None,
+                "class": "eligible" if unknown_reason is None else "unknown",
+                "unknown_reason": unknown_reason,
+                "note_state": note_state,
+                "correction_state": correction_state,
+            }
+            if len(matched_rows) > 1:
+                member["matched_run_ids"] = sorted(r[0] for r in matched_rows)
+            members.append(member)
+
+    members.sort(key=lambda member: (
+        member["scheduled_at"] if member["scheduled_at"] is not None else -1,
+        member["automation_id"],
+    ))
     eligible_count = sum(1 for member in members if member["eligible"])
     if eligible_count == 0:
         unwired, unwired_reason = UNKNOWN, "no-eligible-member"
@@ -940,6 +1226,20 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
 # ---------------------------------------------------------------------------
 
 
+def _format_outcome_note(result, correction="pending"):
+    parts = [
+        NOTE_PREFIX.rstrip("|"),
+        "automation_id=%s" % result["automation_id"],
+        "scheduled_at=%s" % result["scheduled_at"],
+        "outcome=%s" % result.get("outcome"),
+        "session_id=%s" % (result.get("session_id") or UNKNOWN),
+        "error=%s" % (result.get("error_class") or UNKNOWN),
+        "retryable=%s" % _bool_token(result.get("retryable")),
+        "correction=%s" % correction,
+    ]
+    return "|".join(parts)
+
+
 def outcome_note_text(result, correction="pending"):
     """The fixed-shape outcome note. The ``(automation_id, scheduled_at)``
     key fields and the ``correction`` status are stable; no ``type`` field
@@ -949,17 +1249,7 @@ def outcome_note_text(result, correction="pending"):
     outcome = result.get("outcome")
     if outcome not in TERMINAL_OUTCOMES:
         raise ValueError("outcome note requires an explicit terminal outcome")
-    parts = [
-        NOTE_PREFIX.rstrip("|"),
-        "automation_id=%s" % result["automation_id"],
-        "scheduled_at=%s" % result["scheduled_at"],
-        "outcome=%s" % outcome,
-        "session_id=%s" % (result.get("session_id") or UNKNOWN),
-        "error=%s" % (result.get("error_class") or UNKNOWN),
-        "retryable=%s" % _bool_token(result.get("retryable")),
-        "correction=%s" % correction,
-    ]
-    return "|".join(parts)
+    return _format_outcome_note(result, correction=correction)
 
 
 def _bool_token(value):
@@ -1063,22 +1353,7 @@ def _targeted_notes_edit(state_path, mutate):
     }
 
 
-def record_outcome_note(state_path, result, now_iso):
-    """Record one outcome note in the scheduler state's existing notes[]
-    array, idempotent by the exact ``(automation_id, scheduled_at)`` key:
-    an identical outcome-data note is reused unchanged, conflicting outcome
-    data is reported unknown with no write, and retention keeps at most the
-    newest 30 outcome notes by ``scheduled_at`` regardless of correction
-    status, pruning only same-prefix older notes and preserving unrelated
-    notes. A non-terminal result is unknown and writes nothing. The
-    idempotency decision compares the outcome-data fields only; the
-    writer-managed ``correction`` status is excluded, so re-recording
-    identical outcome data after this module flipped the note to done or
-    ambiguous is idempotent reuse, never a conflict."""
-    if result.get("outcome") not in TERMINAL_OUTCOMES:
-        return {"status": "unknown", "reason": "non-terminal-outcome-no-write",
-                "observed_outcome": result.get("outcome")}
-    note_text = outcome_note_text(result, correction="pending")
+def _record_note_text(state_path, note_text, now_iso):
     key = outcome_note_key(note_text)
     candidate_data = _outcome_data_fields(note_text)
 
@@ -1110,6 +1385,25 @@ def record_outcome_note(state_path, result, now_iso):
         return {"status": "unknown", "reason": "conflicting-outcome-data",
                 "note": existing}
     return outcome
+
+
+def record_outcome_note(state_path, result, now_iso):
+    """Record one outcome note in the scheduler state's existing notes[]
+    array, idempotent by the exact ``(automation_id, scheduled_at)`` key:
+    an identical outcome-data note is reused unchanged, conflicting outcome
+    data is reported unknown with no write, and retention keeps at most the
+    newest 30 outcome notes by ``scheduled_at`` regardless of correction
+    status, pruning only same-prefix older notes and preserving unrelated
+    notes. A non-terminal result is unknown and writes nothing. The
+    idempotency decision compares the outcome-data fields only; the
+    writer-managed ``correction`` status is excluded, so re-recording
+    identical outcome data after this module flipped the note to done or
+    ambiguous is idempotent reuse, never a conflict."""
+    if result.get("outcome") not in TERMINAL_OUTCOMES:
+        return {"status": "unknown", "reason": "non-terminal-outcome-no-write",
+                "observed_outcome": result.get("outcome")}
+    note_text = outcome_note_text(result, correction="pending")
+    return _record_note_text(state_path, note_text, now_iso)
 
 
 def _apply_retention(notes):
@@ -1299,17 +1593,7 @@ def _armed_matches(lines, automation_id):
     ]
 
 
-def append_correction(index_path, result):
-    """Append the keyed correction entry, append-first: read the exact key
-    first (identical entry is complete, conflicting entries are ambiguous,
-    absent may append only when the armed target is uniquely identified);
-    re-read before the append and let a drift retry coalesce with a peer's
-    identical correction or report a conflict as ambiguous. The armed
-    memory line is never rewritten. A non-terminal result is unknown and
-    appends nothing."""
-    if result.get("outcome") not in TERMINAL_OUTCOMES:
-        return {"status": "unknown", "reason": "non-terminal-outcome-no-write",
-                "observed_outcome": result.get("outcome")}
+def _append_correction_result(index_path, result):
     for _attempt in (0, 1):
         before = _read_bytes(index_path)
         candidate_line = correction_line_text(result)
@@ -1327,6 +1611,124 @@ def append_correction(index_path, result):
         return {"status": "appended", "reason": "correction-appended", "line": line}
     return {"status": "unknown", "reason": "index-drift-unresolved",
             "note": "second drift recorded as a loss; no append performed"}
+
+
+def append_correction(index_path, result):
+    """Append the keyed correction entry, append-first: read the exact key
+    first (identical entry is complete, conflicting entries are ambiguous,
+    absent may append only when the armed target is uniquely identified);
+    re-read before the append and let a drift retry coalesce with a peer's
+    identical correction or report a conflict as ambiguous. The armed
+    memory line is never rewritten. A non-terminal result is unknown and
+    appends nothing."""
+    if result.get("outcome") not in TERMINAL_OUTCOMES:
+        return {"status": "unknown", "reason": "non-terminal-outcome-no-write",
+                "observed_outcome": result.get("outcome")}
+    return _append_correction_result(index_path, result)
+
+
+def record_dropped_disposition(db_path, index_path, state_path, automation_id,
+                               scheduled_at_ms, workspace_key, now_ms=None,
+                               now_iso=None, session_db=None):
+    """Bounded dropped-disposition writer for an explicitly recognized armed
+    one-shot memory-index record whose fire time has passed, whose adapter
+    read reports ``missing-event`` against a present/readable task-index
+    store, and whose fire time lies within the workspace's retained horizon."""
+    sched_ms = int(scheduled_at_ms)
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+    if sched_ms >= current_ms:
+        return _unknown("future-fire-time", automation_id=automation_id,
+                        scheduled_at=sched_ms)
+    lines = _index_lines(index_path)
+    armed_targets = _armed_matches(lines, automation_id)
+    if len(armed_targets) != 1:
+        return _unknown("dropped-source-not-unique",
+                        automation_id=automation_id,
+                        scheduled_at=sched_ms)
+    parsed = parse_liveness_record(armed_targets[0])
+    if parsed is None or parsed["kind"] != "armed" \
+            or parsed["scheduled_at"] != sched_ms \
+            or parsed["automation_id"] != automation_id:
+        # the exact automation_id comparison refuses a substring prefix
+        # match (automation-x inside automation-x.automation-y): the armed
+        # source must name exactly this carrier
+        return _unknown("dropped-source-not-armed-oneshot",
+                        automation_id=automation_id,
+                        scheduled_at=sched_ms)
+    read_res = read_fire_outcome(db_path, automation_id, sched_ms,
+                                 workspace_key, session_db=session_db)
+    if read_res.get("status") != UNKNOWN or \
+            read_res.get("reason") != "missing-event":
+        return _unknown("not-missing-event", observed=read_res)
+    try:
+        conn = _connect_ro(db_path)
+    except FileNotFoundError:
+        return _unknown("missing-database")
+    except sqlite3.Error as exc:
+        return _unknown("db-error", detail=str(exc))
+    try:
+        try:
+            auto_cols = _table_columns(conn, _AUTOMATIONS_TABLE)
+            if auto_cols is not None and \
+                    REQUIRED_CENSUS_AUTOMATION_COLUMNS.issubset(auto_cols):
+                row = conn.execute(
+                    "SELECT recurring FROM %s WHERE automation_id = ?"
+                    " AND workspace_key = ?" % _AUTOMATIONS_TABLE,
+                    (automation_id, workspace_key),
+                ).fetchone()
+                if row is not None and row[0] != 0:
+                    return _unknown("recurring-carrier-no-dropped",
+                                    automation_id=automation_id,
+                                    scheduled_at=sched_ms)
+            min_row = conn.execute(
+                "SELECT MIN(scheduled_at) FROM %s WHERE workspace_key = ?"
+                % _RUNS_TABLE,
+                (workspace_key,),
+            ).fetchone()
+            min_sched = min_row[0] if min_row else None
+        except sqlite3.Error as exc:
+            return _unknown("db-error", detail=str(exc))
+    finally:
+        conn.close()
+    if min_sched is None or sched_ms < int(min_sched):
+        return _unknown("aged-out-beyond-retention-horizon",
+                        automation_id=automation_id,
+                        scheduled_at=sched_ms)
+    dropped_result = {
+        "automation_id": automation_id,
+        "scheduled_at": sched_ms,
+        "outcome": "dropped",
+        "session_id": UNKNOWN,
+        "error_class": "absent-row/within-retention",
+        "retryable": None,
+    }
+    candidate_line = correction_line_text(dropped_result)
+    existing_corr = read_correction(index_path, automation_id, sched_ms,
+                                    expected_line=candidate_line)
+    if existing_corr["status"] == "ambiguous":
+        return _unknown("conflicting-entries-present",
+                        matched=existing_corr.get("matched", []))
+    stamp = now_iso or iso_from_epoch_ms(current_ms)
+    note_text = _format_outcome_note(dropped_result, correction="pending")
+    note_res = _record_note_text(state_path, note_text, stamp)
+    if note_res.get("status") not in ("recorded", "unchanged"):
+        return note_res
+    corr_res = _append_correction_result(index_path, dropped_result)
+    if corr_res.get("status") not in ("appended", "complete"):
+        return _unknown(corr_res.get("reason", "correction-failed"),
+                        detail=corr_res)
+    confirmed = read_correction(index_path, automation_id, sched_ms,
+                                expected_line=candidate_line)
+    if confirmed["status"] == "complete":
+        update_correction_status(state_path, automation_id, sched_ms, "done")
+    return {
+        "status": "recorded" if corr_res["status"] == "appended" else "complete",
+        "outcome": "dropped",
+        "automation_id": automation_id,
+        "scheduled_at": sched_ms,
+        "note_status": note_res.get("status"),
+        "correction_status": corr_res.get("status"),
+    }
 
 
 def _read_bytes(index_path):
@@ -1472,6 +1874,8 @@ def main(argv=None):
     p_correction.add_argument("--scheduled-at", type=int, required=True, help="epoch ms")
     p_correction.add_argument("--index", required=True,
                               help="explicit memory-index path (required; never defaulted)")
+    p_correction.add_argument("--state", default=None,
+                              help="explicit scheduler-state path (required for bounded dropped branch)")
 
     p_rederive = sub.add_parser("rederive-corrections",
                                 help="re-derive missing corrections from retained rows")
@@ -1492,6 +1896,9 @@ def main(argv=None):
                                " (optional; never defaulted)")
     p_census.add_argument("--index", default=None,
                           help="explicit memory-index trace surface"
+                               " (optional; never defaulted)")
+    p_census.add_argument("--plans-root", default=None,
+                          help="resolved plans directory from project facts"
                                " (optional; never defaulted)")
     _add_session_db(p_census)
 
@@ -1538,12 +1945,22 @@ def main(argv=None):
     if args.command == "append-correction":
         result = read_fire_outcome(db_path, args.automation_id, args.scheduled_at,
                                    args.workspace_key, session_db=session_db)
-        if result.get("status") != "terminal":
-            print(json.dumps(result, indent=2, sort_keys=True))
-            return 1
-        appended = append_correction(args.index, result)
-        print(json.dumps(appended, indent=2, sort_keys=True))
-        return 0
+        if result.get("status") == "terminal":
+            appended = append_correction(args.index, result)
+            print(json.dumps(appended, indent=2, sort_keys=True))
+            return 0
+        if result.get("status") == UNKNOWN \
+                and result.get("reason") == "missing-event" \
+                and args.state:
+            dropped = record_dropped_disposition(
+                db_path, args.index, args.state,
+                args.automation_id, args.scheduled_at, args.workspace_key,
+                session_db=session_db,
+            )
+            print(json.dumps(dropped, indent=2, sort_keys=True))
+            return 0 if dropped.get("status") in ("recorded", "complete", "appended") else 1
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 1
 
     if args.command == "rederive-corrections":
         report = rederive_missing_corrections(
@@ -1559,7 +1976,8 @@ def main(argv=None):
                                  since_ms=args.since_ms,
                                  state_path=args.state,
                                  index_path=args.index,
-                                 session_db=session_db)
+                                 session_db=session_db,
+                                 plans_root=args.plans_root)
         print(json.dumps(verdict, indent=2, sort_keys=True))
         return 0
     return 2

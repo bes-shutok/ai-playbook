@@ -242,15 +242,19 @@ re-derive-before-primitive discipline at dispatch time).
 **Principle:** Family D (a multi-field env contract is part of the lock's state; the
 acquire output is the only complete copy of it).
 
-**Trigger:** any script whose acquire prints several `export VAR=...` lines (done locks,
-merge locks) while the matching release runs later in the session, and whose locks decay
-by a staleness window.
+**Trigger:** any direct `scripts/done-lock.sh` acquire that prints several `export VAR=...`
+lines (done locks or manually acquired merge locks) while the matching release runs later
+in the session, and whose locks decay by a staleness window.
 
 **Rule:** export every variable the acquire prints, in the acquiring shell, immediately,
 and keep them beside the run record - never just the token. Release inside the stated
 staleness window. A release rebuilt from memory (one variable of several, or after the
 window) is refused with a tool error, and a lock past its window decays by freshness on
-its own: verify with the status subcommand instead of retrying the refused release.
+its own: verify with the status subcommand instead of retrying the refused release. Keep
+the two `done-lock.sh` namespaces (`DONE_LOCK_*` vs `MERGE_LOCK_*`) distinct when
+acquiring locks directly; for branch landings, invoke `scripts/land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]`
+directly instead of pre-acquiring the merge lock yourself, because `land_squash.sh` now
+acquires and releases the merge lock internally.
 
 **Why:** witnessed 2026-10-07 (playbook repo): an authoring self-landing captured only
 `MERGE_LOCK_TOKEN` from `merge-wait-acquire`, which prints `MERGE_LOCK_DIR` and
@@ -258,15 +262,16 @@ its own: verify with the status subcommand instead of retrying the refused relea
 load`, then `lock directory missing metadata`), and by then the 10-minute staleness
 window had elapsed, so the lock had decayed (`merge-status: free`). The landing itself
 was safe inside the window; only the release path was dead. The machinery-side release
-gap is owned by the done-lock-release-mode-dispatch backlog row. Re-witnessed
-2026-10-19 (same repo) at acquire time: the landing was attempted under the
-done lock (`wait-acquire`'s `DONE_LOCK_*` exports) and `land-worktree`
-refused for `MERGE_LOCK_DIR`; the landing acquire is the merge namespace's
-`merge-wait-acquire`, a separate lock from the done lock even though one
+gap is owned by the done-lock-release-mode-dispatch backlog row. Historical witness
+2026-10-19 (same repo, pre-2026-11-22 `e7abdec40` simplification): before `land-worktree`
+was removed and `land_squash.sh` took ownership of its own merge lock, a landing was
+attempted under the done lock (`wait-acquire`'s `DONE_LOCK_*` exports) and the removed
+`land-worktree` subcommand refused for `MERGE_LOCK_DIR`, illustrating that the merge
+namespace (`merge-wait-acquire`) is a separate lock from the done lock even though one
 holder may hold both.
 
 **See also:** Lesson 13 (re-derive state before the write); Lesson 15 (the peer-landing
-twin of this rule).
+twin of this rule); #61 (let `land_squash.sh` own the landing merge lock).
 
 ## 15. Re-derive a Memorized Procedure's Owning File at Execution Time When Peers Land on the Same Repo
 
@@ -718,38 +723,41 @@ post-landing commit census; a second lock-hold repaired the landing with
 `--force-remove` (100 deletions).
 
 
-## 34. land_squash --expected-tip Is the Expected Base Tip, Not the Source Tip
+## 34. Re-Derive Landing-Helper Flags From Current Usage and Refusals, Never From Memory
 
-The squash-landing helper's `--expected-tip` names the tip the BASE branch is
-expected to sit at during the landing, not the source branch's tip; the
-naturally-planned first invocation (passing the branch you just rebased) is
-refused with "base branch tip moved: refs/heads/main is at <base> but
---expected-tip is <the value you passed>". `--expected-base` carries the
-recorded base pin for the parentage gate; after a sanctioned rebase both
-values are the current base tip.
+Current `scripts/land_squash.sh` accepts one command and three flags:
+`land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]`. Any
+unrecognized flag (including removed flags from earlier versions) exits 3
+(`OUTCOME: tool_error`, `unknown argument`) without mutating the branch.
 
-Rule: before any landing-helper invocation, re-derive each flag's referent
-from the helper's refusal messages or usage text (run `probe` first), never
-from the flag name's most familiar reading; a refused landing mutates
-nothing, so the correct response is re-derive and retry, not force.
+**Rule:** before any landing-helper invocation, re-derive each accepted
+argument and its referent from the current script's usage text or refusal
+messages, never from memory or a familiar flag name. On a usage refusal,
+re-derive and retry; never force. For current tip-subject, committed-bytes,
+and post-stop branch-consolidation recovery behavior, see #574.
 
-**Principle:** Family D (a gate's refusal message is the authoritative
-enumeration of the contract; read it before re-deriving the argument
-mapping).
+**Principle:** Family D (a helper's current usage and refusal message are
+the authoritative enumeration of the contract; read them before re-deriving
+the argument mapping).
 
-**Why:** witnessed 2026-10-12 (playbook repo): the first `land` of a clean
-r1-ready branch passed the source tip as `--expected-tip` and was refused;
-the refusal text alone disambiguated the mapping and the retry passed. Re-witnessed
+**Why:** historical witnesses from before the 2026-11-22 simplification
+(`e7abdec40`, which removed `probe`, `land-worktree`, `--expected-tip`, and
+`--expected-base`): witnessed 2026-10-12 (playbook repo), when the first
+`land` of a clean r1-ready branch passed the source tip as `--expected-tip`
+and was refused ("base branch tip moved: refs/heads/main is at <base> but
+--expected-tip is <the value you passed>"); the refusal text alone
+disambiguated the mapping (`--expected-tip` and `--expected-base` both
+named the current base tip on `land`) and the retry passed. Re-witnessed
 2026-10-22 (exec-mode ad-hoc run): the first `land` invocation passed the
-source branch tip again and was refused by the same mapping; the re-derivation
-and retry passed, the refusal mutating nothing. Third witness
-2026-11-14 (authoring run, `land-worktree` subcommand): the mapping INVERTED
-per subcommand - `land-worktree`'s refusal names "the source worktree's
-checked-out HEAD (the source branch tip)" as the expected value, and passing
-the source branch tip landed, while `land`'s mapping (this lesson's original
-witnesses) names the BASE tip. The flag's referent is per-subcommand: re-derive
-per invocation from that subcommand's own refusal, never carried across
-subcommands of the same helper.
+source branch tip again, was refused by the same mapping, and passed after
+re-derivation. Third witness 2026-11-14 (authoring run, removed
+`land-worktree` subcommand): the flag referent inverted per subcommand, with
+`land-worktree` refusing unless `--expected-tip` named the source worktree's
+HEAD while `land` expected the base tip.
+
+**See also:** #54 (derive helper argument contracts per subcommand from
+current usage), #574 (current `land` tip-subject, committed-bytes, and
+stopped-landing consolidation behavior).
 
 ## 35. Lock Exports Die at the Tool-Call Boundary; the Hold Record Is the Recovery Source
 
@@ -1187,15 +1195,17 @@ complete at first draft. Recurred 2026-10-17: a third cycle spent five more
 gate-time splits across three commits with this rule already in the corpus;
 the durable fix is an authoring-side operative duty, not another corpus note.
 
-## 50. Compose the Landing Subject From the Verifier Recognized Grammar
+## 50. Compose the Landing Subject From the Live Landing Contract, Not Lane Habit
 
-**Principle:** Family D (recover and land through the owning machinery against current state; a landing the verifier cannot classify loses its mechanical verification even when the bytes are perfect).
+**Principle:** Family D (recover and land through the owning machinery against current state; derive landing-subject conventions from the live script or verifier on disk, never from lane vocabulary or retired checks).
 
-**Trigger:** composing a squash-landing commit message when a post-landing guard classifies landings by subject prefix.
+**Trigger:** preparing a squash-landing commit subject for `scripts/land_squash.sh` or for any repository whose landing tooling classifies commits by subject.
 
-**Rule:** derive the landing subject prefix from the verification machinery recognized landing-claim grammar (read the guard constant) before landing, not from the lane vocabulary. An unrecognized prefix forces hand-run verification (rev-list) and loses the guard coverage for every later walk that anchors on subject classes.
+**Rule:** derive the landing commit's subject from the live landing machinery on disk before invoking the helper, not from lane habit or a remembered check. In this repository's current `scripts/land_squash.sh` (`land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]`), there is no message flag and no subject-grammar guard (both removed on 2026-11-22 in `e7abdec40`; see Example); follow #574 for current tip-subject composition, committed-bytes-only behavior, and stopped-landing consolidation recovery. Where another repository or verifier does enforce a subject grammar on disk, read its current constant before landing so mechanical verification keeps coverage.
 
-**Example:** an authoring landing used `author: land ...`; the single-commit sweep refused the anchor (not a landing-claiming commit) and the run fell back to a manual rev-list count. A same-day landing using the guard own `plans: land ` prefix classified cleanly. Second witness 2026-11-03 (playbook repo, authoring run): a landing message prefixed `docs: land ...` passed the landing but printed the helper's grammar warning naming the recognized prefixes, and the remedy window had already closed at composition, leaving the guard coverage lost for later anchor walks (inert here only because no live landing claim existed). Third witness 2026-11-15 (playbook repo, an ad-hoc exec lane): an ad-hoc landing subject prefixed with the changed surface's name printed the same grammar warning at land time and landed anyway, the prior warning following an earlier landed ad-hoc landing's same-shaped subject as precedent; the ad-hoc lane keeps paying the warning because no ad-hoc grammar prefix exists in the guard's recognized set, so every ad-hoc landing either matches nothing or a backlog row must add one.
+**Example:** historical witnesses from before the 2026-11-22 simplification (`e7abdec40`, which removed the landing-claim grammar check and guard constant from `scripts/land_squash.sh`): an authoring landing used `author: land ...`, the retired single-commit sweep refused the anchor as not a landing-claiming commit and fell back to a manual rev-list count, while a same-day landing using the guard's own `plans: land ` prefix classified cleanly. Second witness 2026-11-03 (playbook repo, authoring run): a landing message prefixed `docs: land ...` passed landing but printed the helper's then-active grammar warning naming the recognized prefixes after the composition window had closed. Third witness 2026-11-15 (playbook repo, ad-hoc exec lane): an ad-hoc landing subject prefixed with the changed surface's name printed the same retired grammar warning because the guard's recognized set carried no ad-hoc prefix.
+
+**See also:** #500 (pre-simplification grammar witness), #574 (current `land` tip-subject, committed-bytes, and stopped-landing consolidation behavior).
 
 ## 51. Anchor a Scoped Range Edit on a Boundary Proven Unique
 
@@ -1278,40 +1288,44 @@ embed and verify the image.
 **See also:** User-level lesson UL#315 (probe interface surfaces before
 declaring a capability inaccessible); `agents/skills/confluence-page-sync/SKILL.md`.
 
-## 54. land and land-worktree Carry Opposite --expected-tip Contracts
+## 54. Derive Helper Flag and Argument Contracts per Subcommand From Current Usage
 
 **Principle:** Family D (single source of truth: read the helper's own usage
-per subcommand; never generalize one subcommand's flag contract to its
-siblings).
+per subcommand at call time; never generalize one subcommand's flag contract
+to its siblings or carry retired flags across a script rewrite).
 
-**Trigger:** a `scripts/land_squash.sh` landing is refused on the expected
-tip, or a corpus lesson about the landing helper's flags is about to be
-applied to the other subcommand than the one it was witnessed on.
+**Trigger:** invoking `scripts/land_squash.sh` or any multi-subcommand helper
+after an argument refusal, or applying a corpus lesson about a helper's flags
+without checking the current script's usage line.
 
-**Witness (2026-10-23, dead-run-resume-claim-conversion landing):** the
-worktree-class landing passed the target branch's tip as `--expected-tip`
-and was refused naming the source worktree's HEAD; the arm wanted the
-source branch tip (`land-worktree`), the exact split this lesson pins.
+**Rule:** read the helper's current usage at call time and derive every
+subcommand, flag, and positional argument directly from it rather than from
+another subcommand or a memorized invocation. Current `scripts/land_squash.sh`
+accepts only `land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]`,
+where `<task-branch>` is the branch NAME (verified against `refs/heads/<branch>`),
+never a worktree path; any non-`land` subcommand or unrecognized flag
+(including interfaces retired on 2026-11-22 in `e7abdec40`; see Why) exits 3
+(`OUTCOME: tool_error`: usage error on non-`land` subcommands, `unknown argument`
+on unrecognized flags). When working
+with any multi-subcommand helper, never assume identically named flags share
+the same referent across sibling subcommands.
 
-**Rule:** derive `--expected-tip` per subcommand from the helper usage at
-call time: `land` verifies the BASE branch tip (main must still be there);
-`land-worktree` verifies the SOURCE branch tip (the worktree branch being
-landed). The same flag name carries opposite contracts; re-derive the value
-with `git rev-parse` in the landing shell and never reuse the other
-subcommand's value.
+**Why:** historical witnesses from before the 2026-11-22 simplification
+(`e7abdec40`, which removed `land-worktree`, `probe`, and `--expected-tip`):
+witnessed 2026-10-15, 2026-10-20, and 2026-10-23 (dead-run-resume-claim-conversion
+landing): in the pre-simplification helper, `land` checked the BASE branch tip
+for `--expected-tip` while `land-worktree` checked the SOURCE branch tip, so
+applying `land`'s base-tip rule to `land-worktree` repeatedly caused refusals
+(and on 2026-10-20 left the caller's merge hold orphaned across the shell
+boundary, recovered per #109). Re-witnessed 2026-10-21 (scheduled execution
+run): the then-active `probe` subcommand was invoked with a worktree path and
+refused `source branch unresolvable`, establishing the still-live rule that
+`land_squash.sh` takes the branch NAME, never the worktree path.
 
-**Why:** witnessed 2026-10-15: a `land-worktree` landing passed main's tip
-under the blanket base-tip rule, was refused, and landed on the retry with
-the source branch tip; the helper usage names both contracts explicitly.
-Re-witnessed 2026-10-20 (scheduled execution run): a `land-worktree` landing
-again passed the base tip; the refusal left its merge hold orphaned across the
-shell boundary (recovered per #109, the retry redone in one shell with the
-source tip). Re-witnessed 2026-10-21 (scheduled execution run): the probe was
-first invoked with the worktree's path form and refused `source branch
-unresolvable`; the helper takes the branch NAME (`adhoc/<slug>`), never the
-worktree path.
-
-**See also:** #34 (the `land` side of the same flag).
+**See also:** #34 (re-derive landing-helper flags from current usage and
+refusals), #62 (re-derive a script's flag grammar at invocation), #574
+(current `land` tip-subject, committed-bytes, and stopped-landing
+consolidation behavior).
 
 ## 55. Compose the Plan-Archive Rider Before the Landing Critical Section
 
@@ -1484,30 +1498,41 @@ was only the parked teardown, which then completed).
 (a value quoted from conversation context is not evidence); this is its
 dispatch-text analogue.
 
-## 61. Acquire the Merge Lock at the Primary Checkout, Not Inside the Worktree
+## 61. Let land_squash Own the Merge Lock; Acquire Manual Locks From the Checkout Consumers Key On
 
-**Rule:** when a `land_squash.sh land-worktree` landing runs from an ad-hoc
-worktree, run the merge-lock acquire with the shell cwd at the primary
-checkout, then `cd` to the worktree for the landing itself and release
-after, all in one shell call. The lock record binds `repo_root` to the
-checkout the acquire ran in, and the landing refuses a record whose root is
-the worktree (`merge lock record repo_root ... does not equal this
-repository's primary checkout root`).
+**Rule:** for branch landings, do not manually acquire the merge lock before
+invoking `scripts/land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]`:
+the helper acquires `done-lock.sh merge-wait-acquire` from the primary
+checkout internally only for the `git merge --ff-only` critical section and
+releases it on exit (pre-acquiring the merge lock in the caller blocks the
+helper's own acquire). When a caller acquires a checkout-keyed lock directly
+via `scripts/done-lock.sh` outside `land_squash.sh`, run the acquire and
+release from the checkout root every consumer validates against (`done-lock.sh`
+merge mode now keys per-repository via `--git-common-dir`, while done mode
+stays keyed per-worktree on `--show-toplevel`).
 
 **Principle:** Family D (state-first: the lock record is keyed state; write
-it from the checkout every consumer validates against).
+it from the checkout every consumer validates against, and never duplicate a
+lock the helper itself owns).
 
-**Trigger:** a merge-locked landing staged inside an ad-hoc worktree, where
-the natural habit is to acquire the lock where you land.
+**Trigger:** staging a landing from a linked worktree, or manually acquiring
+a checkout-keyed lock (`scripts/done-lock.sh`) in a multi-worktree repo.
 
-**Why:** witnessed 2026-10-16 (playbook repo): the acquire ran inside the
-authoring worktree and the landing refused on the root mismatch; the retry
-acquired at the primary checkout and landed the same bytes unchanged.
+**Why:** historical witness 2026-10-16 (playbook repo, before per-repository
+merge-lock keying in `done-lock.sh` and before the 2026-11-22 `e7abdec40`
+simplification that removed `land-worktree` and moved merge-lock acquisition
+inside `land_squash.sh`): the caller ran `merge-wait-acquire` inside the
+authoring worktree and the removed `land-worktree` command refused on the
+`repo_root` mismatch (`merge lock record repo_root ... does not equal this
+repository's primary checkout root`); acquiring at the primary checkout
+resolved the mismatch and landed the same bytes unchanged.
 
-**See also:** #35 (lock exports die at the tool-call boundary; the hold
-record is the recovery source); #43 (a per-call shell resets cwd to the
-primary checkout); #54 (land and land-worktree carry opposite
---expected-tip contracts).
+**See also:** #14 (capture every acquire export), #35 (lock exports die at
+the tool-call boundary; the hold record is the recovery source), #43 (a
+per-call shell resets cwd to the primary checkout), #54 (derive helper flag
+and argument contracts per subcommand from current usage), #574 (current
+`land` tip-subject, committed-bytes, and stopped-landing consolidation
+behavior).
 
 ## 62. Re-Derive a Script's Flag Grammar at Invocation, Not from Memory
 
@@ -2215,9 +2240,9 @@ the remaining probes), #82 (re-derive the guard's own constants from disk).
 
 **Trigger:** any scheduling ask on a repository that already runs scheduled carriers, especially a resume ask following an operator pause, which may itself have armed one.
 
-**Rule:** Before creating a scheduled carrier, list the existing automations. A live one-shot (enabled, unfired) already covering the ask's window and mandate is patched or reported, never stacked: aligned carriers fire together, and every copy but the claim winner becomes a redundant session racing the same lane.
+**Rule:** Follow `AGENTS.md` (`Scheduling asks (verb contract)`): list existing automations before arming so overlap is visible, create a new carrier for an ask that adds or re-issues a mandate, and patch only on an explicit move of the asking session's identified carrier; payload-side checks (branch claim, merge lock, disk re-derivation) resolve any runtime collision.
 
-**Why:** witnessed 2026-10-18 (playbook repo): three one-shot carriers covering the same wall-clock window fired together, and two sessions executed the same authoring resume in parallel. The collision resolved cleanly because the coordination surfaces held: the second reader adopted the stale claim through its own takeover rules, detected the winner's staged record diverging from its own panel returns at the staging surface, and stood down before any mutating write (#13's discipline at the staging boundary). Both sessions had still spent full review panels, and the redundant session's findings survived only in its conversation. The duplicate-parent tripwire covers the recurring loop carrier; nothing gated stacking ad-hoc one-shots. Second witness 2026-11-16 (same repo): three identically-prompted exec one-shots armed in one operator window all fired within the same second, and their sessions raced the same two queue entries; both races resolved through the disk re-derivation at work time, but only after one session had built a full duplicate implementation the rule's pre-arm listing would have prevented.
+**Why:** witnessed 2026-10-18 (playbook repo): three one-shot carriers covering the same wall-clock window fired together, and two sessions executed the same authoring resume in parallel. The collision resolved cleanly because the coordination surfaces held: the second reader adopted the stale claim through its own takeover rules, detected the winner's staged record diverging from its own panel returns at the staging surface, and stood down before any mutating write (#13's discipline at the staging boundary). Both sessions had still spent full review panels, and the redundant session's findings survived only in its conversation. The duplicate-parent tripwire covers the recurring loop carrier; nothing gated stacking ad-hoc one-shots. Second witness 2026-11-16 (same repo): three identically-prompted exec one-shots armed in one operator window all fired within the same second, and their sessions raced the same two queue entries; both races resolved through the disk re-derivation at work time, after one session had built a full duplicate implementation before runtime checks stood it down (under the superseded patch-never-stack wording, pre-arm listing had been meant to prevent stacking). Third witness 2026-11-29 (same repo, sess_ac196e84 / sess_483448c3): two sessions following the old patch-never-stack wording patched the same carrier in opposite directions within half a minute; the operator corrected the rule live that an ask adding or re-issuing a mandate creates a new carrier, while patching is only for an explicit reschedule or move of one carrier.
 
 **See also:** #13 (the run-side stand-down when a peer lands the same unit mid-run), #66 (the write-time destination re-survey while a peer closeout is in flight).
 
@@ -2229,9 +2254,9 @@ the remaining probes), #82 (re-derive the guard's own constants from disk).
 
 **Rule:** Before ending, route every uniquely-held item of evidence durably: name it in the stand-down report with its full substance (measurement, anchor, concrete fix), or file it beside the winner's record once the lane settles. A report is durable; a conversation transcript is not.
 
-**Why:** witnessed 2026-10-18 (playbook repo): a redundant session's two-worker review panel returned three measured residuals the winning session's certified record and residuals row do not carry; they survived only because the stand-down report named each with its measurement and concrete fix, which is what let the follow-up pass route them beside the winner's row. The #86 rule prevents the collision; this one contains its cost when a collision happens anyway.
+**Why:** witnessed 2026-10-18 (playbook repo): a redundant session's two-worker review panel returned three measured residuals the winning session's certified record and residuals row do not carry; they survived only because the stand-down report named each with its measurement and concrete fix, which is what let the follow-up pass route them beside the winner's row. Listing under #86 exposes overlap context while payload-side checks resolve the collision; this rule contains the cost when a parallel session stands down.
 
-**See also:** #86 (the prevention side of the same collision), #13 (the stand-down discipline whose report carries the evidence), #66 (fold into the winner's record instead of writing a duplicate).
+**See also:** #86 (listing exposes overlap; payload-side checks resolve collisions), #13 (the stand-down discipline whose report carries the evidence), #66 (fold into the winner's record instead of writing a duplicate).
 
 ## 88. Re-Derive Prepared Edit Spans After a Branch Switch
 
@@ -2391,11 +2416,11 @@ A fresh execution worktree's wholesale reviews transfer-in (the Worktree-first s
 
 ## 99. Route the Landing Critical Section Through the Landed Helper, Never a Hand-Composed Squash
 
-**Rule:** when the Worktree-first standard's landing bullet names a helper invocation (`scripts/land_squash.sh land-worktree`) as the class's mechanical operation, the landing runs through that helper; a hand-composed rebase-plus-squash-plus-compare-and-swap sequence reproduces the shape but silently skips the gates the helper owns: base freshness (`reverse_squash_guard.py check-landing`), the plans-egress archive gate (`check-archive`) on any landing that moves plan files into an archive directory, and the helper's outcome-contract routing.
+**Rule:** every branch landing runs through `scripts/land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]` (per `agents/skills/execute-plan/worktree-first.md` Lifecycle step 4 and `agents/skills/done/SKILL.md` Step 3); a hand-composed rebase-plus-squash-plus-merge sequence reproduces the surface shape but silently skips what the helper owns: rejecting uncommitted tracked changes in the branch worktree, squashing and rebasing onto the base branch outside the lock, running `--test-cmd` and `cause_check.py lean-check` on changed top-level plans before lock acquisition, managing the merge lock (`done-lock.sh merge-wait-acquire` and `merge-release`) around the primary-branch check and `git merge --ff-only`, retrying once with no forcing while keeping the branch on stop, and routing through `scripts/OUTCOME_CONTRACT.md` exit codes (`0`/`1`/`3`). For current tip-subject composition, committed-bytes-only behavior, and recovery after a stopped attempt, see #574.
 
-**Why:** witnessed 2026-10-19 (playbook repo): two plan-execution landings were hand-composed (manual rebase, manual squash commit, manual `git update-ref` with the parentage gate run by hand) and moved executed plans into `completed/` without the archive-egress gate the doctrine requires at that checkpoint; the landings were correct by luck, not by gate. Re-witnessed 2026-10-22 (exec-mode ad-hoc run): the run's first ad-hoc landing was again hand-composed (`git merge --squash` plus a hand commit in the primary checkout) before the run noticed this lesson and routed its second landing through `scripts/land_squash.sh land`; the composed landing skipped the helper's gates and was accepted as landed history under the base-branch immutability rule. Re-witnessed again 2026-10-22 (parallel exec-mode run, max 3): both of that run's worktree landings were hand-composed (manual rebase, `git commit-tree` squash plus two-value `git update-ref`), each skipping the helper's parentage and tree-equality gates; the ad-hoc arm's landing sentence never names the helper, which is the suspected reason the form keeps recurring.
+**Why:** historical witnesses from before the 2026-11-22 simplification (`e7abdec40`, which retired `land-worktree`, `reverse_squash_guard.py check-landing`, `check-archive`, and the parentage/tree-equality/compare-and-swap gates while keeping helper-routed landings mandatory): witnessed 2026-10-19 (playbook repo), when two plan-execution landings were hand-composed (manual rebase, manual squash commit, manual `git update-ref` with the parentage gate run by hand) and moved executed plans into `completed/` without the then-required `check-archive` egress gate. Re-witnessed 2026-10-22 (exec-mode ad-hoc run): the first ad-hoc landing was hand-composed (`git merge --squash` plus a hand commit in the primary checkout) before the run routed its second landing through `scripts/land_squash.sh land`. Re-witnessed again 2026-10-22 (parallel exec-mode run, max 3): both worktree landings were hand-composed (manual rebase, `git commit-tree` squash plus two-value `git update-ref`), skipping the helper's then-active parentage and tree-equality gates.
 
-**See also:** #34 (`--expected-tip` is the base tip), and the landing bullet in `agents/skills/execute-plan/SKILL.md` (the worktree-complete class's helper invocation is the operation of record).
+**See also:** #34 (re-derive landing-helper flags from current usage and refusals), #264 (route worktree landings through `land_squash.sh`), #574 (current `land` tip-subject, committed-bytes, and stopped-landing consolidation behavior), `agents/skills/execute-plan/worktree-first.md` Lifecycle step 4, and `agents/skills/done/SKILL.md` Step 3.
 
 ## 100. A Ref-Only Landing Into a Peer-Held Primary Checkout Leaves Reversal-Shaped Staged Residue at Switch-Back
 
@@ -4017,7 +4042,7 @@ Re-witnessed 2026-11-01/02 (done-setup-staging-doc-foreign-arrival-default execu
 
 **Rule:** before staging, re-read the edited file inside the committing shell and compare its sha256 against the expected bytes (the receipt or pre-computed digest); on a mismatch, or on a pure-rename diff (`R100`) where an edit was expected, stop and re-stage from the verified bytes. Never diagnose staged content from the writing tool's success message.
 
-**Why:** witnessed 2026-10-26 (playbook repo, execute-plan Phase 4 archive pass): the editor reported the disposition section written, but the same turn's `git mv` staged pre-edit bytes and the archive commit landed as a 100% rename without the fold; the amend re-staged the real bytes. The same session saw `ls` report a populated directory as empty minutes before listing it in full, so the stale view is real, not hypothetical.
+**Why:** witnessed 2026-10-26 (playbook repo, execute-plan Phase 4 archive pass): the editor reported the disposition section written, but the same turn's `git mv` staged pre-edit bytes and the archive commit landed as a 100% rename without the fold; the amend re-staged the real bytes. The same session saw `ls` report a populated directory as empty minutes before listing it in full, so the stale view is real, not hypothetical. Re-witnessed 2026-12-01 (playbook repo, execution archive pass): content edits applied before `git mv` staged the rename at the pre-edit blob and the riders commit carried a pure rename without the flip; the working-tree file held the edits, so a working-tree grep verified nothing - the committed-blob read (`git show HEAD:<path>`) is the check that exposes the loss, and a follow-up commit re-staged the content past the rename.
 
 **See also:** #108 (an evidence digest comes from the bytes on disk), #43 (per-call shell resets mask which checkout staged a write).
 
@@ -4269,7 +4294,7 @@ Re-witnessed 2026-11-01/02 (done-setup-staging-doc-foreign-arrival-default execu
 
 **Trigger:** authoring or executing a dispatch payload (a log entry's prompt field, a task brief, a carrier instruction) for work whose surface already carries a standing contract (a mandatory panel, an isolation standard, a landing route), especially when the payload's gate list was written to be "helpfully concrete" for the specific pick.
 
-**Rule:** a payload inherits its surface's standing contract by reference and may add specificity on top, never subtract beneath it: do not enumerate a gate list that shadows the owning contract's machinery; when a payload does restate gates, read the discrepancy as a defect in the payload (or in the emission contract that allowed it), not as permission. Symmetrically, when executing a payload, re-derive the full duty set from the owning contract before starting, and treat "the payload did not name it" as never a reason to skip a mandated step.
+**Rule:** a payload inherits its surface's standing contract by reference and may add specificity, never subtract from or shadow it; read any discrepancy as a defect, not permission, and re-derive full duties from the owning contract before starting so omitted steps are never skipped. For entry picks, hand-issued payloads follow the `Prompt entry duties` occupancy rule in `agents/skills/maintenance/decisions.md` (claim-keyed, never file overlap; keep scanning distinct entries and leave shared files to landing's lock and checks).
 
 **Why:** witnessed 2026-10-26 (playbook repo, interactive exec mandate): the picked ad-hoc entry's prompt named exactly three gates (pins suite, em-dash gate, hygiene scan) while the owning ad-hoc arm mandated the focused review panel, the panel receipt, the ad-hoc worktree, and the squash-landing route; the run followed the prompt verbatim and landed with the arm's machinery absent, and the operator corrected it in-session. The fix is emission-side (the investigate contract forbidding shadowing gate lists in ad-hoc payloads) plus a mandate-wording clause; row and plan entry landed the same day.
 
@@ -4349,11 +4374,11 @@ Re-witnessed 2026-11-01/02 (done-setup-staging-doc-foreign-arrival-default execu
 
 **Trigger:** landing a run branch as a squash merge from an execution worktree, at the point of composing the landing critical section.
 
-**Rule:** the worktree-complete class (plan landings, plan execution landings, ad-hoc maintenance landings) routes solely through `bash scripts/land_squash.sh land-worktree --branch <source-branch> --expected-tip <sha> --message <text>` under the acquired merge lock; the operative text (agents/skills/execute-plan/worktree-first.md, lifecycle step 4's class-ownership paragraph) never authorizes a hand-composed equivalent, and the helper owns the gate set (tree equality, base freshness, parentage gates, compare-and-swap) a hand sequence must otherwise re-derive line by line. When a hand-composed squash is nevertheless being diagnosed or repaired outside the class, detach at the base the landing builds onto (the current default-branch tip), never at the source branch's own tip: a detach at the branch tip makes the squash a silent no-op ("nothing to commit, working tree clean").
+**Rule:** every worktree landing (plan landings, plan execution landings, ad-hoc maintenance landings) routes solely through `bash scripts/land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]`; the operative text (`agents/skills/execute-plan/worktree-first.md` Lifecycle step 4 and `agents/skills/done/SKILL.md` Step 3) never authorizes a hand-composed equivalent, and the helper owns the full landing sequence (worktree-cleanliness refusal on uncommitted tracked changes, squash and rebase onto the base branch, `--test-cmd` and `cause_check.py lean-check` outside the lock, internal merge-lock acquire and release around the primary-branch check and `git merge --ff-only`, one retry, no forcing). Follow #574 for current tip-subject composition, committed-bytes-only behavior, and stopped-landing consolidation recovery. When a hand-composed squash is nevertheless being diagnosed or repaired outside a normal landing, detach at the base the landing builds onto (the current default-branch tip), never at the source branch's own tip: a detach at the branch tip makes `git merge --squash` a silent no-op ("nothing to commit, working tree clean").
 
-**Why:** witnessed 2026-10-27 (playbook repo): an ad-hoc landing session hand-composed the whole critical section (detach, merge --squash, commit, parentage gates, CAS) instead of the helper invocation; its first squash attempt detached at the branch tip and staged nothing, and the second attempt passed its re-derived gates but skipped the helper's own pre-refusals (lock-record verification, base-freshness check-landing, porcelain snapshot). The landing itself verified clean, and this correction is the additive record of the deviation (the base-branch immutability rule keeps the landed commit untouched).
+**Why:** historical witness 2026-10-27 (playbook repo, before the 2026-11-22 `e7abdec40` simplification that retired `land-worktree --branch <source-branch> --expected-tip <sha> --message <text>`, caller-held merge-lock handoff, lock-record verification, `check-landing`, parentage/tree-equality, CAS, and porcelain-snapshot checks): an ad-hoc landing session hand-composed the whole critical section (detach, `merge --squash`, commit, parentage gates, CAS) instead of invoking the helper; its first squash attempt detached at the branch tip and staged nothing, and the second attempt passed its re-derived gates but skipped the helper's then-active pre-refusals. The landing itself verified clean, and this correction is the additive record of the deviation (the base-branch immutability rule keeps the landed commit untouched).
 
-**See also:** agents/skills/execute-plan/worktree-first.md lifecycle step 4 (the class-ownership paragraph is the operative source).
+**See also:** `agents/skills/execute-plan/worktree-first.md` Lifecycle step 4, `agents/skills/done/SKILL.md` Step 3, #99 (route the landing critical section through the landed helper), #574 (current `land` tip-subject, committed-bytes, and stopped-landing consolidation behavior).
 
 ## 265. Derive a Reconciliation's Declared Values From the Live Artifact, Never From the Origin Row's Prose
 
@@ -5700,17 +5725,17 @@ Sixth witness extension to #65 (2026-11-02, execution run landing, three-way lan
 
 Seventh witness extension to #65 (2026-11-02, execution run landing, main-rider digest correction): the completion record's egress digest is GATE-QUOTED, not pre-image-derived - the archive gate's refusal names the exact sha256 it matches against (bytes at the gate's own resolution point, not the obvious pre-image tip), and a rider minted from a self-derived pre-image sha costs one extra rider+rebase+re-land round-trip; mint the record with the value quoted verbatim in the refusal (or leave a placeholder and patch it from the refusal text) instead of re-deriving.
 
-## 378. Land Through the Sanctioned Landing Helper, Message Composed Before the Lock
+## 378. Land Through the Sanctioned Landing Helper, Subject Composed Before Landing
 
 **Principle:** Family D adjacent (the owning machinery already prescribes the landing path; improvising it re-derives its guarantees worse).
 
-**Trigger:** an execution or ad-hoc run reaches the landing critical section holding a live merge lock and the executor assembles the landing from raw git commands (a manual squash, a `commit-tree`, a CAS `update-ref`) instead of the helper the run's template prescribes.
+**Trigger:** an execution or ad-hoc run reaches the landing step and the executor assembles the landing from raw git commands (a manual squash, a `commit-tree`, a CAS `update-ref`) instead of invoking `scripts/land_squash.sh`.
 
-**Rule:** run the landing through `scripts/land_squash.sh` (`probe` before the lock, `land-worktree` under it) with the final `--message` composed BEFORE lock acquisition. A hand-rolled landing skips the helper's built-ins (the parentage-gate pre-swap leg, the porcelain snapshot, path-exclusive restore on failure) and invites in-lock churn: this run's placeholder message forced a post-landing rewrite, and the obvious repair tool refuses there (`git commit --amend` on a detached empty squash commit fails with "would make it empty"), so the correction costs a second `commit-tree` + CAS round-trip. If a message correction inside the lock is ever unavoidable, `commit-tree` over the same tree with the same parent is the working repair; plan not to need it.
+**Rule:** run every landing through `scripts/land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]` with the final landing subject already authored on the task branch tip BEFORE invoking the helper (see #574 for current tip-subject composition, committed-bytes-only behavior, and stopped-landing consolidation recovery). Do not manually pre-acquire the merge lock or hand-roll a squash, `commit-tree`, or `update-ref`: the helper owns the squash, rebase, `--test-cmd`, `cause_check.py lean-check`, internal merge lock, primary-branch check, and `git merge --ff-only` critical section, avoiding ref-only index residue, empty-tree landings, and post-landing subject churn. Once a commit is reachable from the base branch, never amend it (`agents/skills/done/SKILL.md` Step 2 #6).
 
-**Why:** witnessed 2026-11-02/03 (playbook repo, maintenance exec run landing the shared-seam fence): the landing went in via manual squash + `commit-tree` + `update-ref` with a stub message (`3d2262b66`), the amend repair refused, and the message was rewritten through a second commit-tree CAS (`2c39a721f`) while holding the merge lock; `template-execution.md` lines 198/234/238 already named `land_squash.sh` as the path. A secondary effect of the ref-only landing: the primary checkout's index shows stale reverse-rename entries until touched; verify any post-landing staged entry is a byte-identical residue (0/0 diff) before restoring it, never blanket-unstage. Post-hoc invariant audit 2026-11-16: parentage, two-commit shape, and ref hygiene pass, but the landing commit's tree is identical to its parent (it landed no bytes) and repo-wide pickaxe finds the plan's operative skill spans and companion pins in no commit's operative surfaces (plan and records documents only, never agents/ or scripts/) - the plan was archived as executed over records-only commits (remedy row: docs/history/backlog/2026-11-16-shared-seam-fence-operative-bytes-never-landed.md).
+**Why:** historical witness 2026-11-02/03 (playbook repo, maintenance exec run landing the shared-seam fence, before the 2026-11-22 `e7abdec40` simplification that retired `probe`, `land-worktree`, `--message`, caller-held lock handoff, and the parentage-gate/porcelain-snapshot/path-exclusive-restore legs): the landing went in via manual squash + `commit-tree` + `update-ref` with a stub message (`3d2262b66`), `git commit --amend` refused on the detached empty commit ("would make it empty"), and the message was rewritten through a second `commit-tree` + CAS round-trip (`2c39a721f`) while holding the merge lock (a retired ref-only workaround that no longer applies under `git merge --ff-only`); `template-execution.md` already named `land_squash.sh` as the path. A secondary effect of that ref-only landing: the primary checkout's index showed stale reverse-rename entries until touched; verify any post-landing staged entry is a byte-identical residue (0/0 diff) before restoring it, never blanket-unstage. Post-hoc invariant audit 2026-11-16: parentage, two-commit shape, and ref hygiene passed, but the landing commit's tree was identical to its parent (it landed no bytes) and repo-wide pickaxe found the plan's operative skill spans and companion pins in no commit's operative surfaces (plan and records documents only, never agents/ or scripts/) - the plan was archived as executed over records-only commits (remedy row: docs/history/backlog/2026-11-16-shared-seam-fence-operative-bytes-never-landed.md).
 
-**See also:** #65's witness family (landing-side disclosure and rider discipline), #373 (sha-verified unstage-restage for foreign staged entries - the same scoped-not-blanket restore rule on the primary).
+**See also:** #65's witness family (landing-side disclosure and rider discipline), #99 and #264 (route landings through `land_squash.sh`), #373 (sha-verified unstage-restage for foreign staged entries - the same scoped-not-blanket restore rule on the primary), #574 (current `land` tip-subject, committed-bytes, and stopped-landing consolidation behavior).
 
 ## 379. Pin a Plan's Change-Set Validation to the Landing Commit, Never to a Moving Ref
 
@@ -6279,7 +6304,7 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 **Rule:** stage (or at least `git add`) the plan's content edits before the rename, or run the rename first and edit the archived path afterward. A bare `git mv` after uncommitted content edits stages the rename against the HEAD blob, so the egress bytes land stale (missing the Executed flip and the disposition section) and only a post-commit `git status` catches it.
 
-**Why:** witnessed 2026-11-09 (playbook repo, the closeout-migrate-stale-landing-sha-comment exec run): sed + heredoc edits to the plan preceded the `git mv`; the rename commit captured the pre-edit blob, and the working tree surfaced a modified archived file after the commit. Amended before landing; no gate fired, the discipline gap was caught only by inspection. Re-witnessed 2026-11-26 (playbook repo, an exec run's completion pass): the Executed flip and uncommitted plan ticks preceded the `git mv`; the commit staged the rename against the HEAD blob (a 0-line rename) while the flip and ticks stayed as unstaged working-tree mods, caught by the post-commit `git status`; amended before landing.
+**Why:** witnessed 2026-11-09 (playbook repo, the closeout-migrate-stale-landing-sha-comment exec run): sed + heredoc edits to the plan preceded the `git mv`; the rename commit captured the pre-edit blob, surfacing a modified archived file afterward. Amended before landing; no gate fired, the discipline gap was caught only by inspection. Re-witnessed 2026-11-26 (playbook repo, an exec run's completion pass): the Executed flip and uncommitted plan ticks preceded the `git mv`; the commit staged the rename against the HEAD blob while the flip and ticks stayed unstaged, caught by the post-commit `git status`; amended before landing. Re-witnessed 2026-12-01 (playbook repo, the selection-shadow-dispositions exec run): the flip preceded the `git mv`; the rename staged the HEAD blob; the landed-archive SHA-256 verification caught the stale bytes pre-landing, and add + amend + re-verify landed clean. Third ordinal witness: the standing decline re-affirmed; the prescribed archive-bytes digest verification is the catch layer; no new machinery.
 
 **How to apply:** in the completion pass, order as: edit plan bytes -> `git add` the plan -> `git rm` origin row -> `git mv` plan to completed/ -> commit; or rename first, then edit. Either ordering makes the rename carry the final bytes.
 
@@ -6295,13 +6320,13 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 **See also:** #423 (verify a finding's premise against the source), #206 (delta-round blind probe).
 
-## 431. Read-State Does Not Survive Compaction Or The Subagent Boundary
+## 431. Edit and Write Require a Same-Session Read Tool Call
 
-**Trigger:** an Edit or Write is refused with "File has not been read yet" (or "modified since read") immediately after a context-compaction boundary, a session resume, or inside a freshly spawned subagent, on a file the session believes it has already read.
+**Trigger:** an Edit or Write is refused with "File has not been read yet" (or "modified since read") after compaction or resume, in a fresh subagent, or on a file read only via shell or a prior subagent report.
 
-**Rule:** treat the refusal as expected read-state loss, not a defect: re-Read the file and retry the edit unchanged. Plan for it at boundaries: the first edit to each file after a compaction follows a fresh Read, and a file a subagent read is unread in the parent (read state never crosses the boundary in either direction).
+**Rule:** treat the refusal as expected read-state loss, not a defect: run the Read tool on the file and retry the edit unchanged. Plan ahead: the first edit after compaction needs a fresh Read, shell reads do not count as a Read, and read state never crosses a subagent boundary in either direction.
 
-**Why:** witnessed across one 24h window (2026-11-09/10, playbook repo): 9 "File has not been read yet" refusals across six automation-born sessions (exec runs that compact mid-run, resumed authoring sessions) and one subagent, plus 4 "modified since read" refusals where two writers shared a checkout. Every instance self-healed with one Read plus retry; none indicated a real edit conflict, yet each cost a failed tool call and a diagnosis pause. Re-witnessed 2026-11-24 (playbook repo): the harness itself re-injected the auto-memory index mid-session, with no compaction, resume, or subagent involved, and the next Edit on that file refused with the same message; one targeted Read of the edit region plus an unchanged retry healed it, per the rule. Re-witnessed 2026-11-28 (playbook repo, third ordinal, a 24h fleet window): about 12 more refusals, now dominated by parallel-writer races on the shared auto-memory index (fleet sessions read the index at start and appended at closeout, losing to a sibling's intervening write; an anchor line vanished under a sibling's rewrite; post-compaction "not been read yet" hit memory topic files; a parent's plan-file edits lost to its own review workers' writes the same way). Every instance self-healed with one fresh Read plus retry, per the rule; the recurrence route opened the surface row `docs/history/backlog/2026-11-28-memory-index-write-contention-fleet-parallel.md`.
+**Why:** witnessed 2026-11-09/10 (playbook repo, 24h window): 9 "File has not been read yet" refusals across six automation-born sessions and one subagent, plus 4 "modified since read" races; each self-healed with one Read plus retry. Re-witnessed 2026-11-24: mid-session harness re-injection of the auto-memory index refused the next Edit until a fresh Read. Re-witnessed 2026-11-28 (24h fleet window): ~12 refusals, dominated by parallel-writer races on the auto-memory index and plan files (opened `docs/history/backlog/2026-11-28-memory-index-write-contention-fleet-parallel.md`). Re-witnessed 2026-11-21 to 2026-11-28: the unattributed friction audit logged 186 Edit and 23 Write read-precondition refusals; the separate session-rem 7-day digest logged 200 unclassified Edit/Write errors across 76 top-level ZCode sessions. These refusals were not limited to compaction, resume, or subagent cases; preceding shell-read order stays unverified because the reader omits command order. Three follow-on friction-audit runs recorded in the origin row (2026-11-30 to 2026-12-02) logged 16 more Edit not-read and 2 stale-read (1 Edit, 1 Write) refusals.
 
 **See also:** #97 (fresh-read edit anchors), #195 (twice-refused edits become one atomic rewrite), #360 (re-run pre-compaction decisions on fresh reads).
 
@@ -7042,17 +7067,17 @@ parse.
 
 **See also:** #104-class (the origins gate's fold-then-delete shape for origin rows), the prune-audit's fixed evidence precedence (plan-file witness, then commit-message receipt, then log ledger line, then tip receipt) in scripts/check_prompt_log_origins.py.
 
-## 500. Landing Subjects Follow the Landing-Claim Grammar Prefixes
+## 500. Keep Landing Subjects Distinct From Payload-Commit Subjects (Historical Grammar Check)
 
-**Principle:** Family E (machine-checked contracts bind to their declared surface: the landing commit's claim is its subject line, parsed by prefix).
+**Principle:** Family E (a landing commit's subject is its landing claim; keep it intentional and distinct from internal payload-commit subjects).
 
-**Trigger:** a worktree landing passes `land_squash.sh land-worktree --message` whose subject opens with an area-prefixed payload-commit form (`execution: apply ...`) instead of one of the recognized landing-claim grammar prefixes (`plans: file `, `plans: land `, `done: execute `, `execute-plan: land `, `author: land `, `adhoc: land `).
+**Trigger:** preparing a landing through `scripts/land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]` when the branch tip still carries an internal payload-commit subject rather than the intended landing subject.
 
-**Rule:** open the landing commit subject with the recognized prefix matching the landing kind (an executed plan lands as `execute-plan: land <slug>`); keep the area-prefixed summary forms for payload commits inside the branch, not for the landing claim itself. The pre-compose warning names the recognized set; a landing retry must rephrase before composition.
+**Rule:** `scripts/land_squash.sh` no longer checks landing-claim prefixes or accepts a message flag (retired on 2026-11-22 in `e7abdec40`; see Why for the historical prefix contract). Keep internal payload-commit summaries separate from the landing claim by authoring the intended landing subject on the branch tip before invoking `land`, following #574 (the single current reference for tip-subject composition, committed-bytes-only behavior, and stopped-landing consolidation recovery).
 
-**Why:** witnessed 2026-11-22 (playbook repo, execute-plan dead-authoring-carrier-residue-undecayed): the first landing attempt carried `execution: apply dead-authoring-carrier-residue-undecayed (...)`, the checker warned the subject matched no recognized landing-claim grammar prefix, and the retry rephrased to `execute-plan: land ...`; the landing then composed cleanly with the other pre-compose checks (the prune-audit and archive-egress legs) all passing.
+**Why:** historical witness 2026-11-22 (playbook repo, execute-plan dead-authoring-carrier-residue-undecayed, recorded before `e7abdec40` later the same day removed `land-worktree --message`, the landing-claim grammar check, and the prune-audit and archive-egress legs): the first landing attempt passed `execution: apply dead-authoring-carrier-residue-undecayed (...)`, the then-active checker warned that the subject matched none of the retired landing-claim prefixes (`plans: file `, `plans: land `, `done: execute `, `execute-plan: land `, `author: land `, `adhoc: land `), and the retry rephrased to `execute-plan: land ...`, after which the landing and the retired pre-compose checks all passed.
 
-**See also:** #85-class (release-summary claims), the landing grammar check in scripts/land_squash.sh.
+**See also:** #85-class (release-summary claims), #50 (compose the landing subject from the live landing contract), #574 (current `land` tip-subject, committed-bytes, and stopped-landing consolidation behavior).
 
 ## 501. The Archive-Egress Evidence Leg Hashes the Egress Bytes, Not the Mint-Time Plan Bytes
 
@@ -7836,7 +7861,7 @@ No sibling See-also: the constraint is module-local to the lane's shared state. 
 
 **Rule:** enumerate the pinned text's readers over the whole tree before rewording it; landed records with grep-based check blocks count as readers beside test files. Re-run each reader's block against the new bytes in the same change. A semantic-parity review does not substitute: case normalization, punctuation moves, and spacing changes preserve meaning while silently breaking a substring pin.
 
-**Why:** witnessed 2026-11-28 (playbook repo, execution run): a run re-anchored a rewritten module on another plan's landed text, verified semantic parity, and grepped only the two test suites for pins; the landing plan's archived record pinned five substrings of the same module in its own validation block. The final-pass review ran the record's pins: four passed, one failed on a case flip. Embedding the pinned bytes in a counter-visible sentence restored every pin.
+**Why:** witnessed 2026-11-28 (playbook repo, execution run): a run re-anchored a rewritten module on another plan's landed text, verified semantic parity, and grepped only the two test suites for pins; the landing plan's archived record pinned five substrings of the same module in its own validation block. The final-pass review ran the record's pins: four passed, one failed on a case flip. Embedding the pinned bytes in a counter-visible sentence restored every pin. Re-witnessed 2026-12-02 (playbook repo, execution run): a review round reworded a protocol step that the run's own plan pinned as an occurrence-exact substring; the fold validated through the generic gates only, and the exit-hybrid round re-ran the plan's check and found it exiting 1 at the fold commit. The repair reverted to the pinned wording, which also resolved the round's redundancy complaint.
 
 **See also:** #70 (a pinned phrase reflowed across lines fails an occurrence-exact pin), #71 (identify the pinned gate invocation before repairing a validator refusal).
 ## 561. A Parity Fixture Pins Its Storage Classes Per Row on Both Stores Before Its Comparison Counts
@@ -8033,3 +8058,65 @@ slicing, so the pass fails instead of duplicating.
 **Why:** witnessed 2026-11-30 (context-wall plan execution, r1 review): five of six deletion hunks were pure restatement removals, but one retired the live instruction to treat a retracted attribution as superseded wherever quoted; the retraction sentence alone still implied it, yet no text instructed the triager. The review restored four words.
 
 **See also:** #575 (measure the balance at char level), #374 (budget the balance across tasks at authoring).
+
+## 577. A Dissolved Disposition Name May Still Live in the Owning Tool's Emitted Vocabulary
+
+**Trigger:** an operative-text rewrite dissolves a named disposition while the script or tool the rewritten text governs keeps emitting the dissolved name in machine-readable output.
+
+**Rule:** when a skill-text rewrite dissolves a disposition name, grep the owning tool's emitted vocabulary (exit-code maps, JSON verdict strings, help epilogs) for the dissolved name in the same change; a live script-side label the corpus no longer defines needs an explicit read-as mapping clause (or a paired script-side alias) so a consumer parsing the field the text points at cannot implement the dissolved behavior.
+
+**Why:** witnessed 2026-11-30 (dispatch-threshold-work-to-wall plan Task 1 intermediate review): the rewritten exit-3 clause renamed the unfit reading below-threshold-only, but the unchanged probe script's exit map, JSON verdict string, and help epilog still read defer-reset and deferred to the window end; a dispatching session reconciling the JSON label against the corpus could have recreated the dissolved fire-past-reset deferral the plan existed to kill. Caught as an in-diff carve-out; fixed with a one-clause label mapping, byte-paid.
+
+**See also:** #576 (audit byte-pay deletions for operative weight).
+
+## 578. A Multi-Instant Rule Needs Its Consequence Scoped Per Instant
+
+**Trigger:** a rewritten rule names several check instants (for example the proposed fire instant, the dispatch moment, and a pricing-deferred slot) and attaches one shared consequence sentence.
+
+**Rule:** when a rule names multiple check instants, scope each consequence clause to its named instant (or cross-name the sibling clause that owns the other instants); a generic consequence lets a reader apply the wrong disposition at an instant the rule also names, and the dissolved reading survives at that instant even though the primary home is correct.
+
+**Why:** witnessed twice in one run (2026-11-30, dispatch-threshold-work-to-wall execution): the quota-leg home and then the Step 4 home both gave exit 3 / below-threshold a single consequence covering the fire instant and the pricing-deferred slot, so the slot reading still yielded the dissolved fire-past-reset deferral until review scoped each consequence per instant.
+
+**See also:** #577 (a dissolved disposition name may still live in the owning tool's emitted vocabulary).
+
+## 579. A Witness-Suite Red That Fails at the Merge-Base Is a Fork-Point Artifact When Main Already Carries the Fix
+
+**Trigger:** a witness-pinned suite fails at a run's branch tip while the branch's own commits touch neither the pinned record nor the suite, and the branch forked before a main-side fix landed.
+
+**Rule:** before re-pinning a constant, adjudicating the red as pre-existing-and-accepted, or widening the branch's scope to carry the fix, run the fork-point forensics: confirm the failure exists identically at the merge-base, confirm main has already landed the fix the red demands, and confirm a clean scratch merge of main into the branch turns the suite green. When all three hold, the red is a fork-point artifact and the landing merge alone resolves it; record the forensics and move on.
+
+**Why:** witnessed 2026-11-30 (dispatch-threshold-work-to-wall execution): test_quota_wall_doctrine's two D-18 record-drift failures at the branch tip were re-derived by three consecutive review rounds before the final pass's testing worker proved the failure predates the branch, main's operator-sanctioned constant join already landed, and a scratch merge of main turned every suite green - three rounds of avoidable re-derivation for a red the merge would close.
+
+**See also:** #473 (join the pinning constant in the same change), #576 (audit byte-pay deletions for operative weight).
+
+## 580. A Plan Prompt's Verification Arm Must Be Run Before the Prompt Lands
+
+**Trigger:** authoring or revising a plan prompt, backlog row, or investigate entry whose verification instruction names test suites and a runner command.
+
+**Rule:** Run each prescribed verification command form once, in the authoring checkout, before the entry lands. Scope unittest runs to suites that are unittest-style; for pytest-style suites on a host without pytest, prescribe grep-for-named-tests byte-unchanged confirmation instead. A keep-verification arm whose command errors outright invites the executing turn to improvise tooling or misreport the gate as done.
+
+**Why:** witnessed 2026-12-01 (playbook repo): a re-scoped prompt entry closed with "verify each touched suite with focused unittest runs", but one named suite is pytest-style (module-level tests, tmp_path fixture); the prescribed run errored (ModuleNotFoundError: pytest, absent on the host), and unittest would have collected zero tests from it. The other five named suites were unittest-style and load cleanly; the arm was re-scoped to the two edited suites plus grep confirmation for the four verification-only suites.
+
+**See also:** #198 (unittest under-collects plain-function suites; that lesson's pytest remedy still needs the runner installed).
+
+## 581. A Plan's Byte-Reduction Target Must Be Priced Against Its Own Mandated Additions
+
+**Trigger:** authoring or reviewing a plan whose evaluation criteria or a task checkbox orders a net byte reduction (or any shrink target) on the edited file.
+
+**Rule:** before certification, sum the plan's mandated additions (new predicates, pointers, and exemptions its checkboxes require) against the mass its own constraints authorize for deletion; when the additions exceed the authorizable deletions, the target is unreachable, so set the floor explicitly (or convert the target to the machine-checked lean claim, for example non-test lines) instead of leaving a checkbox the execution can only fail or silently reinterpret.
+
+**Why:** witnessed 2026-12-01 (playbook repo, plan-file-move-destination-check execution): the plan ordered a net byte reduction while mandating a new file-move predicate with an owning-checkout conditional, two exemptions, a lesson pointer, and a pre-review connection sentence; maximal authorized compression still flooried at +89 bytes (lines -3), the deviation was adjudicated acceptable-with-record across the intermediate and Phase 3 reviews, and the enforcing budget gate stayed 0 blocking, so three review surfaces spent their rounds on an arithmetic fact the authoring pass could have computed in one line.
+
+**See also:** #576 (audit byte-pay deletions for operative weight).
+
+## 582. A Review Fold Stays Inside the Plan's Declared Review Scope
+
+**Principle:** Family H (verify the real thing: the plan's surface list is the landing gate's admission contract, not review-round guidance).
+
+**Trigger:** a review round folds a finding by editing a file outside the executed plan's declared Review Scope surfaces (the production code and tests lists).
+
+**Rule:** apply every fold inside the plan's declared files; when the strongest fix lands outside them, record the advisory for a follow-up surface instead of editing in-run. When a landing refuses on the lean check naming an out-of-scope path, repair by reverting that fold to the declared set and rerunning the gate, never by widening the plan or the gate mid-run.
+
+**Why:** witnessed 2026-12-02 (playbook repo, execution run): an exit-hybrid fold aligned a sibling template's prepend dedupe; the file was not in the plan's declared production list, and the landing's lean check refused the branch ("outside the plan surfaces"). Reverting the fold to the declared set and rerunning landed green; the advisory rode the exit report for a follow-up surface.
+
+**See also:** #560 (a pinned-text edit re-runs the reader's validation block), #423 (a fold's premise verifies against the source).

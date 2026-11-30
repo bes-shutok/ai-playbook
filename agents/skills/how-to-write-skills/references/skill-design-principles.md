@@ -1,6 +1,6 @@
 # Skill design principles
 
-Vendored from [mattpocock/skills `writing-great-skills`](https://github.com/mattpocock/skills/tree/main/skills/productivity/writing-great-skills) (MIT). Term definitions: [skill-design-vocabulary.md](skill-design-vocabulary.md). Repo conventions: `how-to-write-skills/SKILL.md`.
+Vendored from [mattpocock/skills `writing-great-skills`](https://github.com/mattpocock/skills/blob/6bcbcb09e2f1ed5fa20b4e890c732ecbb58c6b64/skills/productivity/writing-great-skills/SKILL.md) (MIT). Term definitions: [skill-design-vocabulary.md](skill-design-vocabulary.md). Repo conventions: `how-to-write-skills/SKILL.md`.
 
 A skill exists to wrangle determinism out of a stochastic system. **Predictability** (the agent taking the same _process_ every run, not producing the same output) is the root virtue; every lever below serves it.
 

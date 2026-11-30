@@ -1,68 +1,27 @@
 #!/usr/bin/env python3
-"""Rearm-on-touch mechanical check: the scripted form of the maintenance
-skill's Step 0 rearm-on-touch duty.
+"""Rearm-on-touch mechanical check for the maintenance Step 0 duty.
 
-Plan: docs/history/plans/2026-09-20-harness-triage-paperkeeping-dismantling-wall-clock.md,
-section "Task 3: Rearm-on-touch mechanical check". This script mirrors (never
-replaces) the duty prose in agents/skills/maintenance/SKILL.md Step 0 and the
-re-arm hygiene shape in agents/skills/maintenance/zcode.md ("Recurring
-automation recipe"): it reads the scheduler state file state-first, classifies
-the loop state, applies the three listing-gated bookkeeping edits, and emits a
-verdict or an explicit skipped-reason line.
+Mirrors agents/skills/maintenance/SKILL.md Step 0 and zcode.md ("Recurring
+automation recipe"): reads scheduler state state-first, classifies loop state,
+applies the three listing-gated bookkeeping edits, and emits a verdict. Never
+calls automation primitives; the caller runs any listing or re-arm and may pass
+--listing-json.
 
-Boundary: this script classifies, books, and decides. It NEVER calls
-automation primitives (create, update, delete, or list): the calling session
-performs any listing or re-arm the verdict calls for, optionally feeding a
-fetched listing back through --listing-json as decision input.
+Decision flow:
+1. no state file -> `no-scheduler-state-file`, rc 0;
+2. unparseable state JSON -> `malformed`, exit 3;
+3. mtime > 1 cadence (2h) -> `stale-state-listing-required` (or listing decides);
+4. state-first: parent id + null absence -> `parent-ok`; absence + live child
+   (<6h) -> `surrendered-live-child`; undispositioned `parent-paused-empty-queue|`
+   note surfaces a pause note; absence >= 2h -> `darkness-rearm-required`;
+   absence < 2h -> `listing-required` (`fresh-absence`); null parent id ->
+   `listing-required` (`null-parent-id`);
+5. with --listing-json: listing decides and applies locked bookkeeping edits
+   (parent_automation_id adopt, parent_absent_since set/clear keeping earliest,
+   rearm_note clear skipping live bounds).
 
-Decision flow (state-first, per the maintenance Step 0 bullet and the State
-file semantics):
-1. no state file            -> skipped verdict `no-scheduler-state-file`,
-                               rc 0, inert (the loop does not run here);
-2. unparseable state JSON   -> class `malformed`, tool error exit 3,
-                               loud error;
-3. state file whose own last write (mtime) is older than one cadence period
-   -> class `stale-state-listing-required` without a listing (the staleness
-   escape: only the listing decides); with a listing provided, the listing
-   decides and the verdict carries a staleness note;
-4. state-first classification:
-   - recorded parent id + null parent_absent_since  -> `parent-ok`;
-   - recorded absence + live pending child          -> `surrendered-live-child`
-     (a live pending child still explains the absence while it lives; the
-     child's verify-first FIRST ACTION records or adopts the standing parent
-     without mutation);
-   - a standing `parent-paused-empty-queue|` notes[] record carrying no
-     `disposition=` suffix surfaces a deliberate-pause note beside the
-     verdict (no new class; the touching session reads the recipe's
-     empty-queue termination bullet, its consume arm first, instead of
-     unexplained darkness);
-   - recorded absence >= one cadence period, no live child
-     -> `darkness-rearm-required` (rearm_required true);
-   - recorded absence < one cadence period, no live child
-     -> `listing-required` reason `fresh-absence`;
-   - null/missing parent id, no live child
-     -> `listing-required` reason `null-parent-id`;
-5. with --listing-json: the listing decides, and the three listing-gated
-   bookkeeping edits apply: the parent_automation_id adopt under the Step 0
-   adoption guards, the parent_absent_since set-or-clear keeping the earliest
-   value, and the rearm_note clear on an armed-again listing. The edit holds
-   the shared state-write lock across a fresh state read and targeted temp-file
-   replacement, preserving all other bytes.
-
-Recognition rule (mirrored literals): an ENABLED automation whose title equals
-the recipe title, whose prompt begins with the scheduler prompt template's
-opening line, and whose prompt contains the resolved repository root.
-
-Output: one JSON verdict line plus a one-line human summary on stdout.
-Outcome contract (scripts/OUTCOME_CONTRACT.md): every classified verdict
-(including skipped and listing-required classes) keeps exit 0 and ends
-with exactly one final ``OUTCOME: pass`` line on stdout after the verdict
-JSON (the verdict JSON stays the machine-readable payload); the
-malformed-state arm and the unexpected-exception arm are tool error
-(exit 3, ``OUTCOME: tool_error`` after the verdict JSON); a usage
-violation overrides argparse to exit 3; ``--help`` is a metadata exit
-with no ``OUTCOME:`` line. Cadence period: 2 hours. Live-child horizon:
-6 hours.
+Output: one JSON verdict line, one human summary line, and `OUTCOME: pass`
+(rc 0) or `OUTCOME: tool_error` (rc 3) per scripts/OUTCOME_CONTRACT.md.
 """
 
 from __future__ import annotations
@@ -121,6 +80,14 @@ STATE_REL_PATH = ".ai-playbook/scheduler-state.json"
 # beside the verdict; the verdict vocabulary and the exit contract are
 # unchanged.
 PAUSE_NOTE_PREFIX = "parent-paused-empty-queue|"
+LIVE_BOUND_TOKENS = frozenset({
+    "reactivation-patch-refused",
+    "reactivation-patch-unverified",
+    "refused-fallback-re-create",
+    "precheck-absent-leg",
+    "refused-delete-leg",
+    "rearm-loop-listing-guard",
+})
 
 CLASS_PARENT_OK = "parent-ok"
 CLASS_SURRENDERED = "surrendered-live-child"
@@ -500,6 +467,25 @@ def classify_with_listing(state, state_path, entries, repo_root, now, stale, not
         ) from exc
 
 
+def is_live_bound_rearm_note(note, parent_ids, now):
+    """True when note opens with a structured live-bound line matching a known
+    defect token, a matched parent automation id, and a timestamp within CADENCE."""
+    if not isinstance(note, str) or not note.strip() or not parent_ids:
+        return False
+    first = note.splitlines()[0].strip()
+    parts = [p.strip() for p in first.split("|")] if first.count("|") >= 2 else first.split()
+    if len(parts) < 3:
+        return False
+    recorded_at = parse_iso(parts[2])
+    if recorded_at is None:
+        return False
+    return (
+        parts[0] in LIVE_BOUND_TOKENS
+        and parts[1] in parent_ids
+        and timedelta(0) <= (now - recorded_at) <= CADENCE
+    )
+
+
 def _classify_with_listing_locked(state, state_path, entries, repo_root, now, stale, notes):
     """Re-evaluate listing evidence against current state while locked."""
     recorded = state.get("parent_automation_id")
@@ -521,13 +507,22 @@ def _classify_with_listing_locked(state, state_path, entries, repo_root, now, st
         notes.append("multiple differing-id matches; adoption deferred to the "
                      "duplicate-parent tripwire")
     if matches:
-        # Armed again: an ENABLED recognition match clears the absence clock
-        # and the rearm_note. The clear also covers the pre-field file: a
-        # missing parent_absent_since key yields the same canonical null via
-        # the atomic structural insert instead of skipping the edit.
+        # Armed again: clear absence clock and non-live-bound rearm_note.
+        # A missing parent_absent_since key inserts canonical null atomically.
         if absent_since_raw is not None or "parent_absent_since" not in state:
             updates["parent_absent_since"] = None
-        if state.get("rearm_note") is not None:
+        bound_ids = {
+            entry_id(e)
+            for e in entries
+            if e.get("enabled") is True
+            and isinstance(e.get("prompt"), str)
+            and e["prompt"].lstrip().startswith(RECOGNITION_PROMPT_OPENING)
+            and repo_root in e["prompt"]
+            and entry_id(e)
+        }
+        if state.get("rearm_note") is not None and not is_live_bound_rearm_note(
+            state.get("rearm_note"), bound_ids, now
+        ):
             updates["rearm_note"] = None
     elif absent_since is None:
         # First observation of the absence, at this observation's timestamp.

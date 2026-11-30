@@ -100,6 +100,8 @@ Guards, in order:
 
 **Project-tier dup check (warn-only):** project `development_lessons.md`: optional `grep -oE '^## [0-9]+' <project_corpus> | sort | uniq -d` (warn-only; the user-corpus validator's `duplicate` category via `lessons.py index` is the blocking shape a later project-tier promotion would reuse). Project corpus writes are enforced by the skill-gate learn class at edit time, not by this script step.
 
+**Focused cross-corpus preview (advisory):** after editing a project lesson, `check_lesson_scope.py <project_corpus> <company_master> --focus corpus:<line>` compares the changed post-edit block (selected by its current h1/h2 heading line) against every company-master block and reports duplicates without blocking learn. Select every block the edit touched: an insertion or modification selects the block's current heading line, a removed heading selects the merged block that absorbed its text, and multiple changed blocks pass repeated `--focus corpus:<line>` selectors (one invocation cannot mix sides; `--focus master:<line>` is the symmetric master-side form). The preview's `WARNING` lines and duplicate output are informational here; the blocking consumer is `done` Step 2 item 3.
+
 ### Lesson concision gate (required before finishing learn)
 
 Lessons are reference material read mid-task, not prose to admire. A lesson that rambles gets skimmed and the rule is lost  -  the failure mode the `i-have-adhd` skill exists to prevent. Before finishing, apply this gate to every new or substantially edited lesson (user-level `UL#N` and project `#N`):

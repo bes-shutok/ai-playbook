@@ -9,7 +9,7 @@ description: "Pre-authoring investigation for a backlog item or a small set of r
 
 **Corpus-level invocation:** Stage 0 supplies the roster; an ungrouped item forms a single-origin group. Run bounded one-group units in urgency order, completing only when all verdict-routed entries validate and commit or a skip is recorded on the origins. Progress is repository truth: group members are covered by existing `Origins:` lines, a plans-root plan, or skip headers. Resume by re-running the census and taking the next uncovered group. A fresh census must find no eligible uncovered groups before reporting completion. Keep foreign identifiers, personal data, and external details out of annotations and prompts.
 
-**Boundary:** investigate runs autonomously with no user interview and stops at the prompt entry. A plan-worthy entry routes to `docs/history/prompts/plan/`, whose plans Phase 1 owns user-facing requirements discovery and consumes the entry as design input; an ad-hoc-able entry routes to `docs/history/prompts/exec/` for an exec-mode session's ad-hoc run and never produces a plan file.
+**Boundary:** investigate runs autonomously with no user interview and stops at the prompt entry. A plan-worthy entry routes to `docs/history/prompts/plan/`, whose plans Phase 1 owns user-facing requirements discovery and consumes the entry as design input; an ad-hoc-able entry routes to `docs/history/prompts/exec/` for an exec- or dual-mode session's ad-hoc run and never produces a plan file.
 
 Run the four stages in order; the skill ends when Stage 4's write is committed on the run's own task branch in the placement root the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`) resolves (its own worktree under the worktrees resolution, the primary checkout under the primary resolution). The entry lands with `land_squash.sh` (the done skill's Step 3); under the worktrees resolution the skill never commits in the primary checkout.
 
@@ -69,20 +69,20 @@ Read these keys from the opening TOML block of `.ai-playbook/facts.md`. Fall bac
 
 ## Hard gates
 
-- Never execute or dispatch anything: the skill ends at the entry file in the directory the work-type verdict routed it to; the prompt payload is work for a later turn (an authoring turn for a plan-worthy entry, an exec-mode ad-hoc run for an ad-hoc-able entry), never for the turn that writes it.
+- Never execute or dispatch anything: the skill ends at the entry file in the directory the work-type verdict routed it to; the prompt payload is work for a later turn (an authoring turn for a plan-worthy entry, an exec- or dual-mode ad-hoc run for an ad-hoc-able entry), never for the turn that writes it.
 - Never cite a prompt entry as a plan's Backlog origin: an entry is not a backlog item; a plan produced from an entry cites it as design input in prose.
 - Keep every path repo-relative: no absolute or machine-specific paths in the skill's edits or emitted entry.
 
 ## Integration Points
 
 ### With `maintenance` skill
-Consumer. Maintenance lists and dispatches both prompt directories and investigates the best ungrouped item (`worth: yes` first) when neither directory has a ready entry; investigate's eligibility and verdict-routing rules govern. Authoring dry-exit conversion is the second form: select one eligible uncovered full-corpus group under Stage 0/1 unless the monitor investigated this cycle; the group completes after every routed entry commits or receives an investigate-defined skip. Both skills document these forms reciprocally; all calls keep the existing Stage 0 write discipline.
+Consumer. Maintenance lists and dispatches both prompt directories in urgency order and investigates the most urgent ungrouped open item per maintenance Step 3 Urgency ordering when neither directory has a ready entry; investigate's eligibility and verdict-routing rules govern. Authoring dry-exit conversion is the second form: select one eligible uncovered full-corpus group under Stage 0/1 unless the monitor investigated this cycle; the group completes after every routed entry commits or receives an investigate-defined skip. Both skills document these forms reciprocally; all calls keep the existing Stage 0 write discipline.
 
 ### With `learn` skill
 Consumer. learn's Step 1.9 (project issue backlog capture) invokes this skill anchored on the backlog items it created or updated, within the same learn run; investigate's stages, verdict routing, boundary, and hard gates apply unchanged, and its same-turn entry commit is made on the same task branch as the anchored rows (the boundary's placement root for in-tree rows, its worktree under the worktrees resolution; a destination-repository placement for off-tree rows) and lands with that branch's landing.
 
 ### With `plans` skill
-Downstream consumer of the emitted prompt: a later plans session authors from the entry as design input, per the Boundary line above; the routing bounds this section, because only a plan-worthy entry (routed to `docs/history/prompts/plan/`) is a plans session's design input, while an ad-hoc-able entry routes to `docs/history/prompts/exec/` and is consumed by an exec-mode session's ad-hoc run, never by plans. Investigate never authors the plan file itself.
+Downstream consumer of the emitted prompt: a later plans session authors from the entry as design input, per the Boundary line above; the routing bounds this section, because only a plan-worthy entry (routed to `docs/history/prompts/plan/`) is a plans session's design input, while an ad-hoc-able entry routes to `docs/history/prompts/exec/` and is consumed by an exec- or dual-mode session's ad-hoc run, never by plans. Investigate never authors the plan file itself.
 
 ### With `self-heal` skill
 Consumer. For an unresolved blocker, self-heal uses this skill's committed log entry as investigation evidence, then continues its own authorized workaround and resumption flow. That continuation belongs to self-heal after this skill's boundary; it does not dispatch or execute the emitted authoring prompt.

@@ -39,7 +39,7 @@ When Phase 4 completes, proceed to Phase 5.
 
 Delete the execute-plan session directory **only after the full workflow succeeded**. This is the last orchestrator step. A run paused by the Budget gate never reaches Phase 5; tmp cleanup stays skipped until a resumed run completes the full workflow.
 
-**Post-landing continuation duty:** after the closeout checks, an interactive turn follows the maintenance skill's execution-lane interactive continuation rule, defaulting to the closing report that names the next-highest open plan plus a ready-to-send continuation ask, and proceeding to the next digest-intact open plan only when a live continuation directive governs the session; the post-landing continuation duty references the rule and does not restate its conditions.
+**Post-landing continuation duty:** after the closeout checks, an interactive turn follows the maintenance skill's execution-lane interactive continuation rule, defaulting to the closing report that names the next most urgent eligible open plan plus a ready-to-send continuation ask, and proceeding to the next most urgent eligible open plan only when a live continuation directive governs the session; the post-landing continuation duty references the rule and does not restate its conditions.
 
 **Success checklist (all must be true before removal):**
 
@@ -97,5 +97,5 @@ test ! -e "{tmp_dir}/execute-plan/<PLAN_SLUG>" && echo "tmp cleanup OK"
 
 Report successful plan completion to the user, including the verified archive and commit identities, the Phase 3 fixed, dropped, and backlogged findings tally (backlog item paths for valid not-related findings not fixed on the branch), and that session tmp logs and any review diff snapshots under `{tmp_dir}/execute-plan/<PLAN_SLUG>/` were removed. The exit report and any user-facing completion summary must carry every `release blocker owned elsewhere` row from the staging doc's `## Release-gate ledger` verbatim (the ledger is a handoff artifact, never authorization to expand the plan). Leave review staging docs under `{reviews_dir}` for their separate lifecycle. Name the substantive change evidenced by landed paths and the plan's `Outcome` and `Observable witness`, including deliberate removals; state when no implementation was produced.
 
-**Queue-drain continuation (standing execution directive):** claim the next task by its task branch (`git branch exec/<plan-slug>-t<N> main`; an existing branch means another run holds it, so stop), execute it with the full execute-plan flow, and land with `scripts/land_squash.sh`. Stop on an empty queue, a guard fire, or a user interrupt; never stop to ask for confirmation.
+**Queue-drain continuation (standing execution directive):** claim the next task by its task branch (`git branch exec/<plan-slug>-t<N> <resolved-base>`, the base per the **Base-branch resolution rule** (`agents/skills/execute-plan/worktree-first.md`); an existing branch means another run holds it, so stop), execute it with the full execute-plan flow, and land with `scripts/land_squash.sh`. Stop on an empty queue, a guard fire, or a user interrupt; never stop to ask for confirmation.
 

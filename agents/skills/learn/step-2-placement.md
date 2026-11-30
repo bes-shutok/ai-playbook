@@ -171,7 +171,7 @@ For lessons about a skill's workflow/style or output/content requirements:
 - Concrete dates/IDs → placeholders ("2025-01-13" → "<specific date>")
 - Domain-specific assets → generic concepts ("BTC/USDT" → "asset pairs")
 
-**Commit workflow:** Commit skill changes in the skills repository (`skills_repo_path` in `~/.ai-playbook/facts.md`), separately from project changes with a clear commit message; stage the changed files by explicit path, never a directory-wide add.
+**Commit workflow:** Commit shared skill changes separately in the skills repository. Stage by path. Follow the [skill discovery and review checks](../how-to-write-skills/SKILL.md#testing-your-skills).
 
 Examples:
 - RFC section-content requirements belong in `rfc-design/SKILL.md` and `rfc-design/references/rfc-sections.md`

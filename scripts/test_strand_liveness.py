@@ -688,7 +688,7 @@ def test_genuinely_absent_branch_reads_no_strand(tmp_path) -> None:
     row = verdict["strands"][0]
     assert row["outcome"] == "claim-level"
     assert row["target"] == "example-plan"
-    assert row["verdict"] == "live"
+    assert row["verdict"] == "unattributed"
     assert "unattributed" in row["reason"]
     assert verdict["claim_probe_errors"] == 0
     assert_report_only(verdict)
@@ -1038,7 +1038,7 @@ def test_claim_branch_without_entry_enumerates_claim_level_candidate(tmp_path) -
     row = verdict["strands"][0]
     assert row["outcome"] == "claim-level"
     assert row["target"] == "unclaimed-plan"
-    assert row["verdict"] == "live"
+    assert row["verdict"] == "unattributed"
     assert "unattributed" in row["reason"]
     assert row["automation_id"] is None
     assert row["session_id"] is None
@@ -1158,7 +1158,7 @@ def test_wall_or_pause_attribution_admits_claim_candidates(tmp_path) -> None:
     assert verdict["status"] == "ok"
     assert len(verdict["strands"]) == 1
     row = verdict["strands"][0]
-    assert row["verdict"] == "live"
+    assert row["verdict"] == "unattributed"
     assert "unattributed" in row["reason"]
     assert "dispatch_instant_epoch" not in row
     assert_report_only(verdict)

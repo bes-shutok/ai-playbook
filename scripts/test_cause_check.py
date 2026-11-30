@@ -367,6 +367,75 @@ class DigestTests(TempRepoCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("no open questions", proc.stdout)
 
+    def test_digest_reports_malformed_files_in_sorted_order(self):
+        self.write("z-missing.md", "# Question: no fence at all\n\nBody only.\n")
+        self.write(
+            "a-unclosed.md",
+            "---\nasked: 2026-11-22\nfor:\n  - docs/history/plans/x.md\n# Question: fence never closes\n",
+        )
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+        self.assertIn("digest: no open questions", proc.stdout)
+        self.assertIn("malformed question files: 2", proc.stdout)
+        self.assertIn("  " + QDIR + "/a-unclosed.md", proc.stdout)
+        self.assertIn("  " + QDIR + "/z-missing.md", proc.stdout)
+        self.assertLess(
+            proc.stdout.index(QDIR + "/a-unclosed.md"),
+            proc.stdout.index(QDIR + "/z-missing.md"),
+        )
+
+    def test_digest_orders_open_residue_and_malformed_sections(self):
+        asked = (date.today() - timedelta(days=5)).isoformat()
+        self.write("open.md", GOOD.replace("asked: 2026-11-22", "asked: " + asked))
+        self.write("done.md", question('"yes"'))
+        self.write("broken.md", "no fence here\n")
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+        self.assertIn("answered residue: 1", proc.stdout)
+        self.assertIn("malformed question files: 1", proc.stdout)
+        self.assertLess(
+            proc.stdout.index("Should agents ask before they add a new rule?"),
+            proc.stdout.index("answered residue: 1"),
+        )
+        self.assertLess(
+            proc.stdout.index("answered residue: 1"),
+            proc.stdout.index("malformed question files: 1"),
+        )
+        self.assertEqual(proc.stdout.count(QDIR + "/done.md"), 1)
+        self.assertEqual(proc.stdout.count(QDIR + "/broken.md"), 1)
+
+    def test_digest_ignores_readme_directories_and_answered_folder_malformed(self):
+        self.write("README.md", "just the folder readme\n")
+        (self.repo.root / QDIR / "bad.md").mkdir()
+        (self.repo.root / QDIR / "notes.txt").write_text("not a question\n")
+        self.write("answered/orphan.md", "unclosed: ---\nno closer\n")
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+        self.assertNotIn("malformed question files:", proc.stdout)
+
+    def test_held_and_answered_skip_malformed_and_directory_siblings(self):
+        self.write("open.md", question('""', for_=[PLAN]))
+        self.write("answered/other.md", question('"yes"', for_=["docs/history/plans/other.md"]))
+        self.write("broken.md", "no fence here\n")
+        (self.repo.root / QDIR / "bad.md").mkdir()
+        held = run("held", "--repo", str(self.repo.root))
+        self.assertEqual(held.returncode, 0, held.stderr)
+        self.assertEqual(outcome(held), "OUTCOME: pass")
+        self.assertEqual(
+            [ln for ln in held.stdout.splitlines() if not ln.startswith("OUTCOME:")], [PLAN]
+        )
+        other = run("answered", "--repo", str(self.repo.root), "docs/history/plans/other.md")
+        self.assertEqual(other.returncode, 0, other.stderr)
+        self.assertIn("answered: yes", other.stdout)
+        self.assertEqual(outcome(other), "OUTCOME: pass")
+        plan = run("answered", "--repo", str(self.repo.root), PLAN)
+        self.assertEqual(plan.returncode, 1)
+        self.assertIn("answered: no", plan.stdout)
+        self.assertEqual(outcome(plan), "OUTCOME: fail")
+
 
 class ResidueAndDualFolderTests(TempRepoCase):
     """The answered-residue digest view and question lookups that resolve both folders."""

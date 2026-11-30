@@ -2,6 +2,7 @@
 asked: 2026-11-23
 for:
   - docs/history/backlog/2026-11-23-landing-mechanics-corpus-drift.md
+  - docs/history/plans/2026-11-30-landing-mechanics-corpus-drift.md
 answer: "Row fixes now, redesign later (Recommended): amend the nine rows now."
 ---
 # Question: Should the nine outdated lesson rows be amended now, or should a corpus-wide drift policy be decided first?

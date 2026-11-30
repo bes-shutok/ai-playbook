@@ -99,20 +99,19 @@ python3 "$BUDGET_PROBE" --minutes-before <N> --max-percent <P> [--runtime <id>] 
   2. Keep the guard flag armed.
      The flag is host-global: while armed it gates every session's tool calls on the host until expiry or manual removal.
      When the binding window is the weekly `secondary`, write no flag.
-     Still append the record of step 4, with resume_scheduled: no.
+     Still append the record of step 3, with resume_scheduled: no.
      Schedule nothing, and report for user decision instead.
-  3. On a host whose agent runtime supports one-shot scheduled automations, create one resume automation at the reset time.
+  3. Append a `budget_pause` record to `{tmp_dir}/plan-requirements-<slug>.md` before the scheduling step.
+     The record holds the runtime, the reset epoch and ISO time, and the thresholds used.
+     The thresholds include the protocol margin.
+     It also holds the next step that would have run, and resume_scheduled: no.
+     The record exists before the carrier, so an interruption leaves the resume path its input.
+  4. On a host whose agent runtime supports one-shot scheduled automations, create one resume automation at the reset time.
      Round the reset time up to the whole minute, then add one.
      A resume automation is a prompt that resumes this plan.
      It stands down when the plan is archived or completed.
-     When no automation can be created, report the exact manual resume command and reset time.
-     Treat the resume as manual.
-  4. Append a `budget_pause` record to `{tmp_dir}/plan-requirements-<slug>.md`.
-     The record holds the runtime, the reset epoch and ISO time, and the thresholds used.
-     The thresholds include the protocol margin.
-     It also holds the next step that would have run, and resume_scheduled: yes|no.
-     resume_scheduled is `yes` when step 3's automation exists.
-     It is `no` when nothing could be scheduled (the report-only and weekly-secondary cases).
+     When the automation exists, update the record's resume_scheduled line to `yes` and name the automation.
+     When no automation can be created, keep resume_scheduled: no, report the exact manual resume command and reset time, and treat the resume as manual.
 
 Every resume path first reconciles a budget_pause record that carries resume_scheduled: no.
 The resume paths are the scheduled automation's prompt and any manual resume.

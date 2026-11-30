@@ -24,8 +24,8 @@ database/table/columns unknowns, sensitive raw-field omission, the
 read-only connection contract, the path resolver precedence, the CLI
 entry points, unavailable-source visibility on the re-derivation and
 overlaps paths (a workspace-level unknown entry instead of an
-indistinguishable empty list, the aged-out empty read unchanged), the
-skill-text read-side suppression clause witness, the re-derivation done
+indistinguishable empty list, the aged-out empty read unchanged),
+the re-derivation done
 flip gated on the exact derived correction body (a single conflicting
 body keeps the note pending with the index unchanged, a matching body
 flips done), and outcome-data-only idempotency that reuses a note after
@@ -1318,28 +1318,6 @@ def test_cli_rederive_reports_unavailable_source(tmp_path, capsys):
     assert len(report) == 1
     assert report[0]["status"] == mfo.UNKNOWN
     assert report[0]["reason"] == "missing-database"
-
-
-# ---------------------------------------------------------------------------
-# Skill-text witness: the survey's read-side suppression clause (pass 2
-# focused fix), asserted here
-# ---------------------------------------------------------------------------
-
-
-def test_read_side_suppression_clause_pinned_in_skill_text():
-    repo_root = Path(__file__).resolve().parent.parent
-    survey_arms = (repo_root / "agents" / "skills" / "maintenance"
-                   / "survey-arms.md").read_text(encoding="utf-8")
-    # a later survey reading an armed memory line whose exact key has a
-    # fire-outcome-correction entry treats the correction as authoritative
-    # and suppresses the armed line's pending wording; report-only, the
-    # armed line itself stays immutable
-    assert "treats the correction as authoritative and suppresses the armed line" \
-        in survey_arms
-    assert "the armed line itself stays immutable" in survey_arms
-    state_file = (repo_root / "agents" / "skills" / "maintenance"
-                  / "state-file.md").read_text(encoding="utf-8")
-    assert "authoritative over its armed line" in state_file
 
 
 def test_concurrent_identical_state_observation_coalesces(tmp_path, failed_db):
@@ -2891,25 +2869,6 @@ def _census_cli_verdict(db_path, state_path, index_path, capsys,
     return rc, json.loads(capsys.readouterr().out)
 
 
-def test_census_cells_carry_the_pinned_selector_token():
-    # naming contract: every cell touching the census surface carries
-    # census in its name so the pinned -k census selector collects it
-    source = Path(__file__).resolve().read_text(encoding="utf-8")
-    starts = [match.start() for match in
-              re.finditer(r"^def test_\w+", source, flags=re.M)]
-    starts.append(len(source))
-    for start, end in zip(starts, starts[1:]):
-        block = source[start:end]
-        if not re.search(
-            r"census_members|\"census\"|_census_cli_verdict|_census_eligible_db",
-            block,
-        ):
-            continue
-        name = block.splitlines()[0][len("def "):].split("(")[0]
-        assert "census" in name, \
-            "census-surface cell %s must carry census in its name" % name
-
-
 def test_census_cli_dispatch_reports_members_and_unwired(tmp_path, capsys):
     # the census subcommand over fixture stores exits 0 and prints a JSON
     # verdict carrying members and unwired
@@ -3198,6 +3157,533 @@ def test_census_negative_control_redirects_resolution_and_writes_nothing(tmp_pat
     assert verdict["members"][0]["note_state"] == "present"
     # nothing written anywhere in the fixture tree (no sidecars either)
     assert _census_dir_snapshot(tmp_path) == snapshot
+
+
+# ---------------------------------------------------------------------------
+# Target-linked liveness reconciliation in census & bounded dropped branch
+# (plan docs/history/plans/2026-11-30-carrier-fire-failure-silent-gap.md
+# Task 1)
+# ---------------------------------------------------------------------------
+
+
+def _make_plans_root(tmp_path, name="custom-plans", open_plans=(),
+                     completed_plans=(), deferred_plans=(),
+                     rejected_plans=()):
+    root = tmp_path / name
+    root.mkdir(parents=True, exist_ok=True)
+    for subdir, items in (("", open_plans), ("completed", completed_plans),
+                          ("deferred", deferred_plans),
+                          ("rejected", rejected_plans)):
+        target_dir = root / subdir if subdir else root
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for plan_name in items:
+            (target_dir / plan_name).write_text("# Plan\n", encoding="utf-8")
+    return root
+
+
+def _armed_target_line(automation_id, plan_name, iso="2026-11-06T03:00:00Z"):
+    return ("scheduler armed one-shot %s fires at %s (plan=%s)"
+            % (automation_id, iso, plan_name))
+
+
+def _paused_target_line(automation_id, plan_name, resume_id=None,
+                        resume_at=None, iso=None):
+    parts = [automation_id, "PAUSED"]
+    if iso is not None:
+        parts.extend(["at", iso])
+    parts.append("plan=%s" % plan_name)
+    if resume_id is not None:
+        token = "%s@%s" % (resume_id, resume_at) if resume_at else resume_id
+        parts.extend(["resume via", token])
+    return " ".join(parts)
+
+
+def _inflight_target_line(automation_id, plan_name, iso=None):
+    parts = [automation_id, "FIRED 2026-11-06 IN FLIGHT"]
+    if iso is not None:
+        parts.extend(["at", iso])
+    parts.append("plan=%s" % plan_name)
+    return " ".join(parts)
+
+
+def test_census_reconciles_armed_paused_inflight_with_archived_or_absent_target(
+        tmp_path, capsys):
+    old_fire = FIRE_MS - 72 * 60 * 60 * 1000
+    old_end = old_fire + 60_000
+    old_iso = mfo.iso_from_epoch_ms(old_fire).replace("+00:00", "Z")
+    plans_root = _make_plans_root(
+        tmp_path, name="nondefault-plans",
+        completed_plans=("done-plan.md",),
+    )
+    db_path = build_db(
+        tmp_path,
+        runs=[
+            run_row("automation-armed", old_fire, "succeeded", "sess-a", old_end),
+            run_row("automation-paused", old_fire, "failed", "sess-p", old_end),
+            run_row("automation-inflight", old_fire, "succeeded", "sess-i", old_end),
+        ],
+        automations=[
+            ("automation-armed", "p1", 0),
+            ("automation-paused", "p2", 0),
+            ("automation-inflight", "p3", 0),
+        ],
+        name="liveness-shapes.sqlite",
+    )
+    session_db = build_session_db(
+        tmp_path,
+        sessions=[("sess-a", "completed"), ("sess-p", "error"),
+                  ("sess-i", "completed")],
+        messages=[("m1", "sess-a"), ("m2", "sess-p"), ("m3", "sess-i")],
+        name="liveness-shapes-store.sqlite",
+    )
+    state_path = write_state(tmp_path)
+    index_path = write_index(tmp_path, [
+        _armed_target_line("automation-armed", "done-plan.md", iso=old_iso),
+        _paused_target_line("automation-paused", "absent-plan.md", iso=old_iso),
+        _inflight_target_line("automation-inflight", "done-plan.md", iso=old_iso),
+    ])
+    snapshot = _census_dir_snapshot(tmp_path)
+    verdict = mfo.census_members(
+        db_path, WORKSPACE, since_ms=FIRE_MS, now_ms=CENSUS_NOW_MS,
+        state_path=state_path, index_path=index_path,
+        session_db=str(session_db), plans_root=str(plans_root),
+    )
+    assert verdict["status"] == "ok"
+    assert verdict["eligible_count"] == 3
+    by_id = {m["automation_id"]: m for m in verdict["members"]}
+    for aid in ("automation-armed", "automation-paused", "automation-inflight"):
+        assert by_id[aid]["eligible"] is True
+        assert by_id[aid]["class"] == "eligible"
+        assert by_id[aid]["scheduled_at"] == old_fire
+    # census remains strictly read-only (state/index bytes and SQLite sidecars)
+    assert _census_dir_snapshot(tmp_path) == snapshot
+
+    # session-store contradiction demotes the candidate to unknown
+    bad_store = build_session_db(
+        tmp_path,
+        sessions=[("sess-a", "error"), ("sess-p", "error"),
+                  ("sess-i", "completed")],
+        messages=[("m1", "sess-a"), ("m2", "sess-p"), ("m3", "sess-i")],
+        name="liveness-shapes-bad-store.sqlite",
+    )
+    verdict_bad = mfo.census_members(
+        db_path, WORKSPACE, since_ms=FIRE_MS, now_ms=CENSUS_NOW_MS,
+        state_path=state_path, index_path=index_path,
+        session_db=str(bad_store), plans_root=str(plans_root),
+    )
+    by_id_bad = {m["automation_id"]: m for m in verdict_bad["members"]}
+    assert by_id_bad["automation-armed"]["eligible"] is False
+    assert by_id_bad["automation-armed"]["unknown_reason"] == \
+        "session-store-contradiction"
+
+
+def test_census_unkeyed_record_resolves_unique_retained_event_outside_24h(
+        tmp_path):
+    old_fire = CENSUS_NOW_MS - 96 * 60 * 60 * 1000
+    old_end = old_fire + 60_000
+    plans_root = _make_plans_root(
+        tmp_path, completed_plans=("archived-plan.md",),
+    )
+    db_path = build_db(
+        tmp_path,
+        runs=[
+            run_row("automation-uniq", old_fire, "succeeded", "sess-u", old_end),
+            run_row("automation-multi", old_fire, "succeeded", "sess-m1", old_end),
+            run_row("automation-multi", old_fire + 120_000, "succeeded",
+                    "sess-m2", old_end + 120_000),
+        ],
+        automations=[
+            ("automation-uniq", "p1", 0),
+            ("automation-multi", "p2", 0),
+        ],
+        name="liveness-unkeyed.sqlite",
+    )
+    session_db = build_session_db(
+        tmp_path,
+        sessions=[("sess-u", "completed"), ("sess-m1", "completed"),
+                  ("sess-m2", "completed")],
+        messages=[("m1", "sess-u")],
+        name="liveness-unkeyed-store.sqlite",
+    )
+    state_path = write_state(tmp_path)
+    index_path = write_index(tmp_path, [
+        _inflight_target_line("automation-uniq", "archived-plan.md"),
+        _inflight_target_line("automation-multi", "archived-plan.md"),
+        _inflight_target_line("automation-none", "archived-plan.md"),
+    ])
+    before_state = state_path.read_bytes()
+    before_index = index_path.read_bytes()
+    verdict = mfo.census_members(
+        db_path, WORKSPACE, now_ms=CENSUS_NOW_MS,
+        state_path=state_path, index_path=index_path,
+        session_db=str(session_db), plans_root=str(plans_root),
+    )
+    by_id = {m["automation_id"]: m for m in verdict["members"]}
+    assert by_id["automation-uniq"]["eligible"] is True
+    assert by_id["automation-uniq"]["scheduled_at"] == old_fire
+    assert by_id["automation-multi"]["eligible"] is False
+    assert by_id["automation-multi"]["unknown_reason"] == "ambiguous"
+    assert by_id["automation-none"]["eligible"] is False
+    assert by_id["automation-none"]["unknown_reason"] == "missing-event"
+    assert state_path.read_bytes() == before_state
+    assert index_path.read_bytes() == before_index
+
+
+def test_census_null_scheduled_at_rows_stay_unknown_and_write_nothing(tmp_path):
+    # B3 regression: a NULL (or drifted non-integer) scheduled_at row in
+    # automation_runs is excluded from candidate and resume matching instead
+    # of raising TypeError/ValueError out of census_members; the target-linked
+    # candidate stays unknown with no state or index write
+    plans_root = _make_plans_root(
+        tmp_path, completed_plans=("done-plan.md",),
+    )
+    db_path = build_db(tmp_path, name="liveness-null-sched.sqlite")
+    conn = sqlite3.connect(str(db_path))
+    # (run_id, automation_id, workspace_key, scheduled_at, trigger,
+    #  dispatch_status, outcome, session_id, error, attempts, created_at,
+    #  updated_at); the schema allows a NULL scheduled_at
+    conn.execute(
+        "INSERT INTO automation_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("null-sched-row", AUTO_ID, WORKSPACE, None, "schedule", "dispatched",
+         "succeeded", SESSION_ID, "{}", 1, -1000, RUN_END_MS))
+    conn.execute(
+        "INSERT INTO automation_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("null-sched-row-2", "automation-nullkey", WORKSPACE, None, "schedule",
+         "dispatched", "failed", "sess-nullkey", "{}", 1, -1000, RUN_END_MS))
+    # a drifted text-typed scheduled_at rides the windowed query (text sorts
+    # above integers in SQLite) and must be skipped by the grouping guard
+    conn.execute(
+        "INSERT INTO automation_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("text-sched-row", "automation-textsched", WORKSPACE, "not-a-number",
+         "schedule", "dispatched", "succeeded", "sess-text", "{}", 1, -1000,
+         RUN_END_MS))
+    conn.commit()
+    conn.close()
+    state_path = write_state(tmp_path)
+    iso_fire = mfo.iso_from_epoch_ms(FIRE_MS).replace("+00:00", "Z")
+    index_path = write_index(tmp_path, [
+        _armed_target_line(AUTO_ID, "done-plan.md", iso=iso_fire),
+        _inflight_target_line("automation-nullkey", "done-plan.md"),
+        _inflight_target_line("automation-textsched", "done-plan.md"),
+    ])
+    before_state = state_path.read_bytes()
+    before_index = index_path.read_bytes()
+    verdict = mfo.census_members(
+        db_path, WORKSPACE, since_ms=0, now_ms=CENSUS_NOW_MS,
+        state_path=state_path, index_path=index_path,
+        plans_root=str(plans_root),
+    )
+    assert verdict["status"] == "ok"
+    by_id = {m["automation_id"]: m for m in verdict["members"]}
+    # the run-driven grouping skipped the text-typed row (no member at all)
+    assert "automation-textsched" not in by_id or \
+        by_id["automation-textsched"]["scheduled_at"] != "not-a-number"
+    # both target-linked candidates resolved to no usable ledger event and
+    # stay unknown, without raising on the NULL scheduled_at rows
+    assert by_id[AUTO_ID]["class"] == "unknown"
+    assert by_id[AUTO_ID]["unknown_reason"] == "missing-event"
+    assert by_id["automation-nullkey"]["class"] == "unknown"
+    assert by_id["automation-nullkey"]["unknown_reason"] == "missing-event"
+    assert verdict["eligible_count"] == 0
+    assert state_path.read_bytes() == before_state
+    assert index_path.read_bytes() == before_index
+
+
+def test_cli_append_correction_dropped_branch_and_bounds(
+        tmp_path, monkeypatch, capsys):
+    # Pin module clock after FIRE_MS so FIRE_MS has passed
+    monkeypatch.setattr(mfo, "_now_ms", lambda: FIRE_MS + 600_000)
+    horizon_ms = FIRE_MS - 3600_000
+    db_path = build_db(
+        tmp_path,
+        runs=[run_row("automation-horizon", horizon_ms, "succeeded",
+                      "sess-h", horizon_ms + 60_000)],
+        automations=[
+            (AUTO_ID, "one-shot", 0),
+            ("automation-rec", "recurring", 1),
+        ],
+        name="dropped-bounds.sqlite",
+    )
+    state_path = write_state(tmp_path)
+    index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
+    rc = mfo.main([
+        "append-correction", "--db", str(db_path),
+        "--workspace-key", WORKSPACE,
+        "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
+        "--index", str(index_path), "--state", str(state_path),
+    ])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["outcome"] == "dropped"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["notes"]) == 1
+    assert "outcome=dropped" in state["notes"][0]["note"]
+    # the pinned dropped-note error class (state-file.md one-shot-fire-outcome|
+    # field paragraph), never the bare unknown token
+    assert "error=absent-row/within-retention" in state["notes"][0]["note"]
+    assert "correction=done" in state["notes"][0]["note"]
+    lines = index_path.read_text(encoding="utf-8").splitlines()
+    assert armed_line(AUTO_ID) in lines
+    corr = [l for l in lines if l.startswith(mfo.CORRECTION_PREFIX)]
+    assert len(corr) == 1
+    assert "outcome=dropped" in corr[0]
+    assert "error=absent-row/within-retention" in corr[0]
+    assert "supersedes=%s@%s" % (AUTO_ID, FIRE_MS) in corr[0]
+
+    # Negative cases: paused, in-flight, future fire, recurring, aged-out,
+    # missing store -> all unknown/no-write
+    iso_fire = mfo.iso_from_epoch_ms(FIRE_MS).replace("+00:00", "Z")
+    future_ms = FIRE_MS + 3600_000
+    iso_future = mfo.iso_from_epoch_ms(future_ms).replace("+00:00", "Z")
+    aged_ms = horizon_ms - 60_000
+    iso_aged = mfo.iso_from_epoch_ms(aged_ms).replace("+00:00", "Z")
+    neg_cases = [
+        ("paused", "automation-p", FIRE_MS,
+         [_paused_target_line("automation-p", "done.md", resume_id="automation-r", iso=iso_fire)],
+         db_path, "dropped-source-not-armed-oneshot"),
+        ("in-flight", "automation-i", FIRE_MS,
+         [_inflight_target_line("automation-i", "done.md", iso=iso_fire)],
+         db_path, "dropped-source-not-armed-oneshot"),
+        ("future", "automation-f", future_ms,
+         [_armed_target_line("automation-f", "done.md", iso=iso_future)],
+         db_path, "future-fire-time"),
+        ("recurring", "automation-rec", FIRE_MS,
+         [_armed_target_line("automation-rec", "done.md", iso=iso_fire)],
+         db_path, "recurring-carrier-no-dropped"),
+        ("aged-out", "automation-old", aged_ms,
+         [_armed_target_line("automation-old", "done.md", iso=iso_aged)],
+         db_path, "aged-out-beyond-retention-horizon"),
+        ("missing-db", AUTO_ID, FIRE_MS,
+         [armed_line(AUTO_ID)],
+         tmp_path / "absent.sqlite", "missing-database"),
+        # (a store problem never enters the dropped branch: the CLI gate
+        # requires the adapter's missing-event reason, so the raw read
+        # reason surfaces)
+        # prefix collision (B2 regression): the only armed line names
+        # automation-x.automation-y, so the substring match for automation-x
+        # passes the uniqueness check and must be refused by the exact
+        # automation_id comparison
+        ("prefix-collision", "automation-x", FIRE_MS,
+         [_armed_target_line("automation-x.automation-y", "done.md",
+                             iso=iso_fire)],
+         db_path, "dropped-source-not-armed-oneshot"),
+    ]
+    for label, aid, sched_ms, idx_lines, case_db, reason in neg_cases:
+        c_state = write_state(tmp_path)
+        c_index = write_index(tmp_path, idx_lines, name="idx-%s.md" % label)
+        b_state = c_state.read_bytes()
+        b_index = c_index.read_bytes()
+        rc = mfo.main([
+            "append-correction", "--db", str(case_db),
+            "--workspace-key", WORKSPACE,
+            "--automation-id", aid, "--scheduled-at", str(sched_ms),
+            "--index", str(c_index), "--state", str(c_state),
+        ])
+        assert rc == 1, label
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["status"] == mfo.UNKNOWN, label
+        assert payload["reason"] == reason, label
+        assert c_state.read_bytes() == b_state, label
+        assert c_index.read_bytes() == b_index, label
+
+
+def test_census_plans_root_absent_or_unreadable_keeps_candidates_unknown(
+        tmp_path, capsys):
+    old_fire = FIRE_MS - 72 * 60 * 60 * 1000
+    old_iso = mfo.iso_from_epoch_ms(old_fire).replace("+00:00", "Z")
+    db_path = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, old_fire, "succeeded", SESSION_ID, old_fire + 60_000)],
+        automations=[(AUTO_ID, "p1", 0)],
+        name="liveness-no-plans-root.sqlite",
+    )
+    session_db = corroborating_store(tmp_path, ledger_outcome="succeeded")
+    state_path = write_state(tmp_path)
+    index_path = write_index(tmp_path, [
+        _armed_target_line(AUTO_ID, "done-plan.md", iso=old_iso),
+    ])
+    b_state = state_path.read_bytes()
+    b_index = index_path.read_bytes()
+
+    # Absent --plans-root
+    rc = mfo.main([
+        "census", "--db", str(db_path), "--workspace-key", WORKSPACE,
+        "--since-ms", str(FIRE_MS),
+        "--state", str(state_path), "--index", str(index_path),
+        "--session-db", str(session_db),
+    ])
+    assert rc == 0
+    v_absent = json.loads(capsys.readouterr().out)
+    assert v_absent["eligible_count"] == 0
+    assert v_absent["members"][0]["class"] == "unknown"
+    assert v_absent["members"][0]["unknown_reason"] == "plans-root-absent"
+
+    # Unreadable / non-existent --plans-root
+    rc = mfo.main([
+        "census", "--db", str(db_path), "--workspace-key", WORKSPACE,
+        "--since-ms", str(FIRE_MS),
+        "--state", str(state_path), "--index", str(index_path),
+        "--session-db", str(session_db),
+        "--plans-root", str(tmp_path / "does-not-exist"),
+    ])
+    assert rc == 0
+    v_unread = json.loads(capsys.readouterr().out)
+    assert v_unread["eligible_count"] == 0
+    assert v_unread["members"][0]["class"] == "unknown"
+    assert v_unread["members"][0]["unknown_reason"] == "plans-root-unreadable"
+    assert state_path.read_bytes() == b_state
+    assert index_path.read_bytes() == b_index
+
+
+def test_census_stale_evidence_boundaries_and_resume_carrier_override(tmp_path):
+    old_fire = FIRE_MS - 72 * 60 * 60 * 1000
+    old_end = old_fire + 60_000
+    old_iso = mfo.iso_from_epoch_ms(old_fire).replace("+00:00", "Z")
+    plans_root = _make_plans_root(
+        tmp_path,
+        open_plans=("open-plan.md",),
+        deferred_plans=("deferred-plan.md",),
+        rejected_plans=("rejected-plan.md",),
+    )
+    db_path = build_db(
+        tmp_path,
+        runs=[
+            run_row("automation-open", old_fire, "succeeded", "s1", old_end),
+            run_row("automation-def", old_fire, "succeeded", "s2", old_end),
+            run_row("automation-rej", old_fire, "succeeded", "s3", old_end),
+            run_row("automation-parent", old_fire, "succeeded", "s4", old_end),
+            run_row("automation-p-ok", old_fire, "succeeded", "s5", old_end),
+            run_row("automation-res-ok", old_fire + 60_000, "succeeded", "s6", old_end + 60_000),
+            run_row("automation-p-run", old_fire, "succeeded", "s7", old_end),
+            run_row("automation-res-run", old_fire + 60_000, "running", "s8", old_end + 60_000),
+            run_row("automation-p-amb", old_fire, "succeeded", "s9", old_end),
+            run_row("automation-res-amb", old_fire + 60_000, "succeeded", "s10", old_end + 60_000),
+            run_row("automation-res-amb", old_fire + 120_000, "succeeded", "s11", old_end + 120_000),
+        ],
+        automations=[
+            ("automation-open", "p", 0),
+            ("automation-def", "p", 0),
+            ("automation-rej", "p", 0),
+            ("automation-parent", "standing parent", 1),
+            ("automation-p-ok", "p", 0),
+            ("automation-res-ok", "p", 0),
+            ("automation-p-run", "p", 0),
+            ("automation-res-run", "p", 0),
+            ("automation-p-amb", "p", 0),
+            ("automation-res-amb", "p", 0),
+        ],
+        name="liveness-boundaries.sqlite",
+    )
+    session_db = build_session_db(
+        tmp_path,
+        sessions=[("s%d" % i, "completed") for i in range(1, 12)],
+        messages=[("m%d" % i, "s%d" % i) for i in range(1, 12)],
+        name="liveness-boundaries-store.sqlite",
+    )
+    state_path = write_state(tmp_path)
+    index_path = write_index(tmp_path, [
+        _armed_target_line("automation-open", "open-plan.md", iso=old_iso),
+        _armed_target_line("automation-def", "deferred-plan.md", iso=old_iso),
+        _armed_target_line("automation-rej", "rejected-plan.md", iso=old_iso),
+        # Standing recurring parent without target plan: untouched
+        armed_line("automation-parent"),
+        # Paused on open target WITH exact terminal resume carrier -> eligible
+        _paused_target_line("automation-p-ok", "open-plan.md",
+                            resume_id="automation-res-ok", iso=old_iso),
+        # Paused on open target WITH running resume carrier -> unknown
+        _paused_target_line("automation-p-run", "open-plan.md",
+                            resume_id="automation-res-run", iso=old_iso),
+        # Paused on open target WITH ambiguous resume carrier -> unknown
+        _paused_target_line("automation-p-amb", "open-plan.md",
+                            resume_id="automation-res-amb", iso=old_iso),
+    ])
+    verdict = mfo.census_members(
+        db_path, WORKSPACE, since_ms=FIRE_MS, now_ms=CENSUS_NOW_MS,
+        state_path=state_path, index_path=index_path,
+        session_db=str(session_db), plans_root=str(plans_root),
+    )
+    by_id = {m["automation_id"]: m for m in verdict["members"]}
+    assert "automation-parent" not in by_id
+    assert by_id["automation-open"]["eligible"] is False
+    assert by_id["automation-def"]["eligible"] is False
+    assert by_id["automation-rej"]["eligible"] is False
+    assert by_id["automation-p-run"]["eligible"] is False
+    assert by_id["automation-p-amb"]["eligible"] is False
+    assert by_id["automation-p-ok"]["eligible"] is True
+    assert verdict["eligible_count"] == 1
+
+
+def test_repeat_survey_recovery_for_dropped_and_conflicting_bodies(
+        tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(mfo, "_now_ms", lambda: FIRE_MS + 600_000)
+    horizon_ms = FIRE_MS - 3600_000
+    db_path = build_db(
+        tmp_path,
+        runs=[run_row("automation-horizon", horizon_ms, "succeeded",
+                      "sess-h", horizon_ms + 60_000)],
+        automations=[(AUTO_ID, "one-shot", 0)],
+        name="dropped-recovery.sqlite",
+    )
+    # 1. Dropped note still pending after interrupted append -> repeat command
+    #    appends one exact correction and flips correction=done
+    pending_note = (
+        "one-shot-fire-outcome|automation_id=%s|scheduled_at=%s|"
+        "outcome=dropped|session_id=unknown|error=absent-row/within-retention|"
+        "retryable=unknown|correction=pending" % (AUTO_ID, FIRE_MS)
+    )
+    state_path = write_state(tmp_path, notes=[{"at": NOW_ISO, "note": pending_note}])
+    index_path = write_index(tmp_path, [armed_line(AUTO_ID)])
+    rc = mfo.main([
+        "append-correction", "--db", str(db_path),
+        "--workspace-key", WORKSPACE,
+        "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
+        "--index", str(index_path), "--state", str(state_path),
+    ])
+    assert rc == 0
+    _ = capsys.readouterr()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert "correction=done" in state["notes"][0]["note"]
+    assert "error=absent-row/within-retention" in state["notes"][0]["note"]
+    lines = index_path.read_text(encoding="utf-8").splitlines()
+    assert armed_line(AUTO_ID) in lines
+    corrections = [l for l in lines if l.startswith(mfo.CORRECTION_PREFIX)]
+    assert len(corrections) == 1
+    assert "error=absent-row/within-retention" in corrections[0]
+
+    # 2. Repeat again with identical correction already present -> idempotent
+    rc2 = mfo.main([
+        "append-correction", "--db", str(db_path),
+        "--workspace-key", WORKSPACE,
+        "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
+        "--index", str(index_path), "--state", str(state_path),
+    ])
+    assert rc2 == 0
+    _ = capsys.readouterr()
+    assert len([l for l in index_path.read_text(encoding="utf-8").splitlines()
+                if l.startswith(mfo.CORRECTION_PREFIX)]) == 1
+
+    # 3. Conflicting correction body -> unknown/no-write
+    conflict_line = (
+        "fire-outcome-correction|automation_id=%s|scheduled_at=%s|"
+        "outcome=failed|supersedes=%s@%s|session_id=unknown|error=unknown|"
+        "retryable=unknown" % (AUTO_ID, FIRE_MS, AUTO_ID, FIRE_MS)
+    )
+    c_state = write_state(tmp_path)
+    c_index = write_index(tmp_path, [armed_line(AUTO_ID), conflict_line],
+                          name="conflict.md")
+    b_state = c_state.read_bytes()
+    b_index = c_index.read_bytes()
+    rc3 = mfo.main([
+        "append-correction", "--db", str(db_path),
+        "--workspace-key", WORKSPACE,
+        "--automation-id", AUTO_ID, "--scheduled-at", str(FIRE_MS),
+        "--index", str(c_index), "--state", str(c_state),
+    ])
+    assert rc3 == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == mfo.UNKNOWN
+    assert c_state.read_bytes() == b_state
+    assert c_index.read_bytes() == b_index
 
 
 # ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@
 asked: 2026-11-29
 for:
   - docs/history/backlog/2026-11-24-lesson-scope-gate-quadratic-runtime.md
+  - docs/history/plans/2026-11-30-lesson-scope-gate-quadratic-runtime.md
 answer: "Q3 ok"
 ---
 

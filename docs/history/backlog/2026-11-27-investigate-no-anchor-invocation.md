@@ -28,3 +28,9 @@ Found during a different task; the edit touches skill text that has its own revi
 ## Why it keeps happening
 
 The skill defines anchored and corpus-level forms but not the empty-anchor case, so an operator phrase like "investigate the session" maps to neither.
+
+## Recurrence (2026-12-02)
+
+After a maintenance authoring session, the operator asked for learn and investigation of that session, conditional on its own worktrees and branches being gone. The inventory satisfied the condition. The request named no backlog item and authorized a session review. The current skill still offered only anchored work and a full backlog sweep. The run matched the request to this existing invocation gap, limited capture to a new witness on this row, and used it as the investigation anchor. No unrelated backlog was routed.
+
+The observed fork is scope, separate from whether capture produces a new file. A current-session investigation may use an existing item when the same capture run adds material evidence to it. When capture has no eligible item, the session can report that outcome directly. An explicit backlog-wide request still uses the corpus workflow.

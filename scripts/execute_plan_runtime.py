@@ -1402,7 +1402,7 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
                 root, state, candidate, task_conn, now_epoch
             )
             if stall_epoch is None:
-                rows.append(_strand_claim_row(candidate, None, None, "live", "claim-stall-unattributed"))
+                rows.append(_strand_claim_row(candidate, None, None, "unattributed", "claim-stall-unattributed"))
                 continue
             if _strand_claim_fresh_activity(state, candidate, root, stall_epoch):
                 rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-activity-after-stall"))

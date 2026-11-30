@@ -17,11 +17,12 @@ Directive D-6 remains intact.
 **Pre-review text-policy sweep:**
 After the last plan-file write and before the first `review-plan` round, run from the placement root:
 `bash scripts/check-no-em-dash.sh added-lines --base <the branch point this run started from>`.
-The plan file is normally already checkpoint-committed, so bare `added-lines` would scan nothing.
+The plan file is normally checkpoint-committed, so bare `added-lines` scans nothing.
 Also run `bash scripts/scan-public-hygiene.sh`.
 Gate the first review launch on the exit codes of both checks.
+The structural failure modes below include the move audit (file and symbol moves).
 A refusal is fixed as a plain pre-review edit, never discovered post-certification.
-When the plan's decision names a question file, add the new plan's path to that file's `for:` list here, before the first review round. Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
+When the plan's decision names a question file, add the new plan's path to that file's `for:` list. Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
 This step composes existing scripts at an earlier boundary; it adds no new gate.
 
 **Budget gate:**
@@ -196,15 +197,11 @@ Then verify these structural failure modes and fix them in the plan:
   When you specify helper extraction from a branching function, count all conditional branches in the function body.
   Do this before you write the task.
   An incomplete branch list silently omits emission paths.
-- **Symbol-move patch audit:**
-  When a task moves symbols between modules, grep the whole test tree for EVERY patch idiom on the moved names.
-  Search for `monkeypatch.setattr(<module>, "<name>", ...)` and for string-form `unittest.mock.patch("<module>.<name>")`.
-  List each site in the task.
-  Require same-commit retargeting to the new owning module.
-  An un-retargeted string-form patch fails loudly at import.
-  An un-retargeted `setattr` patch fails SILENTLY.
-  The attribute still exists as a leftover, or the patch simply stops intercepting.
-  Real loaders then run inside a characterization net.
+- **Move audit (file and symbol moves):**
+  When a task moves symbols between modules, grep the whole test tree for every patch idiom on the moved names:
+  `monkeypatch.setattr(<module>, "<name>", ...)` and string-form `unittest.mock.patch("<module>.<name>")`.
+  List each site; require same-commit retargeting to the new owning module.
+  When the target checkout owns the missing-parent rule (`docs/maintenance/development_lessons.md` lesson 495; this repo does), also audit a prescribed file move to an absent parent, symbols or not: the task creates the destination first, unless it exists in the implementing checkout or an earlier task committed a file below it.
 - **Recovery-claim feasibility:**
   When a task specifies a fallback, partial re-scan, or partial-recovery mechanism, apply this check.
   Trace the new fixture's given/expects through the SPECIFIED mechanism.

@@ -3,7 +3,7 @@ asked: 2026-11-30
 for:
   - docs/history/backlog/2026-11-30-maintenance-strand-live-label-capacity-confusion.md
   - docs/history/prompts/plan/2026-11-30-maintenance-strand-live-label-capacity-confusion.md
-answer: ""
+answer: "Wait for fleet plan (Recommended)"
 ---
 
 # Question: Should the misleading fleet status word be renamed as planned, should it wait until the in-flight fleet plan lands, or should it drop?

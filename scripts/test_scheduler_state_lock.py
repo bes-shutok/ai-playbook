@@ -1,10 +1,12 @@
 """Tests for the short scheduler-state write lock."""
 
+import gc
 import json
 import errno
 import os
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
@@ -210,3 +212,121 @@ def test_invalid_timeout_is_rejected_before_creating_lock_parent(tmp_path, timeo
         ):
             pass
     assert not state_path.parent.exists()
+
+
+def test_bare_call_discarded_without_with_block_raises_instructive_error(
+    tmp_path, monkeypatch
+):
+    captured = []
+
+    def capture_hook(unraisable):
+        captured.append(unraisable.exc_value)
+
+    # Pre-flush stale cyclic garbage so only this test's wrapper is
+    # finalized inside the capture window.
+    gc.collect()
+    monkeypatch.setattr(sys, "unraisablehook", capture_hook)
+    state_path = tmp_path / "not-created" / "scheduler-state.json"
+
+    # The bare call returns the manager; discarding it un-entered is the
+    # witnessed silent no-op the deletion guard must turn loud.
+    scheduler_state_write_lock(state_path, operation="bare-call-refusal")
+    gc.collect()
+
+    refusals = [
+        exc
+        for exc in captured
+        if isinstance(exc, RuntimeError)
+        and "scheduler_state_write_lock was called without a with-block"
+        in str(exc)
+    ]
+    assert len(refusals) == 1, captured
+    assert "reread-mutate-atomic-replace" in str(refusals[0])
+    # The bare call held nothing: the generator never ran, so no lock parent
+    # mkdir and no lock file creation happened.
+    assert not state_path.parent.exists()
+
+
+def test_entered_wrapper_discard_does_not_raise(tmp_path, monkeypatch):
+    captured = []
+
+    def capture_hook(unraisable):
+        captured.append(unraisable.exc_value)
+
+    gc.collect()
+    monkeypatch.setattr(sys, "unraisablehook", capture_hook)
+    state_path = tmp_path / "scheduler-state.json"
+
+    manager = scheduler_state_write_lock(state_path, operation="entered-discard")
+    manager_ref = weakref.ref(manager)
+    with manager:
+        pass
+    # Drop the local binding so the wrapper is finalized inside the capture
+    # window; without this the __del__ probe runs after the assertion.
+    del manager
+    gc.collect()
+
+    assert manager_ref() is None
+    assert captured == []
+
+
+def test_failed_enter_discard_does_not_raise_bare_call_error(tmp_path, monkeypatch):
+    captured = []
+
+    def capture_hook(unraisable):
+        captured.append(unraisable.exc_value)
+
+    gc.collect()
+    monkeypatch.setattr(sys, "unraisablehook", capture_hook)
+    state_path = tmp_path / "scheduler-state.json"
+
+    # A legitimate enter-time failure (validation, timeout) must stay free of
+    # a spurious bare-call report: the entered flag is set before the inner
+    # __enter__ raises.
+    with pytest.raises(ValueError, match="timeout must be finite"):
+        with scheduler_state_write_lock(
+            state_path, operation="bad-timeout", timeout=-1
+        ):
+            pass
+    gc.collect()
+
+    bare_call_reports = [
+        exc
+        for exc in captured
+        if isinstance(exc, RuntimeError) and "without a with-block" in str(exc)
+    ]
+    assert bare_call_reports == []
+
+
+def test_body_exception_propagates_and_releases_lock(tmp_path):
+    state_path = tmp_path / "scheduler-state.json"
+    lock_path = tmp_path / "scheduler-state.lock"
+
+    with pytest.raises(ValueError, match="mutation failed"):
+        with scheduler_state_write_lock(state_path, operation="body-error"):
+            raise ValueError("mutation failed")
+
+    metadata = json.loads(lock_path.read_text(encoding="utf-8"))
+    assert metadata["status"] == "released"
+    assert metadata["operation"] == "body-error"
+
+    # The released lock is re-acquirable after a failed body.
+    with scheduler_state_write_lock(state_path, operation="after-error", timeout=0.05):
+        pass
+
+
+def test_with_block_regression_holds_releases_and_yields_lock_path(tmp_path):
+    state_path = tmp_path / "scheduler-state.json"
+    lock_path = tmp_path / "scheduler-state.lock"
+
+    with scheduler_state_write_lock(
+        state_path, operation="wrapper-regression"
+    ) as yielded:
+        assert yielded == lock_path
+        metadata = json.loads(lock_path.read_text(encoding="utf-8"))
+        assert metadata["status"] == "held"
+        assert metadata["operation"] == "wrapper-regression"
+
+    metadata = json.loads(lock_path.read_text(encoding="utf-8"))
+    assert metadata["status"] == "released"
+    assert metadata["operation"] == "wrapper-regression"

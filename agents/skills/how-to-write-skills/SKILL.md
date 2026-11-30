@@ -9,11 +9,10 @@ Master creating effective, discoverable, well-structured agent skills that work 
 
 ## Quick Start
 
-Create your first skill in under 5 minutes:
+This example creates a shared skill. For a project skill, use the [project path](#4-wrong-location) in both commands.
 
 ```bash
-# 1. Create skill directory (shared catalog: under skills_repo_path from user facts; typically agents/skills/.
-#    A private project whose agent discovers project-local skills tracks them at .agents/skills/; see Wrong Location)
+# 1. Create the skill directory from the skills repository root
 mkdir -p agents/skills/my-skill
 
 # 2. Create SKILL.md with frontmatter
@@ -50,7 +49,7 @@ model: haiku                     # Use faster model for simple tasks
 ---
 ```
 
-That's it! Agents discover skills from configured skill paths and load them when triggered.
+Finish with [discovery and review](#testing-your-skills).
 
 ## Core Principles
 
@@ -421,17 +420,15 @@ description: Generate technical documentation from code. Use when user mentions 
 
 ### 4. Wrong Location
 
-**Problem**: Skill not discovered because it's in the wrong directory.
-
-**Solution:** resolve paths from `user_facts_path` (`skills_repo_path`, local agent mirrors); do not hardcode installation-specific values (mirror and install paths that differ per machine or agent) as canonical in skill text; cross-project conventions, path patterns, and verification caveats stay documented in this section:
+Choose the intended scope before creating a skill. Resolve machine-specific catalog and mirror paths from `user_facts_path`.
 
 - **Shared catalog:** `skills_repo_path` → `agents/skills/<name>/` (canonical source to edit first)
 - **Local mirrors:** sync to agent-specific install paths (Cursor, Claude Code, Codex, etc.) after editing the catalog
-- **Project-local skills:** only when your agent supports a project skill directory; see "Tracked project-local skills in private projects" below for the verified tracked path, ignore narrowing, and migration. The facts-document rule covers agent- or environment-specific values (paths that differ per installation); the tracked project-local skill path itself is a cross-project convention and stays documented in this section
+- **Project-local skills:** use the project path that the target agent scans.
 
-#### Tracked project-local skills in private projects
+#### Tracked project-local skills
 
-For a private project whose agent discovers project skills inside the repository, track skills at `.agents/skills/<name>/`. Codex desktop discovers project-local skills at this path (verified 2026-11-02 on a private project repository: skills tracked only at the shared-catalog-style path did not appear in the Codex skill listing; after the packages moved to `.agents/skills/`, they appeared; see `docs/history/plans/completed/2026-11-02-private-project-skills-codex-discovery.md`). This home is distinct from the shared `skills_repo_path` registry: the shared catalog is the canonical source that mirrors into agent install paths, while `.agents/skills/` in a private project is that project's own tracked skill home, discovered in place.
+Codex scans `.agents/skills/<name>/` from the working directory up to the repository root. To make a skill available throughout the project, track it at the repository root under `.agents/skills/`. For a subproject, put its skill under that subproject's `.agents/skills/`. Check the target agent's discovery paths before using either layout. [Codex skill locations](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
 
 **Ignore narrowing:** a project that ignores `.agents/` wholesale must narrow the rule, because the bare directory form cannot re-include children. Ignore the directory's contents, then re-include the skill subtree:
 
@@ -449,9 +446,7 @@ mkdir -p .agents/skills
 git mv agents/skills/<name> .agents/skills/<name>
 ```
 
-`git mv` preserves history and leaves neither an untracked copy nor a double-tracked copy behind.
-
-**Supported-agent gate:** project-local paths apply only when your agent supports a project skill directory. Codex desktop is verified as of 2026-11-02; other agents may scan different project paths or none at all. Verify discovery in your own agent (for example, ask it to list its available skills) rather than assuming this path is universal.
+`git mv` moves the tracked package without creating a second copy.
 
 ### 5. Duplicate Content
 
@@ -502,10 +497,8 @@ Based on analysis of 50+ production skills:
 ## Testing Your Skills
 
 ### 1. Test Discovery
-```
-Ask: "What skills are available?"
-Expected: Your skill appears in the list
-```
+
+In the target agent, open its skill picker or query its runtime inventory from the intended project directory. Verify the exact skill name, source path, scope, and enabled state where shown. Check for same-name entries that could mask a placement error. In Codex, use the picker or call app-server `skills/list` with that directory in `cwds` and `forceReload: true`. For a tracked package, check that Git includes the files needed to load and use it. A validator pass or an answer generated from a supplied path does not verify discovery.
 
 ### 2. Test Triggering
 ```
@@ -524,6 +517,12 @@ Expected: Accurate, helpful response
 Ask: "Tell me more about [topic in references]"
 Expected: Reference files are loaded and used
 ```
+
+### 5. Finish with Review
+
+Before committing a skill package, select reviewers with the [review panel policy](../review-agents/review-panel-selection.md). Give them the exact Git diff, including staged and unstaged changes and new package files. Resolve blocking findings and have the panel review the resulting changes. Keep the final review record in the resolved review directory. Stage reviewed edits and new files by path and repeat affected checks. Immediately before committing, compare the staged skill diff with the final reviewed diff.
+
+Before landing on the base branch, check that the final Git tree for the reviewed packages still matches the reviewed files, including additions and deletions. Run this check after any squash or rebase. If the check fails, review the new changes before landing.
 
 ## Directory Organization
 
@@ -643,7 +642,7 @@ api-design-principles/
 - ✅ Link to references and assets
 - ✅ Test skill discovery and triggering
 - ✅ Use lowercase-with-hyphens for names
-- ✅ Place skills under the shared catalog (`agents/skills/` in `skills_repo_path`) and sync mirrors
+- ✅ Use the [skill location](#4-wrong-location) for the intended scope
 - ✅ Write agent-agnostic skills; describe required capabilities (WHAT) without prescribing specific tool implementations (HOW)
 - ✅ When a rule family only implements a subset of harnesses, declare the supported set and skip outside it (`agent_workflow_guidelines.md` §14.3); do not hardcode product-specific exceptions
 
@@ -742,7 +741,7 @@ Don't restrict when:
 **Symptoms**: Skill doesn't appear in available skills list
 
 **Solutions**:
-1. Check file location: `agents/skills/<skill-name>/SKILL.md` in `skills_repo_path` (and local mirrors if used)
+1. Check the [skill location](#4-wrong-location) for the intended scope and working directory.
 2. Verify frontmatter syntax (valid YAML); run `copilot skill list` to surface parse errors directly (reported as "failed to load" with a file path and line/column)
 3. Check `description` for an unquoted colon-space (for example `Trigger phrases: "..."`); quote the whole value if present (see Frontmatter Requirements)
 4. Check file name is `SKILL.md` (uppercase)
@@ -803,8 +802,8 @@ Skill predictability vocabulary (vendored from [mattpocock/skills](https://githu
 | Task | Command or action |
 | --- | --- |
 | Create skill | `mkdir -p agents/skills/my-skill` (under `skills_repo_path`) |
-| Create project-local skill (private project) | `mkdir -p .agents/skills/my-skill`; see Wrong Location |
-| Test discovery | Ask "What skills are available?" |
+| Create project-local skill in Codex | `mkdir -p .agents/skills/my-skill` from the intended project directory |
+| Test discovery | Verify the exact entry in the target agent's picker or inventory |
 | Test triggering | Ask task matching description |
 | Check size | `wc -l agents/skills/my-skill/SKILL.md` |
 | Add references | Create `references/` directory |
@@ -814,8 +813,8 @@ Skill predictability vocabulary (vendored from [mattpocock/skills](https://githu
 
 1. **Description matters**: Include WHAT + WHEN with trigger keywords
 2. **Size matters**: Keep SKILL.md focused, use references for details
-3. **Location matters**: canonical home is `skills_repo_path` → `agents/skills/`; sync local mirrors after edits; a private project whose agent discovers project-local skills tracks them at `.agents/skills/` (see Wrong Location)
+3. **Location matters**: choose a shared or project-local path before writing the skill
 4. **Structure matters**: Follow progressive disclosure pattern
-5. **Testing matters**: Verify discovery, triggering, and execution
+5. **Finish with verification**: Test discovery and review tracked changes before commit and landing
 
 Write skills that enhance AI capabilities without overwhelming context. The best skills are concise, well-structured, and automatically discoverable.

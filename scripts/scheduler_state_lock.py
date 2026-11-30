@@ -5,6 +5,27 @@ The lock file is stable and must not be deleted: flock ownership is attached
 to its open file description. Metadata is diagnostic; the kernel lock decides
 whether the state file is held. A process exit releases the lock even if the
 metadata still says ``held``.
+
+Use the helper only as a context manager; a bare call never holds the lock::
+
+    with scheduler_state_write_lock(state_path, operation="turn") as lock_path:
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["children"] = mutate(state["children"])
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=state_path.parent, delete=False
+        ) as tmp:
+            tmp.write(json.dumps(state, indent=2) + "\\n")
+            tmp_path = Path(tmp.name)
+        os.replace(tmp_path, state_path)
+
+Discarding the manager without entering it is reported loudly: a deletion
+guard raises an instructive RuntimeError naming this
+reread-mutate-atomic-replace with-block idiom. CPython surfaces that raise
+through sys.unraisablehook as an unraisable-exception report on stderr at
+collection time: it cannot abort the already-returned call, it does not
+change the exit status, and any write performed outside the with-block
+still runs unlocked. Treat state-writer stderr as non-optional reading,
+especially under stderr-suppressing launchers.
 """
 
 from __future__ import annotations
@@ -16,9 +37,10 @@ import math
 import os
 import stat
 import time
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from types import TracebackType
 
 
 DEFAULT_LOCK_TIMEOUT_SECONDS = 2.0
@@ -68,19 +90,78 @@ def _write_metadata(fd: int, metadata: dict) -> None:
         view = view[written:]
 
 
-@contextmanager
+class _EnteredContextManager:
+    """Report loudly when the wrapped manager is discarded without entry.
+
+    The bare-call misuse ``scheduler_state_write_lock(STATE, operation=...)``
+    without a ``with`` block builds the manager and runs nothing: the
+    generator behind ``@contextmanager`` only starts at ``__enter__``, so the
+    lock is never acquired and the caller's write never happens while the
+    call looks completed. Deletion of an un-entered wrapper raises the
+    instructive error below, which surfaces as an unraisable-exception report
+    on stderr at collection time: the report cannot abort the
+    already-returned call or change its exit status, and writes made outside
+    the with-block still run unlocked.
+    """
+
+    def __init__(self, inner: AbstractContextManager[Path]) -> None:
+        self._inner = inner
+        self._entered = False
+
+    def __enter__(self) -> Path:
+        self._entered = True
+        return self._inner.__enter__()
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_value: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool | None:
+        return self._inner.__exit__(exc_type, exc_value, traceback)
+
+    def __del__(self) -> None:
+        if not self._entered:
+            raise RuntimeError(
+                "scheduler_state_write_lock was called without a with-block: "
+                "the lock was never held, and any write made outside the "
+                "with-block runs unlocked; this report does not stop "
+                "execution. Keep the reread-mutate-atomic-replace body "
+                "inside 'with scheduler_state_write_lock(state_path, "
+                "operation=...) as lock_path:'"
+            )
+
+
 def scheduler_state_write_lock(
     state_path: str | os.PathLike[str],
     *,
     operation: str,
     timeout: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
-):
+) -> AbstractContextManager[Path]:
     """Hold the scheduler-state lock across the final reread and atomic write.
 
     Keep the protected body to the state reread, mutation, and replacement.
     Long surveys, model work, and scheduling calls must happen outside it.
     On timeout, raise without permitting the caller to write.
+
+    The helper is a context manager, not a plain writer function; see the
+    module docstring for the with-block idiom every caller must follow and
+    for the unraisable bare-call report the wrapper surfaces when the
+    manager is discarded un-entered.
     """
+    return _EnteredContextManager(
+        _scheduler_state_write_lock(state_path, operation=operation, timeout=timeout)
+    )
+
+
+@contextmanager
+def _scheduler_state_write_lock(
+    state_path: str | os.PathLike[str],
+    *,
+    operation: str,
+    timeout: float = DEFAULT_LOCK_TIMEOUT_SECONDS,
+):
+    """Acquire the lock, yield the lock path, release in the finally block."""
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))

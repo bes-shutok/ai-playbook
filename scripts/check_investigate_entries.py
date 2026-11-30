@@ -12,13 +12,12 @@ per entry under a prompt directory (default ``docs/history/prompts/plan``;
   until the next field heading like ``Prompt:`` or the next entry) carries
   at least one evidence-basis marker:
 
-  - a repo-relative path starting ``docs/``, ``agents/``, or
-    ``scripts/`` that names a file: the matched span must end ``.md`` or
-    resolve to an existing file (cwd-relative), and the disposition line
-    must end at the citation - its last non-space character is the
-    citation parenthetical's closing ``)`` or the path's final character
-    (a bare directory span such as ``docs/history/backlog/`` and free
-    text trailing the citation both fail);
+  - a legacy repo-relative path starting ``docs/``, ``agents/``, or
+    ``scripts/`` ending ``.md`` or naming an existing file (cwd-relative),
+    with the line ending at the path or a closing ``)``; or any existing
+    repo-relative ``.md`` file inside the repository cited at the line's
+    end (closing punctuation tied to that citation; bare directories and
+    trailing prose fail);
   - a word-bounded run of 7-40 hexadecimal characters (a commit sha); the
     run must contain at least one digit, so all-letter hex words such as
     "defaced" never masquerade as a sha;
@@ -76,13 +75,8 @@ WITNESS_TOKEN_RE = re.compile(r"\b(?:witnessed|adjudication)\b")
 PLAN_HISTORY_TOKEN = "plan docs/history/"
 OPERATOR_QUOTE_RE = re.compile(r'"[^"]*\boperator\b[^"]*', re.IGNORECASE)
 
-# Closing punctuation the greedy ``\S+`` path capture swallows when the
-# cited path sits inside a citation parenthetical or ends a sentence;
-# stripped before the suffix and on-disk checks. A trailing ``/`` is never
-# stripped, so a bare directory span such as ``docs/history/backlog/``
-# keeps failing.
-# tail-strip trade: the strip can drop a legitimate trailing char
-# from an exotic filename; an accepted trade.
+# Closing/opening punctuation stripped from path tokens (never ``/``).
+CITATION_HEAD_CHARS = '([{"\'`'
 CITATION_TAIL_CHARS = ')]}"\'`.,;:!?'
 
 
@@ -144,13 +138,7 @@ def _span_names_file_evidence(span: str) -> bool:
 
 
 def _has_path_marker(line: str) -> bool:
-    """True when a matched path span is file evidence cited at line end.
-
-    The disposition line must end at the citation: its last non-space
-    character is the citation parenthetical's closing ``)`` or the
-    matched path's final character, so free text trailing the citation
-    fails the marker.
-    """
+    """True when a legacy path or existing repo-relative .md ends the line."""
     tail = line.rstrip()
     for match in PATH_MARKER_RE.finditer(line):
         if not _span_names_file_evidence(match.group(0)):
@@ -158,7 +146,15 @@ def _has_path_marker(line: str) -> bool:
         span = match.group(0).rstrip(CITATION_TAIL_CHARS)
         if tail.endswith(")") or tail.endswith(span):
             return True
-    return False
+    if not tail:
+        return False
+    cand = tail.rsplit(None, 1)[-1].rsplit("](", 1)[-1].lstrip(
+        CITATION_HEAD_CHARS).rstrip(CITATION_TAIL_CHARS)
+    if not cand.endswith(".md") or os.path.isabs(cand):
+        return False
+    root = os.path.realpath(os.getcwd())
+    resolved = os.path.realpath(cand)
+    return Path(resolved).is_relative_to(root) and os.path.isfile(resolved)
 
 
 def has_evidence_basis(line: str) -> bool:
@@ -200,11 +196,11 @@ def check_entries(entries: list[dict]) -> list[str]:
                 violations.append(
                     "entry '%s': disposition line %d lacks an evidence-basis"
                     " marker (a docs/ agents/ scripts/ path ending in .md or"
-                    " naming an existing file, cited at the line's end - the"
-                    " line ends at the path or its citation parenthetical; a"
-                    " 7-40 hex commit; the 'witnessed'/'adjudication' tokens;"
-                    " the span 'plan docs/history/'; or a quoted operator"
-                    " correction): %s" % (slug, lineno, line))
+                    " naming an existing file, or an existing repo-relative"
+                    " .md file, cited at the line's end; a 7-40 hex commit;"
+                    " the 'witnessed'/'adjudication' tokens; the span 'plan"
+                    " docs/history/'; or a quoted operator correction): %s"
+                    % (slug, lineno, line))
     return violations
 
 

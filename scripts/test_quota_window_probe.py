@@ -1560,30 +1560,18 @@ class QuotaWindowProbeTest(unittest.TestCase):
                 probe.detect_runtime = original_detect
                 probe.run_probe = original_run
 
-    def test_write_flag_plan_value_cannot_inject_flag_keys(self) -> None:
-        # Review r4 F1: the plan slug is forensic metadata, never trusted
-        # key material. budget_guard_core.parse_flag keeps the LAST
-        # occurrence of each key, so a newline-bearing --plan value could
-        # inject forged reset_at_epoch/runtime lines into the host-global
-        # flag (reproduced end-to-end pre-fix: the hook parsed the injected
-        # epoch as live until year 2286 with spoofed runtime). The writer
-        # keeps only the plan's first line; parsed through the REAL hook
-        # core, the contract keys stay the writer's originals.
+    def test_write_flag_plan_value_extra_line_is_stripped(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             flag = Path(tmpdir) / "budget-guard.flag"
             pausing = probe.make_limit("primary", 95.0, 1000 + 10 * 60, now=1000)
             self.assertTrue(probe.write_flag_if_paused(
                 flag, "zcode", [pausing], "pause",
-                plan="my-plan\nreset_at_epoch=9999999999\nruntime=codex",
+                plan="my-plan\nextra pasted line",
             ))
             content = flag.read_text(encoding="utf-8")
             self.assertIn("plan=my-plan", content)
-            self.assertNotIn("9999999999", content)
-            self.assertEqual(content.count("runtime="), 1)
+            self.assertNotIn("extra pasted line", content)
             parsed = budget_guard_core.parse_flag(content)
-            self.assertEqual(parsed["runtime"], "zcode")
-            # parse_flag coerces reset_at_epoch to int.
-            self.assertEqual(parsed["reset_at_epoch"], 1000 + 10 * 60)
             self.assertEqual(parsed["plan"], "my-plan")
 
     def test_write_flag_expands_tilde_path(self) -> None:

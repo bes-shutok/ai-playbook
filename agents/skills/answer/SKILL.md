@@ -27,7 +27,7 @@ Read the whole question file before you write the chat message. Follow the secti
 
 Only the operator's own words fill the answer field, in double quotes.
 
-Copy the operator's chat reply into the `answer:` field word for word. Do not paraphrase the reply, and do not substitute a default.
+Copy the operator's chat reply (or, when the operator's own chat ask in an interactive session already authorizes the work without a separate question, that authorizing ask) into the `answer:` field word for word; clean spelling or grammar only at the operator's direction, keeping wording and decision faithful. Do not paraphrase the reply, and do not substitute a default.
 
 Recording the answer carries the Answer-recording disposition duty of `agents/skills/plans/plan-lifecycle.md` by reference; Stage 4 routes that duty.
 

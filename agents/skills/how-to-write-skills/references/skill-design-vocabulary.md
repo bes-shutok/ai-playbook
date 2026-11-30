@@ -1,6 +1,6 @@
 # Skill design vocabulary
 
-Vendored from [mattpocock/skills `writing-great-skills`](https://github.com/mattpocock/skills/tree/main/skills/productivity/writing-great-skills) (MIT). Principles summary: [skill-design-principles.md](skill-design-principles.md). Operational authoring guide: `how-to-write-skills/SKILL.md`.
+Vendored from [mattpocock/skills `writing-great-skills`](https://github.com/mattpocock/skills/blob/6bcbcb09e2f1ed5fa20b4e890c732ecbb58c6b64/skills/productivity/writing-great-skills/GLOSSARY.md) (MIT). Principles summary: [skill-design-principles.md](skill-design-principles.md). Operational authoring guide: `how-to-write-skills/SKILL.md`.
 
 The domain model for what makes a skill great. A skill exists to wrangle determinism out of a stochastic system; the root virtue is **Predictability**, and every term below is a lever on it.
 

@@ -872,3 +872,138 @@ def test_typed_drifted_own_field_keeps_loud_refusal(tmp_path):
     with pytest.raises(rearm_on_touch.RearmError,
                        match="field pattern cannot"):
         rearm_on_touch.apply_bookkeeping(state, {"parent_absent_since": None})
+
+
+def test_armed_again_retains_live_bound_rearm_note_until_cadence_expires(tmp_path):
+    """[class: REPOSITORY_TEST] An armed-again listing retains a fresh
+    reactivation-patch-unverified live bound matching token and parent id,
+    then clears it once the two-hour cadence period expires."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    fresh_note = (
+        "reactivation-patch-unverified|parent-live-1|%s\n"
+        "patch returned not-reactivated record"
+    ) % iso_z(now - timedelta(minutes=30))
+    state = write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=iso_z(now - timedelta(hours=1)),
+        rearm_note=fresh_note,
+    )
+    listing_path = tmp_path / "listing.json"
+    listing_path.write_text(
+        json.dumps([listing_entry(root, "parent-live-1", enabled=True)]),
+        encoding="utf-8",
+    )
+
+    proc = run_check(root, listing=listing_path)
+    assert proc.returncode == 0
+    verdict = parse_verdict(proc)
+    assert verdict["class"] == "parent-ok"
+    assert verdict["listing_used"] is True
+    after = json.loads(state.read_text(encoding="utf-8"))
+    assert after["parent_absent_since"] is None
+    assert after["rearm_note"] == fresh_note
+    assert "rearm_note" not in verdict["bookkeeping"]
+
+    aged_note = (
+        "reactivation-patch-unverified|parent-live-1|%s\n"
+        "patch returned not-reactivated record"
+    ) % iso_z(now - timedelta(hours=2, minutes=5))
+    write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=aged_note,
+    )
+    proc_expired = run_check(root, listing=listing_path)
+    assert proc_expired.returncode == 0
+    verdict_expired = parse_verdict(proc_expired)
+    assert verdict_expired["class"] == "parent-ok"
+    after_expired = json.loads(state.read_text(encoding="utf-8"))
+    assert after_expired["rearm_note"] is None
+    assert verdict_expired["bookkeeping"]["rearm_note"]["to"] is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["unstructured", "aged-bound", "future-bound", "mismatched-token", "mismatched-parent-id"],
+)
+def test_armed_again_clears_unstructured_aged_and_nonmatching_rearm_notes(tmp_path, case):
+    """[class: REPOSITORY_TEST] An armed-again listing clears unstructured
+    notes, aged or future-dated bounds, and fresh bounds whose token or parent
+    id does not match."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    fresh_ts = iso_z(now - timedelta(minutes=30))
+    aged_ts = iso_z(now - timedelta(hours=3))
+    future_ts = iso_z(now + timedelta(minutes=30))
+    notes_by_case = {
+        "unstructured": "re-arm refused: create refused twice",
+        "aged-bound": "reactivation-patch-unverified|parent-live-1|%s" % aged_ts,
+        "future-bound": "reactivation-patch-unverified|parent-live-1|%s" % future_ts,
+        "mismatched-token": "unknown-defect-token|parent-live-1|%s" % fresh_ts,
+        "mismatched-parent-id": "reactivation-patch-unverified|parent-other-9|%s" % fresh_ts,
+    }
+    state = write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=iso_z(now - timedelta(hours=1)),
+        rearm_note=notes_by_case[case],
+    )
+    listing_path = tmp_path / "listing.json"
+    listing_path.write_text(
+        json.dumps([listing_entry(root, "parent-live-1", enabled=True)]),
+        encoding="utf-8",
+    )
+
+    proc = run_check(root, listing=listing_path)
+    assert proc.returncode == 0
+    verdict = parse_verdict(proc)
+    assert verdict["class"] == "parent-ok"
+    after = json.loads(state.read_text(encoding="utf-8"))
+    assert after["rearm_note"] is None
+    assert verdict["bookkeeping"]["rearm_note"]["to"] is None
+
+
+def test_armed_again_retains_migration_arm_and_whitespace_live_bounds(tmp_path):
+    """[class: REPOSITORY_TEST] Migration-arm -leg bounds targeting an enabled
+    old-form repo-span record and whitespace-delimited live bounds with a
+    trailing pipe are retained on an armed-again listing."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    fresh_ts = iso_z(now - timedelta(minutes=20))
+    listing_path = tmp_path / "listing.json"
+    listing_path.write_text(
+        json.dumps([
+            listing_entry(root, "parent-live-1", enabled=True),
+            listing_entry(root, "old-form-2", enabled=True, title="Legacy scheduler"),
+        ]),
+        encoding="utf-8",
+    )
+
+    migration_note = "refused-delete-leg|old-form-2|%s" % fresh_ts
+    state = write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=migration_note,
+    )
+    proc = run_check(root, listing=listing_path)
+    assert proc.returncode == 0
+    verdict = parse_verdict(proc)
+    assert verdict["class"] == "parent-ok"
+    assert verdict["bookkeeping"] is None
+    assert json.loads(state.read_text(encoding="utf-8"))["rearm_note"] == migration_note
+
+    ws_note = "reactivation-patch-refused parent-live-1 %s reason a|b" % fresh_ts
+    write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=ws_note,
+    )
+    proc_ws = run_check(root, listing=listing_path)
+    assert proc_ws.returncode == 0
+    assert json.loads(state.read_text(encoding="utf-8"))["rearm_note"] == ws_note
+

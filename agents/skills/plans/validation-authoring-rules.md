@@ -418,7 +418,7 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     A replacement text that duplicates or paraphrases the quoted span's continuation clauses is invalid.
     A mid-sentence boundary can leave tail bytes outside both the replaced span and the verbatim guarantee.
     A literal reading can then silently drop real content.
-    Standing witness: origin item docs/history/backlog/2026-09-18-plans-replacement-span-boundary-must-name-its-tail.md.
+    Standing witness: docs/history/plans/completed/2026-09-27-plans-authoring-loop-contract-gates.md.
     Three consecutive review rounds staged the same defect class, with one boundary flavor per round.
     The flavors are: prefix of a longer sentence, replacement duplicating the continuation, and mid-sentence tail drop.
     The rule has a mechanically enforceable pattern.

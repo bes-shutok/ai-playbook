@@ -3,7 +3,7 @@ asked: 2026-11-30
 for:
   - docs/history/backlog/2026-11-28-session-rem-weekly-digest-replaces-daily-evidence.md
   - docs/history/prompts/plan/2026-11-28-session-rem-isolate-manual-windows.md
-answer: ""
+answer: "Proceed with draft (Recommended)"
 ---
 
 # Question: Should the drafted manual-digest fix proceed, should the often-patched digest reader be redesigned first, or should the overwrite behavior stay accepted?

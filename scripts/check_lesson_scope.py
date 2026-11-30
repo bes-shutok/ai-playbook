@@ -143,7 +143,15 @@ def _load_blocks(path: str, text: str) -> list[Block]:
     return blocks
 
 
-def find_duplicates(corpus_path: str, corpus_blocks: list[Block], master_path: str, master_blocks: list[Block]) -> list[str]:
+def find_duplicates(corpus_path: str, corpus_blocks: list[Block], master_path: str, master_blocks: list[Block], focus_blocks: list[Block] | None = None, focus_side: str = "corpus") -> list[str]:
+    # focus_blocks: post-edit blocks from one side; given, they replace that
+    # side's block list (the focused comparison of the selected blocks
+    # against the full opposite input, reports keeping corpus-first order);
+    # None keeps the full two-path scan.
+    if focus_blocks is not None and focus_side == "corpus":
+        corpus_blocks = focus_blocks
+    if focus_blocks is not None and focus_side == "master":
+        master_blocks = focus_blocks
     corpus_sized = [(block, len(block.text.split()), len(block.text)) for block in corpus_blocks]
     master_sized = [(block, len(block.text.split()), len(block.text)) for block in master_blocks]
     reports: list[str] = []
@@ -155,8 +163,12 @@ def find_duplicates(corpus_path: str, corpus_blocks: list[Block], master_path: s
                 continue
             if 2 * min(len_a, len_b) / (len_a + len_b) < DUPLICATE_RATIO:
                 continue
-            ratio = difflib.SequenceMatcher(None, corpus_block.text, master_block.text, autojunk=False).ratio()
-            if ratio >= DUPLICATE_RATIO:
+            matcher = difflib.SequenceMatcher(None, corpus_block.text, master_block.text, autojunk=False)
+            # quick_ratio is an upper bound on ratio(): below the threshold
+            # the exact comparison cannot meet it, so skip the exact cost.
+            if matcher.quick_ratio() < DUPLICATE_RATIO:
+                continue
+            if matcher.ratio() >= DUPLICATE_RATIO:
                 reports.append(
                     f"DUPLICATE: {corpus_path}:{corpus_block.line} {corpus_block.heading}"
                     f" <-> {master_path}:{master_block.line} {master_block.heading}"
@@ -164,13 +176,58 @@ def find_duplicates(corpus_path: str, corpus_blocks: list[Block], master_path: s
     return reports
 
 
+def _parse_focus(selectors: list[str]) -> tuple[str, list[int]] | None:
+    """Parse repeated --focus <side>:<line> selectors into (side, lines).
+
+    Returns None when no selector was given (the full scan). Unknown sides,
+    non-integer lines, or mixed sides are usage errors (exit 2) by the
+    caller's contract.
+    """
+    if not selectors:
+        return None
+    side: str | None = None
+    lines: list[int] = []
+    for selector in selectors:
+        parts = selector.split(":", 1)
+        if len(parts) != 2 or parts[0] not in ("corpus", "master"):
+            raise ValueError(f"unknown focus selector: {selector}")
+        if not parts[1].isdigit():
+            raise ValueError(f"focus line is not a positive integer: {selector}")
+        this_side = parts[0]
+        if side is None:
+            side = this_side
+        elif side != this_side:
+            raise ValueError(f"focus selectors mix sides: {selectors}")
+        lines.append(int(parts[1]))
+    return side, lines
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    focus_selectors: list[str] = []
+    positional: list[str] = []
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--focus":
+            if index + 1 >= len(argv):
+                print(USAGE, file=sys.stderr)
+                return 2
+            focus_selectors.append(argv[index + 1])
+            index += 2
+            continue
+        positional.append(arg)
+        index += 1
+    if len(positional) != 2:
         print(USAGE, file=sys.stderr)
         return 2
-    corpus_path, master_path = argv[1], argv[2]
+    corpus_path, master_path = positional
     if not corpus_path.strip() or not master_path.strip():
         print(USAGE, file=sys.stderr)
+        return 2
+    try:
+        focus = _parse_focus(focus_selectors)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
     corpus_text = _read(corpus_path)
     if corpus_text is None:
@@ -180,7 +237,28 @@ def main(argv: list[str]) -> int:
         return 0
     corpus_blocks = _load_blocks(corpus_path, corpus_text)
     master_blocks = _load_blocks(master_path, master_text)
-    reports = find_duplicates(corpus_path, corpus_blocks, master_path, master_blocks)
+    focus_blocks: list[Block] | None = None
+    focus_side = "corpus"
+    if focus is not None:
+        focus_side, wanted_lines = focus
+        all_text = corpus_text if focus_side == "corpus" else master_text
+        all_lines = all_text.splitlines()
+        all_blocks = corpus_blocks if focus_side == "corpus" else master_blocks
+        by_line = {block.line: block for block in all_blocks}
+        selected: list[Block] = []
+        for line in wanted_lines:
+            block = by_line.get(line)
+            starts_block = (
+                block is not None
+                and 0 < line <= len(all_lines)
+                and _HEADING_RE.match(all_lines[line - 1]) is not None
+            )
+            if not starts_block:
+                print(f"ERROR: focus line {line} is not an h1/h2 block start in the {focus_side} input", file=sys.stderr)
+                return 2
+            selected.append(block)
+        focus_blocks = selected
+    reports = find_duplicates(corpus_path, corpus_blocks, master_path, master_blocks, focus_blocks=focus_blocks, focus_side=focus_side)
     for report in reports:
         print(report)
     return 1 if reports else 0

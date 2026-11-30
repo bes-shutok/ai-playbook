@@ -18,7 +18,8 @@ Commands:
   digest --repo DIR
       Print each unanswered question in the open folder: question line, recommended option,
       age, `for:` count, then answered residue: answered question files still standing
-      in the open folder.
+      in the open folder, then malformed question files: top-level `.md` files in the
+      open folder whose front matter is missing or unclosed.
   lean-check --repo DIR --base REF --head REF --plan PATH
       Judge a `Resolution: lean` plan against the real diff. PATH is the base-side path.
 
@@ -270,25 +271,32 @@ def answered_dir(repo) -> str:
     return ANSWERED_DIR
 
 
-def question_files(repo):
-    """[(repo-relative path, front matter, text)] for every question file in the
-    open folder and the answered folder."""
+def _scan_folder(repo, folder):
+    """[(repo-relative path, front matter, text)] for every top-level `.md` file in
+    `folder` except `README.md`; a file with missing or unclosed front matter comes
+    back with `None` data instead of being dropped, and non-regular files (for
+    example a directory named `*.md`) are skipped."""
+    folder = Path(folder)
+    if not folder.is_dir():
+        return []
     out = []
+    for path in sorted(folder.glob("*.md")):
+        if path.name == "README.md" or not path.is_file():
+            continue
+        text = _read(path)
+        out.append((path.relative_to(Path(repo)).as_posix(), parse_front_matter(text), text))
+    return out
+
+
+def question_files(repo):
+    """[(repo-relative path, front matter, text)] for every parsed question file in the
+    open folder and the answered folder (malformed files are excluded)."""
     open_dir = Path(repo) / QUESTIONS_DIR
     answered = Path(repo) / answered_dir(repo)
-    folders = []
-    if open_dir.is_dir():
-        folders.append(open_dir)
+    folders = [open_dir]
     if answered.is_dir() and answered != open_dir:
         folders.append(answered)
-    for folder in folders:
-        for path in sorted(folder.glob("*.md")):
-            if path.name == "README.md":
-                continue
-            text = _read(path)
-            data = parse_front_matter(text)
-            if data is not None:
-                out.append((path.relative_to(repo).as_posix(), data, text))
+    out = [entry for folder in folders for entry in _scan_folder(repo, folder) if entry[1] is not None]
     out.sort(key=lambda item: item[0])
     return out
 
@@ -416,8 +424,12 @@ def cmd_lint_question(args):
 def cmd_digest(args):
     _check_repo(args.repo)
     answered_rel = answered_dir(args.repo)
+    scanned = _scan_folder(args.repo, Path(args.repo) / QUESTIONS_DIR)
+    malformed = [p for p, d, _ in scanned if d is None]
     standing = [
-        (p, d, t) for p, d, t in question_files(args.repo) if PurePosixPath(p).parent.as_posix() != answered_rel
+        (p, d, t)
+        for p, d, t in scanned
+        if d is not None and PurePosixPath(p).parent.as_posix() != answered_rel
     ]
     residue = [p for p, d, _ in standing if is_answered(d)]
     open_files = [(p, d, t) for p, d, t in standing if not is_answered(d)]
@@ -436,6 +448,10 @@ def cmd_digest(args):
     if residue:
         print("answered residue: %d" % len(residue))
         for path in residue:
+            print("  %s" % path)
+    if malformed:
+        print("malformed question files: %d" % len(malformed))
+        for path in sorted(malformed):
             print("  %s" % path)
     return 0
 

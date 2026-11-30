@@ -122,9 +122,15 @@ If an unattended run cannot finish within one page, treat the item as ask condit
 
 A lean option that fixes the cause goes ahead with `Resolution: lean`. The review panel checks the
 cause claim. The landing lean check (`cause_check.py lean-check`) checks the lean claim against the
-real diff. The agent asks the operator only when one of these is true:
+real diff. The agent asks the operator only when a genuine uncertainty or an operator-only decision
+stands, meaning one of A1-A5 or the framing uncertainties below holds:
 
-- **A1:** no lean option fixes the cause (the fix must add machinery or grow the harness).
+- **A1:** no lean option fixes the cause (the fix must add machinery or grow the harness). For a
+  Gate-scope plan, `T2 yes` always uses `Resolution: operator` backed by an answered question file
+  under `docs/history/questions/` whose `for:` lists the plan (a consumer-project incident supports
+  admission under `AGENTS.md` or inside the question file, never bypassing `plan_readiness.py`);
+  when the operator's ask or a standing answered file already settles the decision, bind that
+  answered file instead of asking again.
 - **A2:** the cause pass found no cause with evidence, or its output did not fit one page. The
   question file's `## What I tried` names which.
 - **A3:** the cause fix crosses the scope bound: it changes behavior that other projects see, or it
@@ -133,13 +139,29 @@ real diff. The agent asks the operator only when one of these is true:
   it.
 - **A5:** the landing lean check fails.
 
-So the agent may remove machinery on its own, but it asks before it adds machinery.
+Framing uncertainties (outside A1-A5):
 
-**How to ask.** Read `question-standard.md` first. In an interactive session, present the question
-and record the answer per `agents/skills/answer/SKILL.md`, which owns the answer side. In an
-unattended session, write the question file, run `python3 scripts/cause_check.py lint-question
-<file>` on it, hold the work, and go on with other work. Only the operator's own words fill
-`answer:`. An unattended run never writes it, and never fills it with a default.
+- the ask is ambiguous on scope, automaticity, or a boundary the fix must respect;
+- an irreversible or outward-facing step has no standing authorization;
+- two authority surfaces (facts, lessons, answered questions) disagree on what to do.
+
+Do not ask when the operator's ask already authorizes the work, when a conventional default exists,
+or when the repository (files, history, facts) answers it (witness:
+`docs/history/questions/answered/2026-12-01-weekly-upstream-skill-check.md`). So the agent may remove
+machinery on its own, and asks before adding unapproved machinery.
+
+**How to ask.** Read `question-standard.md` first. Only the operator's own words fill `answer:`.
+In an interactive session, when the operator's own chat ask already authorizes the work without a
+separate question, record that ask in `answer:` inside a question file under `docs/history/questions/`
+(with `for:` naming any governed work, passing `cause_check.py lint-question`, then disposed per
+`agents/skills/answer/SKILL.md`) so it serves as the admission witness; otherwise present the
+question and record the reply per `agents/skills/answer/SKILL.md`. When a Gate-scope plan relies on
+a standing answered question under `docs/history/questions/answered/`, append the plan path to that
+file's `for:` list (pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`) so
+`cause_check.py` accepts it. In an unattended session, never fill `answer:` (agent-authored backlog
+rows are not operator answers, and defaults are never substituted): write the question file with
+`answer: ""`, run `python3 scripts/cause_check.py lint-question <file>`, hold the work, and go on
+with other work.
 
 ## Integration Points
 

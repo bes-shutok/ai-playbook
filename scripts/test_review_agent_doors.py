@@ -243,9 +243,9 @@ class ReviewAgentDoorsTest(unittest.TestCase):
         self.assertGreaterEqual(m3, 0)
         self.assertGreater(m4, m3)
 
-    def test_relocatable_inventory_heading_pinned(self):
-        text = lens_text("documentation.md")
-        self.assertIn("### Relocatable identifier inventory gate\n", text)
+    def test_contract_impact_patterns_declared(self):
+        self.assertIn("documentation#missing-contract-impact-replay", lens_text("documentation.md"))
+        self.assertIn("consistency#stale-schema-source-reference", lens_text("consistency.md"))
 
     def test_fixture_annotations_cover_witnessed_shapes(self):
         fixtures = [

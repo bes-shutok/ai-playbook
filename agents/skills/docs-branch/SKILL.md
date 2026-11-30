@@ -15,7 +15,7 @@ description: >
 - **`docs` orphan branch**: A single permanent local branch that stores the history of recent review and metrics archives across working branches. New docs history has no code parent, and the branch is never pushed.
 - **Single-branch invariant**: The shadow history for gitignored docs must live on one branch named exactly `docs`. Branches such as `docs/master` or `docs/<feature>` are incorrect and must be consolidated back into `docs`, not reused.
 - **Allowlisted archive invariant**: The local `docs` branch retains only recent files under the fixed `docs/reviews/` root and the facts-resolved review and metrics roots. A copy of an archive root nested inside itself is never archive content: it is pruned from the branch and never published or restored. It drops every excluded or expired branch path while preserving prior commits. Missing recent allowed branch files are restored only after a successful sync, except in a linked worktree, where the restore leg is skipped (run homes hold only their own lines); existing local bytes remain untouched. The sync never traverses or deletes local `{tmp_dir}` files. `done` owns the separate `docs-tmp-sweep` lifecycle gate.
-- **Sync backend**: `scripts/docs_branch_sync.sh` uses one repository-level temporary-index and `commit-tree` path with compare-and-swap. It does not create a temporary Git worktree or select a backend from `worktree_policy`.
+- **Sync backend**: deployed `${HOME}/.ai-playbook/scripts/docs_branch_sync.sh`, override `DOCS_BRANCH_SYNC_SCRIPT`; one repository-level temporary-index and `commit-tree` compare-and-swap, no temporary worktree or `worktree_policy` backend.
 
 ## Documentation paths
 
@@ -37,13 +37,13 @@ The runner uses the latest committer timestamp that changed each existing archiv
 
 ## Step 2: Sync to the `docs` branch
 
-Requires Python 3.11 or newer; putting a supported python3 first on PATH selects the interpreter for the runtime check and the sync. Run the canonical sync entry point from the target repository root as one command:
+Needs Python 3.11+; a supported python3 first on PATH selects the interpreter. Run the canonical entry point from the target repository root:
 
 ```bash
-bash scripts/docs_branch_sync.sh
+bash "${DOCS_BRANCH_SYNC_SCRIPT:-${HOME}/.ai-playbook/scripts/docs_branch_sync.sh}"
 ```
 
-If another writer has moved the docs ref, the sync refuses and leaves the competing tip current; it restores no branch-only files. This backend preserves the active checkout and index, keeps earlier docs commits reachable, and never pushes. The runner restores only recent allowed branch-only archives after the branch update succeeds, skipping the restore leg in a linked worktree. It does not remove, sweep, or rewrite local `docs/tmp/` files. `done` retains its separate `docs-tmp-sweep` gate for plan-lifetime and one-off scratch cleanup.
+If another writer has moved the docs ref, the sync refuses and leaves the competing tip current; it restores no branch-only files. This backend preserves the active checkout and index, keeps earlier docs commits reachable, and never pushes. The runner restores only recent allowed branch-only archives after the branch update succeeds, skipping the restore leg in a linked worktree. It never touches local `docs/tmp/` files (`done` owns the separate `docs-tmp-sweep` gate).
 
 The runner prints any pruned branch paths (including paths absent from the checkout) and the final outcome. Root validation and symlink containment failures stop before docs-branch ref mutation.
 
@@ -55,11 +55,11 @@ Contract: the caller passes the exact witness line as the single argument; the l
 
 The append creates an empty commit parented to the observed docs tip and publishes it with compare-and-swap. If another writer moves the ref first, the append does not overwrite that tip; it preserves the witness commit under `refs/docs-witness-recovery/` and reports the retry path. A missing docs branch means no archive sync has established local history, so the append refuses rather than overstate coverage.
 
-Run the canonical runner from the audited repository root. It serializes with ordinary syncs, rejects symbolic docs refs, and preserves a failed compare-and-swap under a direct recovery ref. Never push; the docs branch stays a local safety net per this skill's Rules:
+Run the canonical runner from the audited repository root; it serializes with syncs, rejects symbolic refs, preserves a failed compare-and-swap under a recovery ref; never push (Rules):
 
 ```bash
 test "$#" -eq 1 || { echo "usage: provide one lesson-scope-audit witness line" >&2; exit 2; }
-bash scripts/docs_branch_sync.sh --append-witness "$1"
+bash "${DOCS_BRANCH_SYNC_SCRIPT:-${HOME}/.ai-playbook/scripts/docs_branch_sync.sh}" --append-witness "$1"
 ```
 
 The witness line is byte-for-byte identical to the `done` Step 3 corpus-commit body line so one audit-note grep pattern covers both carriers.
@@ -93,7 +93,7 @@ This only works when an old `git stash push --all` run happened after the files 
 ## Rules
 
 - Keep the shadow history on one local branch named exactly `docs`. Consolidate any `refs/heads/docs/*` branches before syncing.
-- Run `bash scripts/docs_branch_sync.sh` from the repository root. Do not copy or recreate sync logic in a skill fence or another script.
+- Run `bash "${DOCS_BRANCH_SYNC_SCRIPT:-${HOME}/.ai-playbook/scripts/docs_branch_sync.sh}"` from the target repository root (playbook `scripts/docs_branch_sync.sh` symlinks there); never copy or recreate sync logic in a fence or script.
 - The runner archives only the fixed `docs/reviews/` root and the validated review and metrics roots from facts, excluding a nested root copy per the allowlisted archive invariant. It prunes excluded and expired branch paths while keeping prior docs commits reachable.
 - Do not pass or discover `{tmp_dir}` or any other shadow root as a sync candidate. The runner never reads, removes, or rewrites local tmp files. `done` retains its separate `docs-tmp-sweep` gate.
 - Preserve local archive files. Restore only recent branch-only review or metrics files, only after a successful branch update, and never overwrite a path already present locally.
