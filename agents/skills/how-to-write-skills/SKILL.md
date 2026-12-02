@@ -161,21 +161,18 @@ my-skill/
 
 ### Skill with Utility Scripts
 
-For skills that need executable scripts with zero-context execution.
-
 ```
 my-skill/
 ├── SKILL.md              # Overview and instructions
-├── REFERENCE.md          # Detailed docs
-└── scripts/
-    ├── helper.py         # Utility script - executed, not loaded
-    └── validate.py       # Validation script
+├── scripts/              # Executed, not loaded
+│   └── helper.py
+└── tests/                # Script unit tests
+    └── test_helper.py
 ```
 
-**Key Point**: Scripts in `scripts/` are **executed without reading** into context. Only output consumes tokens. Use for:
-- Complex validation logic
-- Data processing that's more reliable as tested code
-- Operations requiring consistency
+**Key Point**: Scripts in `scripts/` are **executed without reading** into context. Use them for validation, data processing, or consistent operations.
+
+**Skill tests**: Put unit tests for bundled scripts in the skill's `tests/` folder. Name the test command and when to run it in `SKILL.md` (for example, after script edits). Do not add skill tests to the required test suite or bridge them into top-level `scripts/`.
 
 ### Organized Skill with Subdirectories
 
@@ -496,6 +493,8 @@ Based on analysis of 50+ production skills:
 
 ## Testing Your Skills
 
+For bundled-script unit tests, see [Skill with Utility Scripts](#skill-with-utility-scripts).
+
 ### 1. Test Discovery
 
 In the target agent, open its skill picker or query its runtime inventory from the intended project directory. Verify the exact skill name, source path, scope, and enabled state where shown. Check for same-name entries that could mask a placement error. In Codex, use the picker or call app-server `skills/list` with that directory in `cwds` and `forceReload: true`. For a tracked package, check that Git includes the files needed to load and use it. A validator pass or an answer generated from a supplied path does not verify discovery.
@@ -530,38 +529,21 @@ Before landing on the base branch, check that the final Git tree for the reviewe
 
 ```
 skill-name/
-├── SKILL.md              # Required: Main skill file
-├── LICENSE.txt           # Required: MIT + copyright email
-├── references/           # Optional: Detailed docs
-│   ├── topic1.md
-│   └── topic2.md
-└── assets/              # Optional: Templates, examples
-    ├── template.md
-    └── checklist.md
+├── SKILL.md        # Required: Main skill file
+├── LICENSE.txt     # Required: MIT + copyright email
+├── references/     # Optional: Detailed docs
+└── assets/         # Optional: Templates, examples
 ```
 
 ### File Naming
 
-- **Main file**: Always `SKILL.md` (uppercase)
-- **References**: `kebab-case.md` (lowercase with hyphens)
-- **Assets**: `kebab-case.md`
+- Main file: `SKILL.md`; references and assets: `kebab-case.md`.
 
 ### When to Add Subdirectories
 
-**scripts/**: When skill needs executable scripts
-```
-skill-name/
-└── scripts/
-    └── generate-docs.py
-```
-
-**templates/**: When skill has many code templates
-```
-skill-name/
-└── templates/
-    ├── python-template.py
-    └── javascript-template.js
-```
+- **scripts/**: Executable scripts
+- **tests/**: Unit tests for bundled scripts
+- **templates/**: Code templates
 
 ## Real Examples from Production Skills
 

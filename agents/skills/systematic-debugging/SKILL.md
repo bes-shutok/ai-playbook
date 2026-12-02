@@ -114,8 +114,6 @@ You MUST complete each phase before proceeding to the next.
 5. **Trace Data Flow**
 
    **WHEN error is deep in call stack:**
-
-   **Quick version:**
    - Where does bad value originate?
    - What called this with bad value?
    - Keep tracing up until you find the source
@@ -278,9 +276,8 @@ If systematic investigation reveals issue is truly environmental, timing-depende
 
 **But:** 95% of "no root cause" cases are incomplete investigation.
 
-## Supporting Techniques
+## Related Skills
 
-**Related skills:**
 - **[tdd-guide](../tdd-guide/SKILL.md)** - For creating failing test case (Phase 4, Step 1)
 - **`unit-test-runner`** - Verify fix worked with fresh test output before claiming success
 

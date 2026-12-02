@@ -20,14 +20,15 @@ Read the whole question file before you write the chat message. Follow the secti
 - Open the message with the dictionary: every project term, coined phrase, and identifier gets one plain line before the question text.
 - Show the full question file in the chat message; a path alone is not a presentation. This follows the document-review exception in the root `AGENTS.md` Skill Design Guidelines output bullet (citing `agent_workflow_guidelines.md` section 69).
 - Follow the Clear technical English hard rule in `docs/AGENTS.md` (ASD-STE100 Issue 9).
-- Keep the cost or risk on every option, place the recommended option first, and state one reason for the recommendation.
+- Keep the cost or risk on every option.
+- Show a visible `Recommended:` and `Why:` block beside the dictionary and full question file before asking for a choice. Include this block in every chat presentation, even for older question files written before the new format. Read the recommendation and reason from the file when present. If the file omits one or both, state that omission plainly instead of letting it pass silently.
 - Ask the operator for a choice, one question at a time.
 
 ## Stage 2: Record the answer
 
-Only the operator's own words fill the answer field, in double quotes.
+Only the operator's answer fills the `answer:` field, in double quotes.
 
-Copy the operator's chat reply (or, when the operator's own chat ask in an interactive session already authorizes the work without a separate question, that authorizing ask) into the `answer:` field word for word; clean spelling or grammar only at the operator's direction, keeping wording and decision faithful. Do not paraphrase the reply, and do not substitute a default.
+Record the operator's chat reply into `answer:`. When an interactive chat ask already authorizes the work without a separate question, record that ask. Fix clear spelling typos silently by default while keeping wording and decision faithful. Do not paraphrase, summarize, or substitute a default. If an edit could shift meaning or intent is unclear, ask the operator to confirm adjusted wording before writing `answer:`.
 
 Recording the answer carries the Answer-recording disposition duty of `agents/skills/plans/plan-lifecycle.md` by reference; Stage 4 routes that duty.
 

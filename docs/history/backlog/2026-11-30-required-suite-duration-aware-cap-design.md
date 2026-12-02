@@ -5,7 +5,7 @@ where: scripts/run_required_test_suite.py
 added: 2026-11-30
 seen: 3
 level: cause
-plan: this row is the design home; its own plan re-enters through the admission protocol
+plan: docs/history/plans/2026-12-03-required-suite-duration-cap-warning-only.md
 ---
 # Backlog: duration-aware per-script caps for the required-suite runner (design re-file)
 

@@ -3,8 +3,8 @@
 runtime helper home (the closure diff plus the no-PYTHONPATH import probe).
 
 The deployer calls this script after its walk with the resolved canonical
-repo, runtime home, and mode; it also runs standalone. Two checks over one
-runtime home against one canonical repo's runtime manifest:
+repo and runtime home; it also runs standalone. Two checks over one runtime
+home against <repo>/scripts/runtime-scripts.list:
 
 - closure scan: the transitive plain-import closure of the manifest's admitted
   .py entries, over the canonical bytes (imports matched at any indentation,
@@ -25,8 +25,8 @@ runtime home against one canonical repo's runtime manifest:
   subdirectory. The child is
     python3 -I -S -B -c "<pinned core + provenance assertion>" <module> <probe-root>/scripts
   with the module name passed as argv (never interpolated into code text), its
-  cwd set to that scripts/ directory, the repo's pinned validator interpreter
-  preferred, and a minimized environment (no PYTHONPATH). After the import,
+  cwd set to that scripts/ directory, the running interpreter, and a minimized
+  environment (no PYTHONPATH). After the import,
   every newly imported non-stdlib module's __file__ must resolve under the
   probe root; a violation names the entry and the offending module path.
   Classification is canonical-first, before any home byte is touched: an
@@ -45,10 +45,9 @@ runtime home against one canonical repo's runtime manifest:
 Output: one evidence line per violation, one summary line, then exactly one
 final OUTCOME: line.
 
-Exit codes: 0 pass (in check mode its findings never gate: they are
-advisories), 1 deploy-mode violations, 3 tool error (usage violation, a
-missing manifest, a repo path that is not a directory, an interpreter
-without sys.stdlib_module_names, an unexpected internal failure).
+Exit codes: 0 pass (zero violations), 1 violations found (OUTCOME: fail),
+3 tool error (usage violation, a missing manifest, a repo path that is not
+a directory, an unexpected internal failure).
 """
 
 import argparse
@@ -121,12 +120,6 @@ def build_parser():
     parser = Parser(prog=TOOL)
     parser.add_argument("--repo", required=True, help="the canonical repo toplevel")
     parser.add_argument("--home", required=True, help="the runtime scripts directory")
-    parser.add_argument(
-        "--manifest",
-        default=None,
-        help="default: <repo>/scripts/runtime-scripts.list",
-    )
-    parser.add_argument("--mode", choices=("deploy", "check"), default="deploy")
     return parser
 
 
@@ -161,13 +154,6 @@ def imported_tops(node):
     return tops
 
 
-def remember(named, violations, klass, name, detail, remedy):
-    if name in named:
-        return
-    named.add(name)
-    violations.append((klass, name, detail, remedy))
-
-
 def closure_scan(scripts_dir, entries, violations):
     """The transitive plain-import scan over admitted .py entries' canonical
     bytes; discovered unadmitted siblings are traversed too, so gaps are
@@ -176,7 +162,7 @@ def closure_scan(scripts_dir, entries, violations):
     included, and is a gap when the manifest does not admit it."""
     admitted = set(entries)
     visited = set()
-    named = set()
+    gaps = set()
     queue = [name for name in entries if name.endswith(".py")]
     while queue:
         filename = queue.pop(0)
@@ -192,18 +178,18 @@ def closure_scan(scripts_dir, entries, violations):
         try:
             source = path.read_bytes()
         except OSError as exc:
-            remember(
-                named, violations, "unreadable", "scripts/%s" % filename,
+            violations.append((
+                "unreadable", "scripts/%s" % filename,
                 "canonical bytes cannot be read: %s" % exc, bytes_remedy,
-            )
+            ))
             continue
         try:
             tree = ast.parse(source, filename=str(path))
         except (SyntaxError, ValueError):
-            remember(
-                named, violations, "unparseable", "scripts/%s" % filename,
+            violations.append((
+                "unparseable", "scripts/%s" % filename,
                 "canonical bytes do not parse", bytes_remedy,
-            )
+            ))
             continue
         for node in ast.walk(tree):
             for top in imported_tops(node):
@@ -212,12 +198,13 @@ def closure_scan(scripts_dir, entries, violations):
                 # any stdlib module sharing its name and must be admitted.
                 if not (scripts_dir / sibling).is_file():
                     continue
-                if sibling not in admitted:
-                    remember(
-                        named, violations, "closure-gap", sibling,
+                if sibling not in admitted and sibling not in gaps:
+                    gaps.add(sibling)
+                    violations.append((
+                        "closure-gap", sibling,
                         "a local sibling the admitted entries import is not admitted",
                         REMEDY_GAP,
-                    )
+                    ))
                 queue.append(sibling)
 
 
@@ -229,29 +216,6 @@ def minimal_env():
         if value is not None:
             env[key] = value
     return env
-
-
-def resolve_interpreter():
-    """The repo's pinned validator interpreter when it answers, else this
-    interpreter; returns (path, version) or (None, None)."""
-    pinned = Path.home() / ".agents" / "venvs" / "ai-playbook-test" / "bin" / "python3"
-    candidates = []
-    if pinned.is_file():
-        candidates.append(str(pinned))
-    candidates.append(sys.executable)
-    for candidate in candidates:
-        try:
-            proc = subprocess.run(
-                [candidate, "-c", "import sys; print(sys.version.split()[0])"],
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            continue
-        if proc.returncode == 0 and proc.stdout.strip():
-            return candidate, proc.stdout.strip()
-    return None, None
 
 
 def probe_one(interpreter, probe_scripts, filename):
@@ -271,6 +235,8 @@ def probe_one(interpreter, probe_scripts, filename):
         )
     except subprocess.TimeoutExpired:
         return "the import did not finish within %ds" % PROBE_TIMEOUT_SECS
+    except OSError as exc:
+        return "the probe child could not start: %s" % exc
     if proc.returncode == 0:
         return None
     detail = ""
@@ -308,43 +274,42 @@ def run_probe(scripts_dir, home, entries, violations, interpreter):
         probe_scripts = root / "scripts"
         probe_scripts.mkdir()
         canonical_real = scripts_dir.resolve()
-        named = set()
         probed = []
         for filename in entries:
             src = home / filename
             if not (scripts_dir / filename).is_file():
-                remember(
-                    named, violations, "canonical-missing", filename,
+                violations.append((
+                    "canonical-missing", filename,
                     "admitted but missing from the canonical repo, so the walk"
                     " created nothing and the entry cannot be imported from the"
                     " home",
                     REMEDY_CANONICAL_MISSING,
-                )
+                ))
                 continue
             if not src.is_file():  # follows symlinks; a dangling link is absent
-                remember(
-                    named, violations, "home-absent", filename,
+                violations.append((
+                    "home-absent", filename,
                     "admitted but absent from the runtime home",
                     REMEDY_HOME_ABSENT,
-                )
+                ))
                 continue
             verified = canonical_link_realpath(src, canonical_real)
             if verified is None:
-                remember(
-                    named, violations, "not-canonical", filename,
+                violations.append((
+                    "not-canonical", filename,
                     "the home's entry is not a symlink into the canonical"
                     " scripts directory; its bytes are not executed",
                     REMEDY_NOT_CANONICAL,
-                )
+                ))
                 continue
             try:
                 shutil.copyfile(verified, probe_scripts / filename)
             except OSError as exc:
-                remember(
-                    named, violations, "unreadable", filename,
+                violations.append((
+                    "unreadable", filename,
                     "the entry's canonical bytes cannot be read: %s" % exc,
                     REMEDY_BYTES,
-                )
+                ))
                 continue
             if filename.endswith(".py"):
                 probed.append(filename)
@@ -364,17 +329,9 @@ def tool_error(message):
 
 
 def run(args):
-    if not hasattr(sys, "stdlib_module_names"):
-        raise ToolError(
-            "the verifier needs a python with sys.stdlib_module_names (3.10+)"
-        )
     repo = Path(args.repo).resolve()
     home = Path(args.home).resolve()
-    manifest = (
-        Path(args.manifest).resolve()
-        if args.manifest
-        else repo / "scripts" / "runtime-scripts.list"
-    )
+    manifest = repo / "scripts" / "runtime-scripts.list"
     if not repo.is_dir():
         raise ToolError("the repo path is not a directory: %s" % args.repo)
     if not manifest.is_file():
@@ -382,13 +339,8 @@ def run(args):
     entries = manifest_entries(manifest)
     violations = []
     closure_scan(repo / "scripts", entries, violations)
-    interpreter, version = resolve_interpreter()
-    if interpreter is None:
-        raise ToolError(
-            "no probe interpreter answered the version query (the pinned"
-            " $HOME/.agents/venvs/ai-playbook-test/bin/python3 and"
-            " the running interpreter both failed)"
-        )
+    interpreter = sys.executable
+    version = sys.version.split()[0]
     probed = run_probe(repo / "scripts", home, entries, violations, interpreter)
     for klass, name, detail, remedy in violations:
         print("verify-%s: %s: %s (remedy: %s)" % (klass, name, detail, remedy))
@@ -397,7 +349,7 @@ def run(args):
         " (python %s), %d violation(s)"
         % (len(entries), probed, interpreter, version, len(violations))
     )
-    if args.mode == "deploy" and violations:
+    if violations:
         print("OUTCOME: fail")
         return 1
     print("OUTCOME: pass")

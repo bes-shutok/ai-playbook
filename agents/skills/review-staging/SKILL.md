@@ -76,7 +76,7 @@ Rules:
 - Severity groups appear in the order Critical, High, Medium, Low. Within a group, order by ascending finding ID. Do not reorder after triage; move a finding only when its severity changes.
 - `Blocking` is independent of severity. A round is clean when no unresolved finding has `Blocking: true`.
 - The last line of `## Summary` is exactly `Verdict: ready=yes` or `Verdict: ready=no`. `ready=yes` means zero unresolved blocking findings. `scripts/plan_readiness.py` reads the last `ready=` token in the file.
-- Each finding has a Comment and an Analysis. The Comment is for the author: code, contract, or behavior only, in a suggestion tone, enough to act on without chat. The Analysis holds reviewer notes (other finding IDs, follow-up tickets, triage history). It is never posted.
+- Each finding has a Comment and an Analysis. Review text follows `agent_workflow_guidelines.md` §45.10 (PR/review comment row). Keep Comment to code, contract, or behavior only. Keep finding IDs, follow-up tickets, and triage history in Analysis; never post it.
 - Use inline backticks for short snippets. Keep a fenced snippet free of heading-like lines.
 - Triage values: `pending`, `fixed`, `dropped`, `deferred`. Update the Triage line in place. Record a dropped or deferred finding with one line of reason in its Analysis.
 - Add optional lines only when they help the next reader: `Depth`, `Domains`, `Last fix commit`, `Reviewed PR base identity`, `Reviewed PR head identity`, `Source` tag (`[Prose]`, `[Premortem]`, `[Code]`).

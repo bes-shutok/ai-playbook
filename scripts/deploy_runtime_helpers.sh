@@ -31,33 +31,17 @@
 #   and check mode always ends OUTCOME: pass and exits 0 (the drift advisory
 #   never gates).
 # - Post-walk verification: after the walk, the deployer runs
-#   verify_runtime_deployment.py over the same canonical repo, runtime home,
-#   and mode, resolved beside this script's own realpath, never from the
-#   runtime home. The verifier scans the admitted entries' transitive
-#   local-sibling closure over canonical bytes and probes every admitted
-#   .py entry (shell entries are outside its domain): one -I -S -B child per
-#   entry with a minimized environment (no PYTHONPATH), cwd and import root
-#   a shared materialized probe root holding dereferenced copies of the
-#   home's canonical-linked entries; the probe only executes bytes that are
-#   symlinks dereferencing into the canonical scripts directory, and probing
-#   those bytes executes module bodies, the residual trust extended to
-#   admitted bytes. Deploy mode: any refusal (closure gap, canonical-missing,
-#   home-absent, unreadable or unparseable bytes, not-canonical,
-#   import-probe failure), or a verifier that cannot run at all, ends
-#   OUTCOME: fail with exit 1, terminal in-run: every violation named in the
-#   one run, never a retry or a skip-and-pass, and park-for-operator is the
-#   bounded repair when no named remedy converges. Check mode: the same
-#   findings are advisories, one converging remedy per class (closure gap:
-#   the manifest edit; canonical-missing: restore the file or drop the
-#   line; home-absent: the deploy run; unreadable or unparseable bytes:
-#   restore the file, or drop the line for an admitted entry; not-canonical:
-#   run the deploy run from the primary checkout or remove the foreign
-#   file; probe failure: the named entry, a missing sibling the manifest
-#   edit, otherwise park-for-operator), and an unresolvable or failed
-#   verifier prints one
-#   skipped-verification advisory; both keep the report-only contract
-#   (OUTCOME: pass, exit 0). The verifier's own OUTCOME line is dropped so
-#   the run carries exactly one final OUTCOME line.
+#   verify_runtime_deployment.py resolved beside this script's own realpath
+#   (never from the runtime home), passing --repo and --home only. Deploy mode
+#   exits 0 (OUTCOME: pass) on verifier rc 0 and exits 1 (OUTCOME: fail) on
+#   any violation or verifier failure (printing a could-not-run error when the
+#   verifier is missing, exits != 0/1, or exits 1 without OUTCOME: fail). Check
+#   mode maps verifier rc 1 carrying OUTCOME: fail to advisories (OUTCOME: pass,
+#   exit 0) and maps a missing verifier, rc != 0/1, or crash-rc 1 to one
+#   skipped-verification advisory (OUTCOME: pass, exit 0). Verifier OUTCOME:
+#   lines are stripped so the run emits one final OUTCOME line. See
+#   scripts/verify_runtime_deployment.py for scan, probe, and per-class
+#   remedy details.
 # - Nothing is ever written under the canonical repo: the repo is the source,
 #   the runtime home is the destination, never the reverse.
 # - --home DIR names the runtime scripts directory (default
@@ -230,10 +214,14 @@ if [ -z "$verifier" ]; then
 fi
 
 verify_rc=0
-verify_out="$(python3 "$verifier" --repo "$canonical" --home "$RUNTIME_HOME" --manifest "$manifest" --mode "$MODE" 2>&1)" || verify_rc=$?
+verify_out="$(python3 "$verifier" --repo "$canonical" --home "$RUNTIME_HOME" 2>&1)" || verify_rc=$?
 verify_lines="$(printf '%s\n' "$verify_out" | grep -v '^OUTCOME:' || true)"
+verifier_reported_fail=0
+if [ "$verify_rc" -eq 1 ] && printf '%s\n' "$verify_out" | grep -qx 'OUTCOME: fail'; then
+  verifier_reported_fail=1
+fi
 
-if [ "$verify_rc" -eq 0 ]; then
+if [ "$verify_rc" -eq 0 ] || { [ "$MODE" = "check" ] && [ "$verifier_reported_fail" -eq 1 ]; }; then
   if [ -n "$verify_lines" ]; then
     printf '%s\n' "$verify_lines"
   fi
@@ -241,11 +229,11 @@ if [ "$verify_rc" -eq 0 ]; then
   exit 0
 fi
 if [ "$MODE" = "check" ]; then
-  echo "advisory: deployment verification skipped: the verifier could not run (exit $verify_rc); run python3 $verifier --repo $canonical --home $RUNTIME_HOME --mode check for its evidence"
+  echo "advisory: deployment verification skipped: the verifier could not run (exit $verify_rc); run python3 $verifier --repo $canonical --home $RUNTIME_HOME for its evidence"
   echo "OUTCOME: pass"
   exit 0
 fi
-if [ "$verify_rc" -ne 1 ]; then
+if [ "$verifier_reported_fail" -ne 1 ]; then
   echo "error: deployment verification could not run (verifier exit $verify_rc)"
 fi
 if [ -n "$verify_lines" ]; then

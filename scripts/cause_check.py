@@ -14,12 +14,16 @@ Commands:
   held --repo DIR
       Print every path named in the `for:` list of an unanswered question file.
   lint-question FILE
-      Check FILE against the Question standard; exit 1 with one line per failure.
+      Check FILE against the Question standard; exit 1 with one line per hard failure,
+      and print warning-only `lint-question: warning:` lines (exit 0) for missing, empty,
+      misordered, or buried leading `Recommended:` / `Why:` lines.
   digest --repo DIR
-      Print each unanswered question in the open folder: question line, recommended option,
-      age, `for:` count, then answered residue: answered question files still standing
-      in the open folder, then malformed question files: top-level `.md` files in the
-      open folder whose front matter is missing or unclosed.
+      Print each unanswered question in the open folder: question line, structured
+      `recommended:` and optional `why:` lines (falling back to the first option when no
+      leading `Recommended:` line is present), age, `for:` count, then answered residue:
+      answered question files still standing in the open folder, then malformed question
+      files: top-level `.md` files in the open folder whose front matter is missing or
+      unclosed.
   lean-check --repo DIR --base REF --head REF --plan PATH
       Judge a `Resolution: lean` plan against the real diff. PATH is the base-side path.
 
@@ -60,6 +64,10 @@ SECTIONS = ["Options", "What happened", "Why it matters", "What I tried", "Examp
 MAX_QUESTION_WORDS = 25
 LABELS = {0: "pass", 1: "fail", 3: "tool_error"}
 IDENTIFIER_RE = re.compile(r"\b[A-Z]{1,3}[0-9]+\b")
+OPTION_RE = re.compile(r"^(\d+[.)]|[-*])\s+\S")
+REC_LINE_RE = re.compile(r"^Recommended:(.*)$")
+WHY_LINE_RE = re.compile(r"^Why:(.*)$")
+BURIED_REC_RE = re.compile(r"\bRecommended\*{0,2}:")
 
 
 class ToolError(Exception):
@@ -350,7 +358,27 @@ def _sections(body: str):
 
 
 def _options(lines):
-    return [ln for ln in lines if re.match(r"^(\d+[.)]|[-*])\s+\S", ln)]
+    return [ln for ln in lines if OPTION_RE.match(ln)]
+
+
+def _recommendation(option_lines):
+    """Parse leading `Recommended:` / `Why:` lines before option 1 and buried labels after."""
+    first_opt = next((i for i, ln in enumerate(option_lines) if OPTION_RE.match(ln)), len(option_lines))
+    rec_idx, rec_val = None, ""
+    why_idx, why_val = None, ""
+    for i, ln in enumerate(option_lines[:first_opt]):
+        if rec_idx is None and (m := REC_LINE_RE.match(ln)):
+            rec_idx, rec_val = i, m.group(1).strip()
+        elif why_idx is None and (m := WHY_LINE_RE.match(ln)):
+            why_idx, why_val = i, m.group(1).strip()
+    buried = any(BURIED_REC_RE.search(ln) for ln in option_lines[first_opt:])
+    return {
+        "rec_idx": rec_idx,
+        "rec": rec_val,
+        "why_idx": why_idx,
+        "why": why_val,
+        "buried": buried,
+    }
 
 
 def _labels(lines):
@@ -367,10 +395,10 @@ def _defined(term: str, labels) -> bool:
     return any(t in label or (len(label) > 2 and label in t) for label in labels)
 
 
-def lint_question_text(text: str):
+def _lint_question(text: str) -> tuple[list[str], list[str]]:
     body = _body(text)
     question, sections = _sections(body)
-    problems = []
+    problems, warnings = [], []
     names = [name for name, _ in sections]
     last = -1
     for name in SECTIONS:
@@ -389,11 +417,27 @@ def lint_question_text(text: str):
         for ident in sorted(set(IDENTIFIER_RE.findall(question))):
             problems.append("identifier %s in the question line" % ident)
     by_name = dict(sections)
-    options = _options(by_name.get("Options", []))
-    if "Options" in by_name and not 2 <= len(options) <= 3:
-        problems.append("%d option%s (need 2 or 3)" % (len(options), "" if len(options) == 1 else "s"))
-    for ident in sorted(set(IDENTIFIER_RE.findall("\n".join(by_name.get("Options", []))))):
-        problems.append("identifier %s in an option" % ident)
+    if "Options" in by_name:
+        option_lines = by_name["Options"]
+        options = _options(option_lines)
+        if not 2 <= len(options) <= 3:
+            problems.append("%d option%s (need 2 or 3)" % (len(options), "" if len(options) == 1 else "s"))
+        for ident in sorted(set(IDENTIFIER_RE.findall("\n".join(option_lines)))):
+            problems.append("identifier %s in an option" % ident)
+        rec = _recommendation(option_lines)
+        if rec["rec_idx"] is None:
+            if rec["buried"]:
+                warnings.append("Recommended: is buried inside options; place it before option 1")
+            else:
+                warnings.append("missing leading Recommended: line before options")
+        elif not rec["rec"]:
+            warnings.append("leading Recommended: line is empty")
+        if rec["why_idx"] is None:
+            warnings.append("missing leading Why: line before options")
+        elif not rec["why"]:
+            warnings.append("leading Why: line is empty")
+        if rec["rec_idx"] is not None and rec["why_idx"] is not None and rec["why_idx"] < rec["rec_idx"]:
+            warnings.append("leading Recommended: line must precede Why: before options")
     labels = _labels(by_name.get("Words used", []))
     scan_lines, fenced = [], False
     for ln in body.splitlines():
@@ -407,7 +451,11 @@ def lint_question_text(text: str):
     for term in sorted(set(re.findall(r"`([^`\n]+)`", scan)) | set(IDENTIFIER_RE.findall(scan))):
         if not _defined(term, labels):
             problems.append("term without a `Words used` entry: %s" % term)
-    return problems
+    return problems, warnings
+
+
+def lint_question_text(text: str) -> list[str]:
+    return _lint_question(text)[0]
 
 
 def cmd_lint_question(args):
@@ -415,9 +463,11 @@ def cmd_lint_question(args):
         text = Path(args.file).read_text(encoding="utf-8")
     except OSError as exc:
         raise ToolError("cannot read %s: %s" % (args.file, exc))
-    problems = lint_question_text(text)
+    problems, warnings = _lint_question(text)
     for problem in problems:
         print("lint-question: %s" % problem)
+    for warning in warnings:
+        print("lint-question: warning: %s" % warning)
     return 1 if problems else 0
 
 
@@ -437,13 +487,20 @@ def cmd_digest(args):
         print("digest: no open questions")
     for path, data, text in open_files:
         question, sections = _sections(_body(text))
-        options = _options(dict(sections).get("Options", []))
+        option_lines = dict(sections).get("Options", [])
+        options = _options(option_lines)
+        rec = _recommendation(option_lines)
         try:
             age = "%d days" % (date.today() - date.fromisoformat(data["asked"])).days
         except ValueError:
             age = "unknown"
         print("%s: %s" % (path, question or "(no question line)"))
-        print("  recommended: %s" % (re.sub(r"^(\d+[.)]|[-*])\s+", "", options[0])[:200] if options else "(none)"))
+        if rec["rec"]:
+            print("  recommended: %s" % rec["rec"][:200])
+            if rec["why"]:
+                print("  why: %s" % rec["why"][:200])
+        else:
+            print("  recommended: %s" % (re.sub(r"^(\d+[.)]|[-*])\s+", "", options[0])[:200] if options else "(none)"))
         print("  age: %s; for: %d" % (age, len(data["for"])))
     if residue:
         print("answered residue: %d" % len(residue))

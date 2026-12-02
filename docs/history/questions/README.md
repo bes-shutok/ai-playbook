@@ -12,7 +12,7 @@ Each file follows the Question standard in `agents/skills/root-cause/question-st
 
 1. An agent writes the file when an ask condition holds, and runs `python3 scripts/cause_check.py lint-question <file>` on it. In an interactive session it asks in chat first, then records the answer in the file.
 2. While `answer:` is empty, every plan and backlog row in the `for:` list is held. The maintenance survey does not pick held work, and it does not count a held run as a failure. A plan whose readiness run prints `needs-operator:` is held the same way, with or without a question file.
-3. Only the operator's own words fill `answer:`, in double quotes.
+3. Record the operator's answer in `answer:`, in double quotes, per `agents/skills/answer/SKILL.md` Stage 2.
 4. A plan that the file decides names it in its `Operator decision:` header line, and the file lists the plan in its `for:` list. Once the file is answered, the readiness check passes.
 5. When such a plan is archived, the plan is removed from the `for:` list, dead entries are pruned, and the file is disposed when the list is empty: moved to `docs/history/questions/answered/` (standing approvals) or deleted (work-specific questions, answer already verbatim in the archived plan). The archived plan records the answer and the deciding commit.
 6. When an answer is recorded and dead entries are pruned, an empty list disposes the file the same way.
@@ -34,7 +34,10 @@ answer: ""
 
 ## Options
 
-1. **Yes, ask first (recommended).** Agents write you a question before they add the check. Cost: the work waits for your answer. Why recommended: the check has no incident behind it yet.
+Recommended: Option 1, ask first.
+Why: The check has no incident behind it yet.
+
+1. **Yes, ask first.** Agents write you a question before they add the check. Cost: the work waits for your answer.
 2. **No, let agents add it.** Agents add the check and record why. Risk: the review step grows without a witnessed need.
 
 ## What happened

@@ -4,8 +4,7 @@ description: >
   Refresh an open stacked branch chain after its base moves, using a merge-based
   restack with optional squash and force-with-lease push. Use when the user asks to
   refresh a PR stack, update a branch chain, merge trunk into a stack, or restack
-  one branch on another. An explicit request to run `git rebase` uses this skill's
-  separate bottom-up rebase procedure, never its merge-based procedure.
+  one branch on another. Supports bottom-up `git rebase` when explicitly requested.
   Post-squash-merge child reparenting stays in github-pr-workflow (`rebase --onto`).
 ---
 
@@ -18,7 +17,7 @@ description: >
 | User intent | Primary skill |
 | --- | --- |
 | Trunk moved; refresh open stack `A → B → C` without a specified Git strategy | **This skill** (merge-based restack; owns PR base retarget) |
-| Explicit `git rebase` request for an open stack | **This skill**, Method C (bottom-up rebase; retains child commits by default unless squash is separately requested) |
+| Explicit `git rebase` request for an open stack | **This skill**, Method C (bottom-up rebase; see Hard rules 3 and 5) |
 | Parent already **squash-merged** into trunk; reparent child only | `github-pr-workflow` (`rebase --onto`) |
 | One-off `-squashed` PR branch from a source tip | `github-pr-workflow` |
 | PR description, stats, split, open PRs | `github-pr-workflow` |
@@ -97,10 +96,11 @@ For `i = 0 .. n-1`:
 
 ### Choose method
 
-First honor an explicit Git strategy. If the user explicitly requests `git rebase`, apply **Method C** to each link bottom-up and retain the child commits by default; squash only if separately requested. Do not use Methods A/B or squash as substitutes for the requested rebase. Otherwise use the merge-based method selected below, with squash only when requested.
+Select the method per Hard rules 3 and 5:
 
 | Condition | Method |
 | --- | --- |
+| Explicit `git rebase` request (Hard rule 3) | **C: explicit rebase** (bottom-up; squash per Hard rule 5) |
 | `i == 0` (bottom link onto trunk) | **A: naive merge** of `origin/<trunk>` |
 | `i > 0` and parent tip equals `backup_parent` (parent not rewritten this session) and `merge-base --is-ancestor <parent_tip> <branch>` | **A: naive merge** |
 | `i > 0` and parent tip differs from `backup_parent` (parent rewritten this session) | **B: explicit-base** |
@@ -148,7 +148,7 @@ git diff --quiet && git diff --cached --quiet    # committed tip; ignore untrack
 
 ### Method C: Explicit rebase
 
-Use only when the user requests `git rebase`. Rebase each child onto its updated parent, bottom-up, so each branch replays only its own commits. When the parent was not rewritten during this session:
+Rebase each child onto its updated parent, bottom-up, so each branch replays only its own commits. When the parent was not rewritten during this session:
 
 ```bash
 git checkout <branch>
@@ -162,15 +162,15 @@ git checkout <branch>
 git rebase --onto <parent_tip> <backup_parent> <branch>
 ```
 
-Do not squash this result unless the user separately requested a squash. If requested, finish and verify the rebase first, then follow Method C's squash arm below before updating the next child. After each link, verify the branch diff against its new parent against the preflight delta and confirm that no parent commits were replayed into the child. On conflict or verification failure, run `git rebase --abort`, restore the branch from its Phase 0 backup, and stop. If the old parent boundary is not the child's actual base, stop and establish that boundary before rebasing.
+If squash was separately requested (Hard rule 5), finish and verify the rebase first, then run Optional squash below before updating the next child. After each link, verify the branch diff against its new parent against the preflight delta and confirm that no parent commits were replayed into the child. On conflict or verification failure, run `git rebase --abort`, restore the branch from its Phase 0 backup, and stop. If the old parent boundary is not the child's actual base, stop and establish that boundary before rebasing.
 
-**Promoted-commit subcase.** When the operator has already applied a child commit to the updated parent (a promoted commit), the replay may omit it instead of aborting. Compare two routes: edit the rebase todo (`git rebase -i` with the same boundaries as above) to drop the promoted commit, or rebuild the child on the updated parent and replay only child-owned commits. Select the interactive todo route when the promoted commit is an exact equivalent. Patch-id equality can locate a candidate but is not evidence by itself: drop a commit only when its affected paths and its resulting content both match the parent's version. A partial overlap keeps its place in the replay; resolve it against the updated parent and preserve the parent's version rather than dropping child-only work.
+**Promoted-commit subcase.** When the operator already applied a child commit to the updated parent (a promoted commit), the replay may omit it instead of aborting: drop it via `git rebase -i` (same boundaries) when exact, or rebuild on `<parent_tip>` replaying only child-owned commits. Patch-id equality locates a candidate but is not evidence alone: drop a commit only when its affected paths and resulting content match the parent's version. The same subcase covers an independently authored trunk-equivalent fix (different hash and diff) conflicting during replay: compare the conflicting hunks, keep the parent's version when equivalent or stricter across all affected paths, and skip the stack commit (`git rebase --skip`). Partial overlaps and stack fixes stricter than the parent's version keep their place in the replay: resolve partial overlaps by keeping the parent's version on already-covered hunks without dropping child-only work, and resolve stricter stack fixes by keeping the stricter behavior on the conflicting hunk without reverting unrelated parent changes or weakening parent guarantees.
 
-**Promoted-commit continuation boundary.** Proceed only when the resolved tree preserves the parent's version and the final parent-relative diff and ancestry prove the expected child-only delta against the Phase 0 pre-delta; otherwise `git rebase --abort`, restore the Phase 0 backup, and stop. For this subcase the expected post-delta is the Phase 0 pre-delta minus the promoted commit's delta, so apply the standing verify magnitude check against that expectation instead of the raw pre-delta. This subcase changes only which commits the replay includes: bottom-up order, the no-squash default, push approval, and backup lifetime are unchanged.
+**Promoted-commit continuation boundary.** Proceed only when the resolved tree preserves the parent's changes (except where a kept stack fix intentionally tightens a conflicting hunk) and ancestry plus the parent-relative diff match the expected post-delta (Phase 0 pre-delta minus any promoted, skipped, or already-on-parent overlapping delta, used in place of raw pre-delta for the standing verify magnitude check); otherwise `git rebase --abort`, restore the Phase 0 backup, and stop. After skipping a trunk-equivalent commit, defer per-link pushes until the full stack finishes restacking, re-run the stack's validation on the stack's top tip before any push, and record the skipped commit and reason in the Phase 2 report.
 
 ### Optional squash
 
-For Method A, squash only after its ancestry check. Method B already produces one commit, so do not soft-reset it again. For Method C, squash only when separately requested, after the rebase succeeds and before advancing to the next child; this preserves the rebased tree while replacing that branch's commit series with one commit.
+For Method A, squash only after its ancestry check. Method B already produces one commit, so do not soft-reset it again. For Method C, run per Hard rule 5 only after the rebase verifies and before advancing to the next child.
 
 ```bash
 # Methods A and C only; soft-reset onto parent_tip (origin/<trunk> for i==0):

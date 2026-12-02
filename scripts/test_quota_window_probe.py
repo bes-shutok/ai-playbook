@@ -3079,5 +3079,214 @@ class ClaudeUsageFileProbeTests(unittest.TestCase):
         self.assertIsNone(probe.detect_runtime("cursor"))
 
 
+class TestReportOnlyPlanCost(unittest.TestCase):
+    """Focused behavioral tests for the advisory report-only plan cost path."""
+
+    FIXED_NOW = 1_800_000_000.0
+
+    def _write_config(self, directory: Path) -> Path:
+        config = directory / "config.json"
+        config.write_text(
+            json.dumps({"provider": {"zai": {"options": {"apiKey": "fixture-key"}}}}),
+            encoding="utf-8",
+        )
+        return config
+
+    def _zcode_payload(self, used_percent: float, minutes_until_reset: int) -> str:
+        reset_ms = int((self.FIXED_NOW + minutes_until_reset * 60) * 1000)
+        return json.dumps({
+            "data": {
+                "limits": [
+                    {
+                        "type": "TOKENS_LIMIT",
+                        "percentage": used_percent,
+                        "nextResetTime": reset_ms,
+                    }
+                ]
+            }
+        })
+
+    def test_evaluate_pause_does_not_accept_report_only_cost(self) -> None:
+        import inspect
+        params = inspect.signature(probe.evaluate_pause).parameters
+        self.assertNotIn("report_only_plan_cost_percent", params)
+
+    def test_build_report_supplied_absent_and_zero_report_only_cost(self) -> None:
+        limit = probe.make_limit("primary", 80.0, self.FIXED_NOW + 240 * 60, now=self.FIXED_NOW)
+
+        absent = probe.build_report("zcode", [limit], now=self.FIXED_NOW)
+        self.assertNotIn("report_only_plan_cost_percent", absent)
+        self.assertIsNone(absent.get("report_only_plan_cost_percent"))
+        self.assertEqual(absent["pause_decision"], "continue")
+        self.assertEqual(absent["reasons"], [])
+        self.assertNotIn("plan_cost_percent", absent)
+        self.assertNotIn("wave_recommendation", absent)
+
+        supplied = probe.build_report(
+            "zcode", [limit], now=self.FIXED_NOW, report_only_plan_cost_percent=95.0
+        )
+        self.assertEqual(supplied["report_only_plan_cost_percent"], 95.0)
+        self.assertEqual(supplied["pause_decision"], "continue")
+        self.assertEqual(supplied["reasons"], [])
+        self.assertNotIn("plan_cost_percent", supplied)
+        self.assertNotIn("wave_recommendation", supplied)
+
+        zero_delta = probe.build_report(
+            "zcode", [limit], now=self.FIXED_NOW, report_only_plan_cost_percent=0.0
+        )
+        self.assertEqual(zero_delta["report_only_plan_cost_percent"], 0.0)
+        self.assertEqual(zero_delta["pause_decision"], "continue")
+
+        # Legacy plan_cost_percent still triggers pause on the exact same window.
+        legacy = probe.build_report(
+            "zcode", [limit], now=self.FIXED_NOW, plan_cost_percent=95.0
+        )
+        self.assertEqual(legacy["pause_decision"], "pause")
+        self.assertEqual(legacy["plan_cost_percent"], 95.0)
+
+    def test_cli_report_only_cost_independent_of_pause_and_guard_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            config = self._write_config(tmp)
+
+            # Case 1: below pause threshold (80% used, 120m left); report-only cost 95%
+            # exceeds remaining 20% but must not pause or write the guard flag.
+            continue_body = self._zcode_payload(80.0, 120)
+            flag_without = tmp / "continue-without.flag"
+            flag_with = tmp / "continue-with.flag"
+
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=self.FIXED_NOW), \
+                    mock.patch.object(probe, "urllib_transport", lambda url, headers: continue_body):
+                out_without = io.StringIO()
+                with contextlib.redirect_stdout(out_without):
+                    rc_without = probe.main([
+                        "--runtime", "zcode",
+                        "--config", str(config),
+                        "--write-flag", str(flag_without),
+                        "--plan", "test-plan",
+                    ])
+                out_with = io.StringIO()
+                with contextlib.redirect_stdout(out_with):
+                    rc_with = probe.main([
+                        "--runtime", "zcode",
+                        "--config", str(config),
+                        "--write-flag", str(flag_with),
+                        "--plan", "test-plan",
+                        "--report-only-plan-cost", "95",
+                    ])
+
+            rep_without = json.loads(out_without.getvalue())
+            rep_with = json.loads(out_with.getvalue())
+            self.assertEqual(rc_without, 1)
+            self.assertEqual(rc_with, 1)
+            self.assertEqual(rep_without["pause_decision"], "continue")
+            self.assertEqual(rep_with["pause_decision"], "continue")
+            self.assertNotIn("report_only_plan_cost_percent", rep_without)
+            self.assertEqual(rep_with["report_only_plan_cost_percent"], 95.0)
+            self.assertFalse(flag_without.exists())
+            self.assertFalse(flag_with.exists())
+
+            # Case 2: above pause threshold (92% used, 120m left); both arm the flag
+            # with byte-for-byte identical contents.
+            pause_body = self._zcode_payload(92.0, 120)
+            pflag_without = tmp / "pause-without.flag"
+            pflag_with = tmp / "pause-with.flag"
+
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=self.FIXED_NOW), \
+                    mock.patch.object(probe, "urllib_transport", lambda url, headers: pause_body):
+                pout_without = io.StringIO()
+                with contextlib.redirect_stdout(pout_without):
+                    prc_without = probe.main([
+                        "--runtime", "zcode",
+                        "--config", str(config),
+                        "--write-flag", str(pflag_without),
+                        "--plan", "test-plan",
+                    ])
+                pout_with = io.StringIO()
+                with contextlib.redirect_stdout(pout_with):
+                    prc_with = probe.main([
+                        "--runtime", "zcode",
+                        "--config", str(config),
+                        "--write-flag", str(pflag_with),
+                        "--plan", "test-plan",
+                        "--report-only-plan-cost", "50",
+                    ])
+
+            prep_without = json.loads(pout_without.getvalue())
+            prep_with = json.loads(pout_with.getvalue())
+            self.assertEqual(prc_without, 0)
+            self.assertEqual(prc_with, 0)
+            self.assertEqual(prep_without["pause_decision"], "pause")
+            self.assertEqual(prep_with["pause_decision"], "pause")
+            self.assertNotIn("report_only_plan_cost_percent", prep_without)
+            self.assertEqual(prep_with["report_only_plan_cost_percent"], 50.0)
+            self.assertTrue(pflag_without.exists())
+            self.assertTrue(pflag_with.exists())
+            self.assertEqual(pflag_without.read_bytes(), pflag_with.read_bytes())
+
+            # Case 3: legacy --plan-cost 40 on the same 80% window still pauses and
+            # produces wave_recommendation + guard flag.
+            legacy_flag = tmp / "legacy.flag"
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=self.FIXED_NOW), \
+                    mock.patch.object(probe, "urllib_transport", lambda url, headers: continue_body):
+                legacy_out = io.StringIO()
+                with contextlib.redirect_stdout(legacy_out):
+                    legacy_rc = probe.main([
+                        "--runtime", "zcode",
+                        "--config", str(config),
+                        "--write-flag", str(legacy_flag),
+                        "--plan", "test-plan",
+                        "--plan-cost", "40",
+                    ])
+            legacy_rep = json.loads(legacy_out.getvalue())
+            self.assertEqual(legacy_rc, 0)
+            self.assertEqual(legacy_rep["pause_decision"], "pause")
+            self.assertEqual(legacy_rep["wave_recommendation"], "split")
+            self.assertEqual(legacy_rep["wave_size"], 2)
+            self.assertNotIn("report_only_plan_cost_percent", legacy_rep)
+            self.assertTrue(legacy_flag.exists())
+
+    def test_cli_report_only_cost_validation_and_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            config = self._write_config(tmp)
+            body = self._zcode_payload(50.0, 120)
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=self.FIXED_NOW), \
+                    mock.patch.object(probe, "urllib_transport", lambda url, headers: body):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = probe.main([
+                        "--runtime", "zcode",
+                        "--config", str(config),
+                        "--report-only-plan-cost", "0",
+                    ])
+            self.assertEqual(rc, 1)
+            rep = json.loads(out.getvalue())
+            self.assertEqual(rep["report_only_plan_cost_percent"], 0.0)
+            self.assertEqual(rep["pause_decision"], "continue")
+
+            def _forbid_transport(url: str, headers: Mapping[str, str]) -> str:
+                raise AssertionError("live transport must not be called on invalid input")
+
+            for bad in ("-0.1", "-5", "100.1", "150", "nan", "inf"):
+                with self.subTest(bad=bad):
+                    err = io.StringIO()
+                    with mock.patch.dict(os.environ, {}, clear=True), \
+                            mock.patch.object(probe.time, "time", return_value=self.FIXED_NOW), \
+                            mock.patch.object(probe, "urllib_transport", _forbid_transport), \
+                            contextlib.redirect_stderr(err):
+                        with self.assertRaises(SystemExit) as ctx:
+                            probe.main([
+                                "--runtime", "zcode",
+                                "--config", str(config),
+                                "--report-only-plan-cost", bad,
+                            ])
+                    self.assertEqual(ctx.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

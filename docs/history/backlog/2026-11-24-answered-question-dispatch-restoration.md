@@ -5,6 +5,7 @@ where: agents/skills/maintenance/SKILL.md
 added: 2026-11-24
 seen: 34
 level: cause
+plan: docs/history/plans/2026-12-03-answered-question-dispatch-restoration.md
 ---
 # Backlog: an operator answer that authorizes a fix does not restore the dispatch artifacts the decline commit deleted
 

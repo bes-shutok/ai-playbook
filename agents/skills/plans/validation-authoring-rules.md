@@ -381,8 +381,8 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
 
 37. **Shared-body gate exercise:**
     A task can prescribe literal insertions into a shared skill body. A shared-body forbidden-term gate can cover that body.
-    When it does, the Validation Commands block runs that gate itself, rather than relying on presence greps.
-    In this repository the gate is the runtime-neutrality test.
+    When it does, Validation Commands runs that gate itself, not a presence grep.
+    Here that gate is `scripts/check_review_agent_portability.py`.
     A gate the plan never executes can be broken by the insertion. It then stays unproven.
 
 38. **Producer inventory for domain-door tasks:**

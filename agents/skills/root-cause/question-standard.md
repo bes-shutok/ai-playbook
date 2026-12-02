@@ -20,7 +20,7 @@ answer: ""
 
 - `asked`: the date the question was written.
 - `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, the entry's anticipated plan path (docs/history/plans/<emission-date>-<entry-slug>.md) joins this list at emission time, beside the origin row; the investigate skill's Stage 4 emission rule owns the composition duty, and this file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty: a decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
-- `answer`: empty until the operator answers. Then it holds the operator's words in double quotes.
+- `answer`: empty until the operator answers. Then it holds the operator's answer recorded per `agents/skills/answer/SKILL.md` Stage 2, in double quotes.
   It may span lines. Recording the answer carries the Answer-recording disposition duty of
   `agents/skills/plans/plan-lifecycle.md` (prune dead entries; dispose when the list holds no
   entries). The presentation, the recording, the adjudication routing, and the disposal are owned
@@ -33,9 +33,8 @@ answer: ""
 - its `answer:` holds a quoted statement that is not empty and is not a placeholder (`""`, `~`,
   `null`, `none`, `TBD`, `TODO`, `n/a`).
 
-Only the operator's own words fill `answer:` (see `SKILL.md`). In an interactive session, the agent
-copies the operator's chat reply (or authorizing chat ask, when it settles the decision without a
-separate question) into the file, quoted. An unattended run never fills `answer:`.
+In an interactive session, record the operator's answer in double quotes per
+`agents/skills/answer/SKILL.md` Stage 2. An unattended run never fills `answer:`.
 
 ## Question standard
 
@@ -44,9 +43,11 @@ The file reads clearly to a person who did not follow the work. Follow the plain
 
 1. `# Question:` one plain sentence of 25 words or fewer that the operator can answer by choosing
    an option.
-2. `## Options`: two or three options.
-   - Each option is one sentence that says what happens, plus its cost or risk.
-   - The recommended option is first, with one sentence that says why.
+2. `## Options`: start with two leading lines before the numbered options.
+   - `Recommended: <option choice>` names the recommended option.
+   - `Why: <one plain sentence>` states the reason for that recommendation.
+   - List two or three numbered options below those lines, with the recommended option first.
+   - Each option states what happens, plus its cost or risk.
 3. `## What happened`: the concrete event, with dates, file paths, and a short excerpt.
 4. `## Why it matters`: the consequence in plain words.
 5. `## What I tried`: the cause pass, the cause found or not found, and why each option failed the
@@ -63,5 +64,7 @@ Before you leave the file, run `python3 scripts/cause_check.py lint-question <fi
 rule for `cause_check.py` is the one given for `seen` in `SKILL.md`). It must print
 `OUTCOME: pass`. It checks the section names and order, the question length, the option count,
 identifiers in the question and options, and a `Words used` entry for each backticked term and
-identifier. Check the wording and the option order yourself.
+identifier. It warns (exit 0) when leading `Recommended:` or `Why:` lines are missing, empty, out
+of order, or buried. Older archived files stay valid. Check the wording and confirm the
+recommended option is first yourself.
 `python3 scripts/cause_check.py digest --repo .` shows every open question and any answered residue in one view.

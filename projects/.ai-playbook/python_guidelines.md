@@ -996,3 +996,38 @@ The import cache is keyed on the module name, not the file: re-importing under t
 A tool that classifies imported modules as stdlib versus third-party to gate a probe, allowlist, or scan (import probes, dependency audits, module enumeration, import-linter configuration) treats a module as stdlib only when at least one of three legs holds: its name is in `sys.stdlib_module_names`, its name is in `sys.builtin_module_names`, or its resolved `__file__` lies beneath the running interpreter's stdlib directory (`dirname(realpath(os.__file__))`). Never ship the name-set legs alone: distribution builds of CPython ship real stdlib-directory modules that `sys.stdlib_module_names` omits, so a name-set-only classifier misfiles genuine stdlib modules as third-party on exactly those machines. Before trusting a green probe, preview it in a clean environment on every interpreter the tool supports, not only the authoring virtualenv.
 
 **Why:** witnessed 2026-10-21 (a deployment verifier's import probe): under a Homebrew CPython 3.15 distribution build, `unittest` imports a genuine stdlib-directory module absent from `sys.stdlib_module_names`; the name-set-only assertion produced 10 probe failures on a clean home until the directory-provenance leg was added.
+
+## 46. Context-Manager `__del__` Guards Are Non-Aborting; Force Finalization Inside the Hook Window
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25) cross Family B (error-policy propagation).
+
+Python evaluates a context-manager factory call before `__enter__`, so no `with`-compatible factory can raise synchronously on a bare call (`fn(...)` without `with`). A `__del__` guard on an un-entered wrapper raises through `sys.unraisablehook` at collection time: it prints to stderr, cannot abort execution, leaves exit status unchanged, and lets writes outside the `with`-block run unprotected. Document that stderr-only contract honestly (never claim fail-closed or "no write happened"), or accept a callable so the guard executes the body synchronously.
+
+When testing that an entered or failed-enter wrapper does not trigger the `__del__` error, keeping the object bound in a local variable delays `__del__` past `monkeypatch` teardown and makes the test pass even if the guard flag is deleted. Pre-flush with `gc.collect()` before installing the `sys.unraisablehook` spy, take `ref = weakref.ref(obj)`, explicitly `del obj`, run `gc.collect()`, assert `ref() is None`, and check signature-filtered captures inside the window.
+
+**Why:** witnessed 2026-12-02 (review r1 of a lock context-manager guard): the initial error message claimed no write happened while an empirical repro exited 0 after an unlocked write, and the negative discard test stayed green with the entered flag deleted until `weakref.ref` plus `del` and `gc.collect()` bound finalization inside the hook window.
+
+## 47. Keep a Wrapper Context Manager Bound Across Post-`with` Release Assertions
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+When a test verifies that a wrapper context manager's `__exit__` delegates cleanup to an inner `@contextmanager` generator or resource, passing the factory call as an unnamed temporary (`with make_wrapper(...):`) masks a broken `__exit__`. At `with`-exit, CPython immediately drops the temporary's refcount to zero and runs `gen.close()` and its `finally:` block even when `__exit__` returns `None` or `False` without calling `self._inner.__exit__`. Bind `manager = make_wrapper(...)` before `with manager:` and keep `manager` strongly referenced past the post-`with` release and re-acquisition assertions (for example `assert manager is not None` at the end) so only `__exit__` delegation can release the resource before those checks run.
+
+**Why:** witnessed 2026-12-02 (review r2 mutation probe on a lock context-manager wrapper): mutating `__exit__` to `return None` or `return False` left all 16 tests passing because both release tests used an unnamed temporary; binding `manager` across the assertions made the mutant fail immediately on held lock state and re-acquisition timeout.
+
+## 48. Subclass `AbstractContextManager` (or Use a `Protocol`) When Annotating a Context-Manager Factory
+
+**Principle:** Family C (representation and mechanical contract; see `coding_guidelines.md` #20).
+
+`contextlib.AbstractContextManager` is a nominal ABC, not a structural `Protocol`. When narrowing a public factory's return annotation from a private wrapper class to `AbstractContextManager[T]`, declare `class _Wrapper(AbstractContextManager[T]):` (or annotate with a structural `Protocol`); returning a non-subclass wrapper passes runtime `with`-protocol tests while failing strict static type checkers on a return-type mismatch.
+
+**Why:** witnessed 2026-12-02 (review r2 after an r1 return-annotation fold): changing a lock factory's return type from its private wrapper class to `AbstractContextManager[Path]` without subclassing it introduced a nominal-ABC mismatch invisible to runtime tests.
+
+## 49. Pin Non-Repo Subprocess Git Fixtures With a Child Cwd and Resolved Strict-Ancestor Ceiling
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+`GIT_CEILING_DIRECTORIES` stops Git's upward `.git` discovery only at strict ancestors of `cwd` (never at `cwd` itself) and compares canonical paths (symlinked temp roots like `/var` -> `/private/var` can miss unresolved strings). A test that sets `GIT_CEILING_DIRECTORIES=str(tmp_path)` while running with `cwd=str(tmp_path)` still climbs into an enclosing repository when pytest runs with `--basetemp` or `TMPDIR` inside a git work tree. Run the non-repo subprocess from a child directory (`non_repo = tmp_path / "non-repo"`) with `GIT_CEILING_DIRECTORIES=str(tmp_path.resolve())`, alongside stripping `GIT_*`/`XDG_*` and nulling `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_SYSTEM` to `os.devnull` (see `#28`). Verify empirically with `--basetemp` inside a git repository before trusting the hermeticity claim.
+
+**Why:** witnessed 2026-12-02 (review fold on a no-arg repo-anchor test): an empirical probe showed `GIT_CEILING_DIRECTORIES=str(tmp_path)` with `cwd=str(tmp_path)` still exited 0 and escaped into a parent repo, while `cwd=str(tmp_path / "non-repo")` with `ceiling=tmp_path.resolve()` failed closed (exit 128) both when `tmp_path` was a repo root and when it sat inside one.
+

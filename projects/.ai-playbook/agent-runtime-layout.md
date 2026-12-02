@@ -106,17 +106,11 @@ the rule.
   work. A mismatch names both identities, and the work is never dispatched
   automatically to another runtime; the sanctioned exit is to leave the origin
   or plan open for a later compatible session to select.
-- **Enforcement mode:** the mismatch outcome runs as a blocking hold at
-  every consumer surface: the surface reports the mismatch naming both
-  identities and holds the targeted origin or plan open before any setup or
-  authoring work, never dispatching it to another runtime; Task 2 of
-  `docs/history/plans/2026-10-27-agent-type-affinity-before-plan-work.md`
-  promoted it from warning-only after this check's first true catch. The catch evidence is the witnessed origin
-  `docs/history/backlog/2026-10-26-session-channel-zcode-runtime-derivation-empty.md`
-  (labeled `Required agent type: zcode`) against the 2026-10-27 Codex session
-  that selected it; the hold-and-report outcomes for an unrecognized target
-  and an absent or unknown identity are binding and unchanged by that
-  promotion.
+- **Enforcement mode:** mismatch runs as a blocking hold at every consumer
+  surface (report both identities and leave the origin or plan open before
+  setup or authoring, never auto-dispatching across runtimes; promoted in
+  `docs/history/plans/completed/2026-10-27-agent-type-affinity-before-plan-work.md`);
+  unrecognized-target and absent/unknown-identity holds remain binding.
 
 ## Verified Runtime Sources
 ### Shared Agent Skill Registry

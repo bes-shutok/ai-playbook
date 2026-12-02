@@ -1007,3 +1007,138 @@ def test_armed_again_retains_migration_arm_and_whitespace_live_bounds(tmp_path):
     assert proc_ws.returncode == 0
     assert json.loads(state.read_text(encoding="utf-8"))["rearm_note"] == ws_note
 
+
+@pytest.mark.parametrize("token", ["parent-sync-refused", "parent-sync-unverified"])
+def test_armed_again_parent_sync_live_bound_retention_expiry_and_mismatch(tmp_path, token):
+    """[class: REPOSITORY_TEST] An armed-again listing retains fresh
+    parent-sync-refused and parent-sync-unverified live bounds for the matching
+    parent id inside CADENCE, and clears them past CADENCE or on id mismatch."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    listing_path = tmp_path / "listing.json"
+    listing_path.write_text(
+        json.dumps([listing_entry(root, "parent-live-1", enabled=True)]),
+        encoding="utf-8",
+    )
+
+    fresh_note = "%s|parent-live-1|%s\nlive-parent CronUpdate bound" % (
+        token, iso_z(now - timedelta(minutes=30))
+    )
+    state = write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=fresh_note,
+    )
+    proc_fresh = run_check(root, listing=listing_path)
+    assert proc_fresh.returncode == 0
+    verdict_fresh = parse_verdict(proc_fresh)
+    assert verdict_fresh["class"] == "parent-ok"
+    assert verdict_fresh["bookkeeping"] is None
+    assert json.loads(state.read_text(encoding="utf-8"))["rearm_note"] == fresh_note
+
+    aged_note = "%s|parent-live-1|%s" % (token, iso_z(now - timedelta(hours=2, minutes=5)))
+    write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=aged_note,
+    )
+    proc_aged = run_check(root, listing=listing_path)
+    assert proc_aged.returncode == 0
+    verdict_aged = parse_verdict(proc_aged)
+    assert verdict_aged["class"] == "parent-ok"
+    assert verdict_aged["bookkeeping"]["rearm_note"]["to"] is None
+    assert json.loads(state.read_text(encoding="utf-8"))["rearm_note"] is None
+
+    mismatch_note = "%s|parent-other-9|%s" % (token, iso_z(now - timedelta(minutes=30)))
+    write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=mismatch_note,
+    )
+    proc_mismatch = run_check(root, listing=listing_path)
+    assert proc_mismatch.returncode == 0
+    verdict_mismatch = parse_verdict(proc_mismatch)
+    assert verdict_mismatch["class"] == "parent-ok"
+    assert verdict_mismatch["bookkeeping"]["rearm_note"]["to"] is None
+    assert json.loads(state.read_text(encoding="utf-8"))["rearm_note"] is None
+
+
+@pytest.mark.parametrize(
+    ("token", "bound_id", "age"),
+    [
+        ("parent-sync-refused", "parent-live-1", timedelta(minutes=30)),
+        ("parent-sync-refused", "parent-live-1", timedelta(hours=2, minutes=30)),
+        ("parent-sync-unverified", "parent-live-1", timedelta(minutes=30)),
+        ("parent-sync-unverified", "parent-live-1", timedelta(hours=2, minutes=30)),
+        ("refused-delete-leg", "old-form-2", timedelta(minutes=30)),
+    ],
+)
+def test_state_first_live_bound_rearm_note_requires_listing_within_two_cadences(
+    tmp_path, token, bound_id, age
+):
+    """[class: REPOSITORY_TEST] State-first returns listing-required with reason
+    live-bound-rearm-note for valid non-empty-id LIVE_BOUND_TOKENS notes within
+    2 * CADENCE, including differing-id migration bounds."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    note = "%s|%s|%s" % (token, bound_id, iso_z(now - age))
+    state = write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=note,
+    )
+    raw_before = state.read_text(encoding="utf-8")
+
+    proc = run_check(root)
+    assert proc.returncode == 0
+    verdict = parse_verdict(proc)
+    assert verdict["class"] == "listing-required"
+    assert verdict["reason"] == "live-bound-rearm-note"
+    assert verdict["bookkeeping"] is None
+    assert state.read_text(encoding="utf-8") == raw_before
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["past-two-cadences", "future-dated", "empty-id", "unknown-token", "unstructured"],
+)
+def test_state_first_ignores_aged_future_empty_id_unknown_and_unstructured_rearm_notes(
+    tmp_path, case
+):
+    """[class: REPOSITORY_TEST] State-first returns parent-ok without spurious
+    listing when rearm_note is past 2 * CADENCE, future-dated, missing its
+    automation id, using an unknown token, or unstructured."""
+    root = str(tmp_path)
+    now = datetime.now(timezone.utc)
+    notes_by_case = {
+        "past-two-cadences": "parent-sync-refused|parent-live-1|%s" % iso_z(
+            now - timedelta(hours=4, minutes=5)
+        ),
+        "future-dated": "parent-sync-unverified|parent-live-1|%s" % iso_z(
+            now + timedelta(minutes=30)
+        ),
+        "empty-id": "parent-sync-refused||%s" % iso_z(now - timedelta(minutes=30)),
+        "unknown-token": "unknown-defect-token|parent-live-1|%s" % iso_z(
+            now - timedelta(minutes=30)
+        ),
+        "unstructured": "re-arm refused: create failed twice",
+    }
+    write_state(
+        tmp_path,
+        parent_automation_id="parent-live-1",
+        parent_absent_since=None,
+        rearm_note=notes_by_case[case],
+    )
+
+    proc = run_check(root)
+    assert proc.returncode == 0
+    verdict = parse_verdict(proc)
+    assert verdict["class"] == "parent-ok"
+    assert verdict["reason"] is None
+    assert verdict["bookkeeping"] is None
+
+

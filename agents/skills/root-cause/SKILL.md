@@ -150,12 +150,11 @@ or when the repository (files, history, facts) answers it (witness:
 `docs/history/questions/answered/2026-12-01-weekly-upstream-skill-check.md`). So the agent may remove
 machinery on its own, and asks before adding unapproved machinery.
 
-**How to ask.** Read `question-standard.md` first. Only the operator's own words fill `answer:`.
-In an interactive session, when the operator's own chat ask already authorizes the work without a
-separate question, record that ask in `answer:` inside a question file under `docs/history/questions/`
-(with `for:` naming any governed work, passing `cause_check.py lint-question`, then disposed per
-`agents/skills/answer/SKILL.md`) so it serves as the admission witness; otherwise present the
-question and record the reply per `agents/skills/answer/SKILL.md`. When a Gate-scope plan relies on
+**How to ask.** Read `question-standard.md` first. When an interactive chat ask already authorizes
+the work, create a question file under `docs/history/questions/` as the admission witness. List any
+governed work in `for:` and pass `cause_check.py lint-question`. Otherwise present the question per
+`agents/skills/answer/SKILL.md`. Record `answer:` per `agents/skills/answer/SKILL.md` Stage 2 and
+dispose the file per Stage 4. When a Gate-scope plan relies on
 a standing answered question under `docs/history/questions/answered/`, append the plan path to that
 file's `for:` list (pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`) so
 `cause_check.py` accepts it. In an unattended session, never fill `answer:` (agent-authored backlog
@@ -180,7 +179,7 @@ with other work.
   before its scope-extension gate, and the Step 1.4 block records the result. A lean cause fix is
   plan scope.
 - **answer:** the answer skill is the consumer of the intake side this skill provides; when a
-  question file exists, the presentation, the verbatim answer recording, the adjudication routing,
+  question file exists, the presentation, the answer recording, the adjudication routing,
   and the disposal are owned by `agents/skills/answer/SKILL.md`; this skill keeps the Question
   standard, the recurrence rule, and the mechanical checks.
 - **review-plan:** Step 1 reads the cause inputs for the workers, a fired trigger with no accepted lean

@@ -19,3 +19,8 @@ The identity bookkeeping reads shard output whose under-load behavior (truncated
 ## Candidate directions
 
 Derive the identity comparison from the shard JSON contract line the suite already emits (`__AI_PLAYBOOK_REQUIRED_SUITE_JSON__`) rather than parsed output tails; quantify the mismatch class with a load fixture; decide whether a green-set accounting mismatch downgrades to a warning with the mismatch recorded.
+
+## Disposition (adjudicated 2026-12-01; evidence wait)
+
+The operator answered this row's question file (docs/history/questions/answered/2026-12-01-required-suite-accounting-evidence.md, answer "ok", recommended option accepted 2026-12-01): keep this row open until a failing worker result with its expected test list is captured, then repair the failing part; no gate weakening and no retry broadening before then. That cause pass adjudicated all three directions: the tail-parsing premise is ruled out (identity already reads the worker JSON marker the worker emits, scripts/run_required_test_suite.py:1195, parsed at :1756, unchanged since 84b29bb66); 4f4086790 separates real failures from zero-failure flaps and retries the latter (tests at scripts/test_required_test_suite.py:840, :882, :1120); the 2026-12-01 load attempts (4 and 8 workers, exact accounting) did not reproduce host load. The 2026-12-03 idle authoring run re-derived this disposition from current source and wrote no plan: no implementable scope exists under the answer. This row stays the incident record to cite when a captured failing shard arrives.
+

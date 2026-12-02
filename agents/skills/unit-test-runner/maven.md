@@ -16,13 +16,13 @@ For scoped Maven runs include `-am` (also-make), and include `-pl <module-name>`
 JAVA_HOME="${JAVA_21_HOME:?Set JAVA_21_HOME to an installed JDK 21}" mvn test -Dtest=<TestClass1,TestClass2> -Dsurefire.failIfNoSpecifiedTests=false -am -pl <module-name>
 ```
 
-**Failsafe integration tests** use the `verify` lifecycle and `-Dit.test` with the selected class list. Since `verify` also reaches Surefire's `test` phase, when both test types are in scope combine `-Dtest` and `-Dit.test` in the same command. For an integration-only request, inspect the POM for a project-specific way to skip Surefire while leaving Failsafe enabled. Do not assume a generic skip property behaves the same across Failsafe versions. If Surefire cannot be skipped safely, stop and report the conflict before running; do not execute unrelated unit tests or silently expand the requested scope.
+**Failsafe integration tests** use the `verify` lifecycle and `-Dit.test` with the selected class list. Since `verify` also reaches Surefire's `test` phase, when both test types are in scope combine `-Dtest` and `-Dit.test` in the same command. For an integration-only request, inspect the POM for a project-specific way to skip Surefire while leaving Failsafe enabled. Do not assume a generic skip property behaves the same across Failsafe versions. If Surefire cannot be skipped safely, follow [SKILL.md](SKILL.md) step 3.
 
 ```bash
 JAVA_HOME="${JAVA_21_HOME:?Set JAVA_21_HOME to an installed JDK 21}" mvn verify -D<project-specific-surefire-skip-property>=true -Dit.test=<IntegrationTest1,IntegrationTest2> -am -pl <module-name>
 ```
 
-For an integration-only request, replace the Surefire-skip placeholder with the project-specific property verified in the POM. When both test types are relevant, use both selectors in one `verify` command and report the selected classes by plugin. For full-suite requests, keep the documented command and selectors unchanged, and run it with the required JDK selected above.
+When combining `-Dtest` and `-Dit.test` in one `verify` command, report selected classes by Surefire and Failsafe plugin; apply the required JDK from `## Determine the JDK` to full-suite Maven commands too; if no matching Maven tests exist, report the gap per [SKILL.md](SKILL.md) step 3.
 
 | Parameter | Purpose | Required |
 |-----------|---------|----------|
@@ -31,8 +31,6 @@ For an integration-only request, replace the Surefire-skip placeholder with the 
 | `-Dit.test=<class-list>` | Select Failsafe integration test classes | Focused or behavior-broad Failsafe runs |
 | `-am` | Also build dependent modules | Scoped Maven runs |
 | `-pl <module-name>` | Limit the reactor to the relevant module and required projects | When a module is known |
-
-For behavior-broad selection, state how changed behavior maps to the chosen classes. If relevant tests cannot be found, or none exist, report the gap instead of silently narrowing scope.
 
 ## Report totals per module and aggregate
 

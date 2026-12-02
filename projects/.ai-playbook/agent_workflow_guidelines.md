@@ -705,7 +705,7 @@ Applies to plans, RFCs, PR descriptions, BFF/API docs, Confluence pages, Slack d
 
 45.9. **Do not overload product-phase labels in meeting or calendar titles.** When a phase name already labels the product or program (for example the new product is already called "MVP"), do not reuse that same word as a shorthand for a technical topic ("MVP delivery", "MVP notifications"). Prefer the concrete subject: ownership, Legacy CRM reuse, PII, service boundaries. Phase words stay for scope or timeline only when the meeting is actually about the phase gate itself.
 
-45.10. **Canonical writing contract.** This subsection is the canonical writing contract: the single shared statement of writing priorities for human-facing text. Skills point here and keep only their surface-specific rules. When a skill and this contract disagree, this contract wins; within section 45, 45.1 through 45.9 remain the detailed elaboration of priorities 3 through 5, and this subsection wins on intra-section conflict.
+45.10. **Canonical writing contract.** The single shared statement of writing priorities for human-facing text. Skills point here and keep only their surface-specific rules. When a skill and this contract disagree, this contract wins. Within section 45, 45.1 through 45.9 elaborate priorities 3 through 5, and this subsection wins on intra-section conflict.
 
 Ordered priorities, applied in order and never traded backward for a later one:
 
@@ -723,7 +723,7 @@ Decision table by audience and artifact. The two worked pairs below anchor the f
 | Slack-like message | Short, outcome-first; conclusion in the first lines; no internal engineering refs unless the audience uses them (worked pair below) |
 | Jira item | Compact and business-facing; respect the tracker's field size limits; expand implementation terms for business readers |
 | Atlassian (Confluence) comment | Collaborative suggestion tone; detail appropriate to the page's audience |
-| PR/review comment | Complete but compressed; suggestion tone; every finding actionable (worked pair below) |
+| PR/review comment | Complete, compressed, actionable; suggestion tone (worked pair below). All review text (staged records, posted comments, review chat summaries) uses ASD-STE100 per `docs/AGENTS.md` ("Clear technical English"). Apply always with no "when it applies" exception; supersedes priority 3 for review text. |
 | Plans, RFCs, contracts | Complete but compressed; keep acceptance criteria, decisions, and open uncertainties |
 | Code comment | Excluded from this contract; comment prose rules are delegated to the documentation review lens (`review-agents/documentation.md`) |
 
@@ -743,7 +743,7 @@ Worked pairs:
 
 Slack-like message, before: "Hi all, we deployed the reconciliation microservice to the staging environment and leveraged an out-of-band value insertion approach for the credentials, FYI the rollforward is in progress and we will possibly need to iterate." After: "The reconciliation service is now on staging. Credentials are created directly in AWS Secrets Manager. Rollout continues; updates to follow."
 
-Review comment, before: "This is wrong, refactor the parsing so the delta semantics issue goes away." After: "The response shape here can change fields between versions. Please consider comparing values after formatting them the same way, so a formatting-only difference does not read as a real change."
+Review comment, before: "This is wrong, refactor the parsing so the delta semantics issue goes away." After: "The response shape can change fields between versions. Please consider formatting both values the same way before comparing them. Then a format-only difference does not appear as a real change."
 
 ## 46. Maintain Workflow Invariants Until Explicitly Paused
 

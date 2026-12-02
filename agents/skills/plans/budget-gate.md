@@ -99,7 +99,7 @@ python3 "$BUDGET_PROBE" --minutes-before <N> --max-percent <P> [--runtime <id>] 
   2. Keep the guard flag armed.
      The flag is host-global: while armed it gates every session's tool calls on the host until expiry or manual removal.
      When the binding window is the weekly `secondary`, write no flag.
-     Still append the record of step 3, with resume_scheduled: no.
+     Still append the record of step 3.
      Schedule nothing, and report for user decision instead.
   3. Append a `budget_pause` record to `{tmp_dir}/plan-requirements-<slug>.md` before the scheduling step.
      The record holds the runtime, the reset epoch and ISO time, and the thresholds used.

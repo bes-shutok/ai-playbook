@@ -2,10 +2,8 @@
 
 ## Test Execution
 
-- Use `/unit-test-runner` skill to run tests (avoids polluting the main conversation context)
-- Always pass `-DfailIfNoTests=false` when using `mvn test`
-- Run specific test class: `mvn test -pl module -Dtest=ClassNameTest`
-- Run specific method: `mvn test -pl module -Dtest=ClassNameTest#methodName`
+- Run Maven tests via `unit-test-runner` (`agents/skills/unit-test-runner/maven.md`, which owns Maven JDK and execution flags)
+- Selectors: `-Dtest=ClassNameTest` (class) or `-Dtest=ClassNameTest#methodName` (method)
 
 ## Naming Conventions
 

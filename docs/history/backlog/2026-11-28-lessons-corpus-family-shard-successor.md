@@ -5,6 +5,7 @@ where: docs/maintenance/development_lessons.md
 added: 2026-11-29
 seen: 1
 level: mechanism
+plan: docs/history/plans/2026-12-03-lessons-corpus-family-shard.md
 ---
 # Backlog: family-shard the lessons corpus (read-ceiling successor decision re-opened)
 

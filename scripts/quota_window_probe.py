@@ -448,7 +448,8 @@ def build_report(runtime: str, limits: Sequence[Mapping],
                  protocol_minutes_threshold: int = DEFAULT_PROTOCOL_MINUTES_THRESHOLD,
                  plan_cost_percent: Optional[float] = None,
                  source: Optional[str] = None,
-                 observed_at_epoch: Optional[float] = None) -> dict:
+                 observed_at_epoch: Optional[float] = None,
+                 report_only_plan_cost_percent: Optional[float] = None) -> dict:
     """Evaluate only live windows; an all-expired limit set fails open.
 
     A limit whose ``reset_at_epoch`` is at or before ``now`` describes a
@@ -464,11 +465,13 @@ def build_report(runtime: str, limits: Sequence[Mapping],
         now = time.time()
     if not limits:
         return _unknown_report(runtime, ["no limits supplied"], source=source,
-                               observed_at_epoch=observed_at_epoch)
+                               observed_at_epoch=observed_at_epoch,
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     live = [limit for limit in limits if limit["reset_at_epoch"] > now]
     if not live:
         return _unknown_report(runtime, ["all quota windows already reset; data stale"],
-                               source=source, observed_at_epoch=observed_at_epoch)
+                               source=source, observed_at_epoch=observed_at_epoch,
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     binding = select_binding(live)
     decision, reasons = evaluate_pause(
         live, binding,
@@ -495,6 +498,8 @@ def build_report(runtime: str, limits: Sequence[Mapping],
         "reasons": reasons,
         "status": "ok",
     }
+    if report_only_plan_cost_percent is not None:
+        report["report_only_plan_cost_percent"] = report_only_plan_cost_percent
     if source is not None:
         report["source"] = source
     if observed_at_epoch is not None:
@@ -855,7 +860,8 @@ def probe_zcode(config_path: os.PathLike | str = DEFAULT_ZCODE_CONFIG,
                 minutes_threshold: int = DEFAULT_MINUTES_THRESHOLD,
                 percent_threshold: float = DEFAULT_PERCENT_THRESHOLD,
                 protocol_minutes_threshold: int = DEFAULT_PROTOCOL_MINUTES_THRESHOLD,
-                plan_cost_percent: Optional[float] = None) -> dict:
+                plan_cost_percent: Optional[float] = None,
+                report_only_plan_cost_percent: Optional[float] = None) -> dict:
     """Fetch Z.ai limits via the transport; fail open on any failure."""
     source = RUNTIME_SOURCES["zcode"]
     if transport is None:
@@ -863,7 +869,8 @@ def probe_zcode(config_path: os.PathLike | str = DEFAULT_ZCODE_CONFIG,
     api_key = load_api_key(config_path)
     if not api_key:
         return _unknown_report("zcode", ["zcode config missing provider.zai.options.apiKey"],
-                               source=source, observed_at_epoch=time.time())
+                               source=source, observed_at_epoch=time.time(),
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     try:
         body = transport(url, {"Authorization": api_key})
         observed_at = time.time()
@@ -873,17 +880,20 @@ def probe_zcode(config_path: os.PathLike | str = DEFAULT_ZCODE_CONFIG,
     except Exception as exc:  # fail open without copying endpoint response or credentials
         detail = "HTTP {}".format(exc.code) if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
         return _unknown_report("zcode", ["zcode quota fetch failed ({})".format(detail)],
-                               source=source, observed_at_epoch=time.time())
+                               source=source, observed_at_epoch=time.time(),
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     if not any(limit["kind"] == "primary" and limit["reset_at_epoch"] > effective_now
                for limit in limits):
         return _unknown_report("zcode", ["zcode quota response carried no usable primary window"],
-                               source=source, observed_at_epoch=observed_at)
+                               source=source, observed_at_epoch=observed_at,
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     return build_report("zcode", limits,
                         minutes_threshold=minutes_threshold,
                         percent_threshold=percent_threshold, now=effective_now,
                         protocol_minutes_threshold=protocol_minutes_threshold,
                         plan_cost_percent=plan_cost_percent, source=source,
-                        observed_at_epoch=observed_at)
+                        observed_at_epoch=observed_at,
+                        report_only_plan_cost_percent=report_only_plan_cost_percent)
 
 
 def probe_codex(now: Optional[float] = None,
@@ -891,7 +901,8 @@ def probe_codex(now: Optional[float] = None,
                 percent_threshold: float = DEFAULT_PERCENT_THRESHOLD,
                 protocol_minutes_threshold: int = DEFAULT_PROTOCOL_MINUTES_THRESHOLD,
                 plan_cost_percent: Optional[float] = None,
-                transport: Optional[Callable[[], Mapping]] = None) -> dict:
+                transport: Optional[Callable[[], Mapping]] = None,
+                report_only_plan_cost_percent: Optional[float] = None) -> dict:
     """Read the current Codex account limits from its native app-server."""
     source = RUNTIME_SOURCES["codex"]
     try:
@@ -901,17 +912,20 @@ def probe_codex(now: Optional[float] = None,
         limits = parse_codex_rate_limits(payload, now=effective_now)
     except Exception as exc:  # fail open without copying server text or credentials
         return _unknown_report("codex", ["Codex account rate-limits request failed ({})".format(
-            type(exc).__name__)], source=source, observed_at_epoch=time.time())
+            type(exc).__name__)], source=source, observed_at_epoch=time.time(),
+            report_only_plan_cost_percent=report_only_plan_cost_percent)
     if not any(limit["kind"] == "primary" and limit["reset_at_epoch"] > effective_now
                for limit in limits):
         return _unknown_report("codex", ["Codex account response carried no usable primary window"],
-                               source=source, observed_at_epoch=observed_at)
+                               source=source, observed_at_epoch=observed_at,
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     report = build_report("codex", limits,
                           minutes_threshold=minutes_threshold,
                           percent_threshold=percent_threshold, now=effective_now,
                           protocol_minutes_threshold=protocol_minutes_threshold,
                           plan_cost_percent=plan_cost_percent, source=source,
-                          observed_at_epoch=observed_at)
+                          observed_at_epoch=observed_at,
+                          report_only_plan_cost_percent=report_only_plan_cost_percent)
     rate_limits = _find_codex_rate_limits(payload)
     if (rate_limits is not None and "secondary" in rate_limits
             and not any(limit["kind"] == "secondary" for limit in limits)):
@@ -964,14 +978,16 @@ def probe_claude(usage_file: Optional[os.PathLike | str] = None,
                  minutes_threshold: int = DEFAULT_MINUTES_THRESHOLD,
                  percent_threshold: float = DEFAULT_PERCENT_THRESHOLD,
                  protocol_minutes_threshold: int = DEFAULT_PROTOCOL_MINUTES_THRESHOLD,
-                 plan_cost_percent: Optional[float] = None) -> dict:
+                 plan_cost_percent: Optional[float] = None,
+                 report_only_plan_cost_percent: Optional[float] = None) -> dict:
     """Read one get_usage JSON file; fail open to unknown on any problem."""
     source = RUNTIME_SOURCES["claude"]
     effective_now = time.time() if now is None else now
     path = usage_file or os.environ.get("CLAUDE_USAGE_JSON")
     if not path:
         return _unknown_report("claude", ["no Claude usage file (pass --usage-file or set CLAUDE_USAGE_JSON)"],
-                               source=source, observed_at_epoch=effective_now)
+                               source=source, observed_at_epoch=effective_now,
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     try:
         file_path = pathlib.Path(os.path.expanduser(str(path)))
         observed_at = file_path.stat().st_mtime
@@ -979,21 +995,25 @@ def probe_claude(usage_file: Optional[os.PathLike | str] = None,
         if (effective_now - observed_at > CLAUDE_USAGE_MAX_AGE_SECONDS
                 or observed_at - effective_now > CLAUDE_USAGE_FUTURE_SKEW_SECONDS):
             return _unknown_report("claude", ["Claude usage file is stale or future-dated"],
-                                   source=source, observed_at_epoch=observed_at)
+                                   source=source, observed_at_epoch=observed_at,
+                                   report_only_plan_cost_percent=report_only_plan_cost_percent)
         limits = parse_claude_usage(payload, effective_now)
     except Exception as exc:  # fail open without copying file content
         return _unknown_report("claude", ["Claude usage file unreadable ({})".format(
-            type(exc).__name__)], source=source, observed_at_epoch=effective_now)
+            type(exc).__name__)], source=source, observed_at_epoch=effective_now,
+            report_only_plan_cost_percent=report_only_plan_cost_percent)
     if not any(limit["kind"] == "primary" and limit["reset_at_epoch"] > effective_now
                for limit in limits):
         return _unknown_report("claude", ["Claude usage file carried no usable 5-hour window"],
-                               source=source, observed_at_epoch=observed_at)
+                               source=source, observed_at_epoch=observed_at,
+                               report_only_plan_cost_percent=report_only_plan_cost_percent)
     return build_report("claude", limits,
                         minutes_threshold=minutes_threshold,
                         percent_threshold=percent_threshold, now=effective_now,
                         protocol_minutes_threshold=protocol_minutes_threshold,
                         plan_cost_percent=plan_cost_percent, source=source,
-                        observed_at_epoch=observed_at)
+                        observed_at_epoch=observed_at,
+                        report_only_plan_cost_percent=report_only_plan_cost_percent)
 
 
 def detect_runtime(explicit: Optional[str] = None) -> Optional[str]:
@@ -1134,7 +1154,8 @@ def write_flag_if_paused(flag_path: os.PathLike | str, runtime: str,
 
 def _unknown_report(runtime: str, reasons: list[str],
                     source: Optional[str] = None,
-                    observed_at_epoch: Optional[float] = None) -> dict:
+                    observed_at_epoch: Optional[float] = None,
+                    report_only_plan_cost_percent: Optional[float] = None) -> dict:
     report = {
         "runtime": runtime,
         "limits": [],
@@ -1147,6 +1168,8 @@ def _unknown_report(runtime: str, reasons: list[str],
         report["source"] = source
     if observed_at_epoch is not None:
         report["observed_at_epoch"] = observed_at_epoch
+    if report_only_plan_cost_percent is not None:
+        report["report_only_plan_cost_percent"] = report_only_plan_cost_percent
     return report
 
 
@@ -1160,27 +1183,32 @@ def run_probe(runtime: str,
               protocol_minutes_threshold: int = DEFAULT_PROTOCOL_MINUTES_THRESHOLD,
               plan_cost_percent: Optional[float] = None,
               codex_transport: Optional[Callable[[], Mapping]] = None,
-              usage_file: Optional[os.PathLike | str] = None) -> dict:
+              usage_file: Optional[os.PathLike | str] = None,
+              report_only_plan_cost_percent: Optional[float] = None) -> dict:
     if runtime == "claude":
         report = probe_claude(usage_file=usage_file, now=now,
                               minutes_threshold=minutes_threshold,
                               percent_threshold=percent_threshold,
                               protocol_minutes_threshold=protocol_minutes_threshold,
-                              plan_cost_percent=plan_cost_percent)
+                              plan_cost_percent=plan_cost_percent,
+                              report_only_plan_cost_percent=report_only_plan_cost_percent)
     elif runtime == "zcode":
         report = probe_zcode(config_path=config_path, url=url, transport=transport, now=now,
                              minutes_threshold=minutes_threshold,
                              percent_threshold=percent_threshold,
                              protocol_minutes_threshold=protocol_minutes_threshold,
-                             plan_cost_percent=plan_cost_percent)
+                             plan_cost_percent=plan_cost_percent,
+                             report_only_plan_cost_percent=report_only_plan_cost_percent)
     elif runtime == "codex":
         report = probe_codex(now=now, minutes_threshold=minutes_threshold,
                              percent_threshold=percent_threshold,
                              protocol_minutes_threshold=protocol_minutes_threshold,
                              plan_cost_percent=plan_cost_percent,
-                             transport=codex_transport)
+                             transport=codex_transport,
+                             report_only_plan_cost_percent=report_only_plan_cost_percent)
     else:
-        report = _unknown_report(str(runtime or "none"), ["unsupported or unknown runtime"])
+        report = _unknown_report(str(runtime or "none"), ["unsupported or unknown runtime"],
+                                 report_only_plan_cost_percent=report_only_plan_cost_percent)
     return add_secondary_report_only_reason(report)
 
 def _fire_at_cli(parser: argparse.ArgumentParser, args: argparse.Namespace,
@@ -1295,6 +1323,9 @@ def main(argv: Optional[Sequence[str]] = None,
     parser.add_argument("--max-percent", type=float, default=DEFAULT_PERCENT_THRESHOLD)
     parser.add_argument("--min-protocol-minutes", type=int, default=DEFAULT_PROTOCOL_MINUTES_THRESHOLD)
     parser.add_argument("--plan-cost", type=float, default=None)
+    parser.add_argument("--report-only-plan-cost", type=float, default=None,
+                        help="advisory report-only panel cost estimate in [0, 100]; "
+                             "reported separately and never passed into pause evaluation")
     parser.add_argument("--write-flag")
     parser.add_argument("--config", default=str(DEFAULT_ZCODE_CONFIG))
     parser.add_argument("--url", default=ZCODE_QUOTA_URL)
@@ -1335,23 +1366,32 @@ def main(argv: Optional[Sequence[str]] = None,
             )
     if args.plan_cost is not None and not (0 < args.plan_cost <= 100):
         parser.error("--plan-cost must be within (0, 100]")
+    if args.report_only_plan_cost is not None and not (0 <= args.report_only_plan_cost <= 100):
+        parser.error("--report-only-plan-cost must be within [0, 100]")
     try:
         runtime = detect_runtime(args.runtime)
     except Exception as exc:
         # Fail open: runtime detection itself must never escape as a traceback
         # (for example an embedded NUL byte in a --config path raises before
         # any filesystem check); degrade to an unknown JSON report.
-        report = _unknown_report("none", ["runtime detection failed: {}".format(exc)])
+        report = _unknown_report("none", ["runtime detection failed: {}".format(exc)],
+                                 report_only_plan_cost_percent=args.report_only_plan_cost)
     else:
         if runtime is None:
-            report = _unknown_report("none", ["runtime is unsupported, ambiguous, or not detected; pass --runtime explicitly"])
+            report = _unknown_report(
+                "none",
+                ["runtime is unsupported, ambiguous, or not detected; pass --runtime explicitly"],
+                report_only_plan_cost_percent=args.report_only_plan_cost,
+            )
         else:
             report = run_probe(runtime, config_path=args.config,
-                               url=args.url, minutes_threshold=args.minutes_before,
+                               url=args.url,
+                               minutes_threshold=args.minutes_before,
                                percent_threshold=args.max_percent,
                                protocol_minutes_threshold=args.min_protocol_minutes,
                                plan_cost_percent=args.plan_cost,
-                               usage_file=args.usage_file)
+                               usage_file=args.usage_file,
+                               report_only_plan_cost_percent=args.report_only_plan_cost)
     if args.write_flag:
         # r2 F10: the boolean is no longer discarded fire-and-forget. A
         # False return on a pause decision means the guard backstop was

@@ -279,6 +279,11 @@ I looked for a lean option and found none.
 - **T1**: the rule that fires when a file was named three times in 60 days.
 """
 
+GOOD_NEW = GOOD.replace(
+    "## Options\n\n1. **Yes (recommended).**",
+    "## Options\n\nRecommended: Option 1, ask first.\nWhy: Rules should wait for approval before they grow.\n\n1. **Yes, ask first.**",
+)
+
 
 class LintQuestionTests(TempRepoCase):
     def lint(self, text):
@@ -337,10 +342,121 @@ class LintQuestionTests(TempRepoCase):
         fenced = readme.split("```markdown\n", 1)[1].split("\n```", 1)[0]
         proc = self.lint(fenced + "\n")
         self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(proc.stderr, "")
+        self.assertNotIn("warning:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
 
     def test_front_matter_is_not_linted(self):
         proc = self.lint(GOOD.replace("asked: 2026-11-22", "asked: 2026-11-22\nref: `T9`"))
         self.assertEqual(proc.returncode, 0, proc.stdout)
+
+    def test_valid_new_format_passes_without_warnings(self):
+        proc = self.lint(GOOD_NEW)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertNotIn("warning:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_missing_leading_recommended_warns_and_exits_zero(self):
+        text = GOOD_NEW.replace("Recommended: Option 1, ask first.\n", "")
+        proc = self.lint(text)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("lint-question: warning: missing leading Recommended:", proc.stdout)
+        self.assertNotIn("buried inside options", proc.stdout)
+        self.assertNotIn("Why:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_missing_leading_why_warns_and_exits_zero(self):
+        text = GOOD_NEW.replace("Why: Rules should wait for approval before they grow.\n", "")
+        proc = self.lint(text)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("lint-question: warning: missing leading Why:", proc.stdout)
+        self.assertNotIn("Recommended:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_buried_recommended_warns_distinctly_and_exits_zero(self):
+        no_leading = GOOD_NEW.replace("Recommended: Option 1, ask first.\n", "")
+        cases = [
+            ("mid-paragraph", no_leading.replace("Agents ask first.", "Agents ask first. Recommended: Option 1.")),
+            ("bold-colon-inside", no_leading.replace("1. **Yes, ask first.**", "1. **Recommended:** Yes, ask first.")),
+            ("bold-colon-outside", no_leading.replace("1. **Yes, ask first.**", "1. **Recommended**: Yes, ask first.")),
+        ]
+        for label, text in cases:
+            with self.subTest(case=label):
+                proc = self.lint(text)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stderr, "")
+                self.assertIn("lint-question: warning:", proc.stdout)
+                self.assertIn("buried inside options", proc.stdout)
+                self.assertNotIn("missing leading Recommended:", proc.stdout)
+                self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_empty_and_misordered_recommendation_slot_warn_distinctly(self):
+        cases = [
+            (
+                "empty-recommended",
+                GOOD_NEW.replace("Recommended: Option 1, ask first.", "Recommended:"),
+                "lint-question: warning: leading Recommended: line is empty",
+            ),
+            (
+                "whitespace-why",
+                GOOD_NEW.replace("Why: Rules should wait for approval before they grow.", "Why:   \t "),
+                "lint-question: warning: leading Why: line is empty",
+            ),
+            (
+                "why-before-recommended",
+                GOOD_NEW.replace(
+                    "Recommended: Option 1, ask first.\nWhy: Rules should wait for approval before they grow.",
+                    "Why: Rules should wait for approval before they grow.\nRecommended: Option 1, ask first.",
+                ),
+                "lint-question: warning: leading Recommended: line must precede Why:",
+            ),
+        ]
+        for label, text, expected in cases:
+            with self.subTest(case=label):
+                proc = self.lint(text)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stderr, "")
+                self.assertIn(expected, proc.stdout)
+                self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_identifier_in_leading_recommended_or_why_fails(self):
+        cases = [
+            ("recommended", GOOD_NEW.replace("Option 1, ask first.", "Option 1 (rule T1).")),
+            ("why", GOOD_NEW.replace("before they grow.", "when rule T1 fires.")),
+        ]
+        for label, text in cases:
+            with self.subTest(field=label):
+                self.assert_fails(text, "identifier T1 in an option")
+
+    def test_combined_hard_error_and_missing_recommendation_slot_exits_one(self):
+        proc = self.lint(GOOD.replace("## Examples", "## Samples"))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stderr, "")
+        self.assertIn("lint-question: missing section: Examples", proc.stdout)
+        self.assertIn("lint-question: warning: missing leading Recommended:", proc.stdout)
+        self.assertIn("lint-question: warning: missing leading Why:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_missing_options_section_emits_no_recommendation_warning(self):
+        without_options = GOOD.split("## Options\n", 1)[0] + "## What happened\n" + GOOD.split("## What happened\n", 1)[1]
+        proc = self.lint(without_options)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("lint-question: missing section: Options", proc.stdout)
+        self.assertNotIn("lint-question: warning:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_python_api_preserves_hard_error_return_while_internal_helper_returns_warnings(self):
+        import cause_check
+
+        self.assertEqual(cause_check.lint_question_text(GOOD), [])
+        problems, warnings = cause_check._lint_question(GOOD)
+        self.assertEqual(problems, [])
+        self.assertTrue(warnings, "expected non-empty warnings for legacy question text")
+        self.assertTrue(any("Recommended:" in w for w in warnings), warnings)
+        self.assertTrue(any("Why:" in w for w in warnings), warnings)
 
 
 class DigestTests(TempRepoCase):
@@ -357,9 +473,82 @@ class DigestTests(TempRepoCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("Should agents ask before they add a new rule?", proc.stdout)
         self.assertIn("recommended: **Yes (recommended).**", proc.stdout)
+        self.assertNotIn("  why:", proc.stdout)
         self.assertIn("age: 5 days", proc.stdout)
         self.assertIn("for: 1", proc.stdout)
         self.assertNotIn("done.md", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_digest_prints_structured_recommended_and_why(self):
+        asked = (date.today() - timedelta(days=2)).isoformat()
+        self.write("open.md", GOOD_NEW.replace("asked: 2026-11-22", "asked: " + asked))
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("  recommended: Option 1, ask first.\n", proc.stdout)
+        self.assertIn("  why: Rules should wait for approval before they grow.\n", proc.stdout)
+        self.assertIn("age: 2 days", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_digest_recommended_without_why_omits_why_line(self):
+        text = GOOD_NEW.replace("Why: Rules should wait for approval before they grow.\n", "")
+        self.write("open.md", text)
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("  recommended: Option 1, ask first.\n", proc.stdout)
+        self.assertNotIn("  why:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_digest_missing_or_empty_recommended_falls_back_without_why(self):
+        no_opts = GOOD_NEW.replace(
+            "1. **Yes, ask first.** Agents ask first. Cost: some work waits.\n"
+            "2. **No.** Agents add rules freely. Risk: the rule count keeps growing.\n",
+            "",
+        )
+        cases = [
+            (
+                "why-without-recommended",
+                GOOD_NEW.replace("Recommended: Option 1, ask first.\n", ""),
+                "  recommended: **Yes, ask first.** Agents ask first. Cost: some work waits.\n",
+            ),
+            (
+                "empty-recommended",
+                GOOD_NEW.replace("Recommended: Option 1, ask first.", "Recommended:   "),
+                "  recommended: **Yes, ask first.** Agents ask first. Cost: some work waits.\n",
+            ),
+            (
+                "why-without-recommended-no-options",
+                no_opts.replace("Recommended: Option 1, ask first.\n", ""),
+                "  recommended: (none)\n",
+            ),
+            (
+                "empty-recommended-no-options",
+                no_opts.replace("Recommended: Option 1, ask first.", "Recommended:"),
+                "  recommended: (none)\n",
+            ),
+        ]
+        for label, text, expected_rec in cases:
+            with self.subTest(case=label):
+                self.write("open.md", text)
+                proc = run("digest", "--repo", str(self.repo.root))
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(expected_rec, proc.stdout)
+                self.assertNotIn("  why:", proc.stdout)
+                self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_digest_truncates_recommended_and_why_at_200_chars(self):
+        long_rec = "R" * 240
+        long_why = "W" * 240
+        text = GOOD_NEW.replace("Option 1, ask first.", long_rec).replace(
+            "Rules should wait for approval before they grow.", long_why
+        )
+        self.write("open.md", text)
+        proc = run("digest", "--repo", str(self.repo.root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = proc.stdout.splitlines()
+        rec_line = next(ln for ln in lines if ln.startswith("  recommended: "))
+        why_line = next(ln for ln in lines if ln.startswith("  why: "))
+        self.assertEqual(rec_line, "  recommended: " + "R" * 200)
+        self.assertEqual(why_line, "  why: " + "W" * 200)
         self.assertEqual(outcome(proc), "OUTCOME: pass")
 
     def test_digest_with_no_open_question(self):

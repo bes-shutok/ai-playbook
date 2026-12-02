@@ -17,8 +17,9 @@ mirror, the modules stay the source of record):
   1 fail, 3 tool error) and the final stdout `OUTCOME:` line convention.
 
 Hermeticity contract:
-- every fixture lives under pytest ``tmp_path`` and the verifier is invoked
-  with an explicit path argument and ``cwd`` set to the fixture root, so the
+- every fixture lives under pytest ``tmp_path``; the verifier is invoked either
+  with an explicit path argument and ``cwd`` set to the fixture root, or with no
+  path argument under a scrubbed git environment inside ``tmp_path``, so the
   real ``.ai-playbook/scheduler-state.json`` is never read or written by a
   test;
 - the suite runs the script as a subprocess (black-box CLI contract: exit
@@ -172,6 +173,19 @@ def run_verifier(state_path: Path, cwd: Path) -> subprocess.CompletedProcess:
         [sys.executable, str(SCRIPT), str(state_path)],
         capture_output=True, text=True, timeout=120, cwd=str(cwd),
     )
+
+
+def scrubbed_git_env(ceiling: Path | None = None) -> dict[str, str]:
+    """Scrubbed subprocess env for no-arg and git-fixture runs: strips ambient
+    GIT_*/XDG_* vars, nulls host global/system git config, and optionally pins
+    GIT_CEILING_DIRECTORIES so upward .git discovery cannot escape tmp_path."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("GIT_", "XDG_"))}
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
+    env["GIT_CONFIG_SYSTEM"] = os.devnull
+    if ceiling is not None:
+        env["GIT_CEILING_DIRECTORIES"] = str(ceiling.resolve())
+    return env
 
 
 def combined(proc: subprocess.CompletedProcess) -> str:
@@ -476,17 +490,59 @@ def test_no_arg_from_non_repo_cwd_tool_error(tmp_path):
     """[class: REPOSITORY_TEST] The no-argument invocation from a non-repo
     cwd: exit 3 naming the unresolved repo anchor (the default path resolves
     against the git toplevel, never the process cwd)."""
-    scrubbed = {k: v for k, v in os.environ.items()
-                if not k.startswith(("GIT_", "XDG_"))}
+    non_repo = tmp_path / "non-repo"
+    non_repo.mkdir()
     proc = subprocess.run(
         [sys.executable, str(SCRIPT)],
-        capture_output=True, text=True, timeout=120, cwd=str(tmp_path),
-        env=scrubbed,
+        capture_output=True, text=True, timeout=120, cwd=str(non_repo),
+        env=scrubbed_git_env(ceiling=tmp_path),
     )
 
     assert proc.returncode == 3
     assert "anchor" in combined(proc).lower(), combined(proc)
     assert final_outcome(proc) == "OUTCOME: tool_error"
+
+
+def test_no_arg_from_subdir_resolves_repo_anchor(tmp_path):
+    """[class: REPOSITORY_TEST] The no-argument invocation from a non-root
+    subdirectory inside a git repository resolves `.ai-playbook/scheduler-state.json`
+    against the git toplevel (repo anchor), never the process cwd, verified
+    across both pass and fail polarities with opposing fixtures at cwd."""
+    repo = tmp_path / "repo"
+    subdir = repo / "nested" / "subdir"
+    subdir.mkdir(parents=True)
+
+    scrubbed = scrubbed_git_env(ceiling=tmp_path)
+    init = subprocess.run(
+        ["git", "init", "-q"],
+        capture_output=True, text=True, timeout=30, cwd=str(repo),
+        env=scrubbed,
+    )
+    assert init.returncode == 0, combined(init)
+
+    anchor_state = write_fixture(repo / ".ai-playbook")
+    write_fixture(subdir / ".ai-playbook", children=children_entries(21))
+
+    proc_pass = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        capture_output=True, text=True, timeout=120, cwd=str(subdir),
+        env=scrubbed,
+    )
+    assert proc_pass.returncode == 0, combined(proc_pass)
+    assert final_outcome(proc_pass) == "OUTCOME: pass"
+    assert str(anchor_state.resolve()) in proc_pass.stdout, proc_pass.stdout
+
+    write_fixture(repo / ".ai-playbook", children=children_entries(21))
+    write_fixture(subdir / ".ai-playbook")
+
+    proc_fail = subprocess.run(
+        [sys.executable, str(SCRIPT)],
+        capture_output=True, text=True, timeout=120, cwd=str(subdir),
+        env=scrubbed,
+    )
+    assert proc_fail.returncode == 1, combined(proc_fail)
+    assert final_outcome(proc_fail) == "OUTCOME: fail"
+    assert "children" in proc_fail.stdout.lower(), proc_fail.stdout
 
 
 def test_checked_file_bytes_and_mtime_unchanged(tmp_path):

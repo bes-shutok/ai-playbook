@@ -132,22 +132,27 @@ grep -qF 'backlog items this task'"'"'s Step 1.2b captured' "$SP" || fail "V4 do
 grep -qF 'required only when Step 1.2b ran for the task' "$SP" || fail "V4 done-template review-log carve-out missing"
 grep -qF 'task-<N>-review.log.md' "$AL" || fail "V4 agent-logs review-log path missing"
 
-# V5 execute-plan step, gates, and wiring
-grep -qF '### Step 1.2b: Intermediate task review' "$EP" || fail "V5 step heading missing"
-grep -qF 'Intermediate reviews: off' "$EP" || fail "V5 opt-out line missing"
-grep -qF '25. **Intermediate review before done**' "$EP" || fail "V5 hard gate missing"
-grep -qF '| Intermediate task review workers | Yes (parallel within the tier) |' "$EP" || fail "V5 launch-rules row missing"
-grep -qF 'inherit the 20-minute timeout' "$EP" || fail "V5 timeout clause missing"
-grep -qF 'inter_review task' "$EP" || fail "V5 manifest tracking line missing"
-grep -qF 'per member under a Step 1.2 batch launch' "$EP" || fail "V5 batch-member clause missing"
-grep -qF 'cap 2 rounds then stop for user direction' "$EP" || fail "V5 round-cap clause missing"
-grep -qF 'the Recovery path does not run this step' "$EP" || fail "V5 recovery-exclusion clause missing"
-grep -qF "captured items ride the task's done commit" "$EP" || fail "V5 backlog commit-path clause missing"
-grep -qF 'Skip Step 1.2b and launch done directly' "$EP" || fail "V5 skip anti-pattern row missing"
-grep -qF 'Fix off-plan review findings in-task instead of backlogging' "$EP" || fail "V5 off-plan-fix anti-pattern row missing"
-grep -qF 'Step 1.2b is not a budget-gate boundary' "$EP" || fail "V5 budget non-boundary sentence missing"
-grep -qF 'Driving force line per receiving-review Backlog capture' "$EP" || fail "V5 Phase 3 capture touch missing"
-grep -qF '### Consumes `review-panel-selection` skill (per-task intermediate tiers)' "$EP" || fail "V5 integration point missing"
+# V5 execute-plan step, gates, and wiring (re-based 2026-12-02 onto post-split sibling modules)
+EP_IL=agents/skills/execute-plan/implementation-loop.md
+EP_LRG=agents/skills/execute-plan/launch-rules-and-gates.md
+EP_IO=agents/skills/execute-plan/invocation-and-orchestration.md
+EP_RI=agents/skills/execute-plan/recovery-and-integration.md
+test -f "$EP_IL" && test -f "$EP_LRG" && test -f "$EP_IO" && test -f "$EP_RI" || fail "V5 sibling modules missing"
+grep -qF '### Step 1.2b: Intermediate task review' "$EP_IL" || fail "V5 step heading missing"
+grep -qF 'Intermediate reviews: off' "$EP_IL" || fail "V5 opt-out line missing"
+grep -qF '25. **Intermediate review before the boundary commit**' "$EP_LRG" || fail "V5 hard gate missing"
+grep -qF '| Intermediate task review workers | Yes, within the selected tier. |' "$EP_LRG" || fail "V5 launch-rules row missing"
+grep -qF 'inherit the 20-minute timeout' "$EP_IL" || fail "V5 timeout clause missing"
+grep -qF 'inter_review task' "$EP_IL" || fail "V5 manifest tracking line missing"
+# V5 superseded (batch-member): Step 1.2 batch launches retired by sequential Hard Gate 3 (launch-rules-and-gates.md:28, implementation-loop.md:88).
+grep -qF 'cap 2 rounds then stop for user direction' "$EP_IL" || fail "V5 round-cap clause missing"
+grep -qF 'the Recovery path does not run this step' "$EP_IL" || fail "V5 recovery-exclusion clause missing"
+grep -qF "repository-file captured items ride the task's boundary commit" "$EP_IL" || fail "V5 backlog commit-path clause missing"
+grep -qF 'Skip Step 1.2b and run the light boundary directly' "$EP_IO" || fail "V5 skip anti-pattern row missing"
+grep -qF 'Fix off-plan review findings in-task instead of backlogging' "$EP_IO" || fail "V5 off-plan-fix anti-pattern row missing"
+# V5 superseded (budget non-boundary): replaced by affirmative boundary list in agents/skills/execute-plan/run-setup.md:133.
+# V5 superseded (Phase 3 capture touch): delegated single-home to receiving-review Backlog capture in phase-3-review.md:94,156 and recovery-and-integration.md:41.
+grep -qF '### Consumes `review-panel-selection` skill (per-task intermediate tiers)' "$EP_RI" || fail "V5 integration point missing"
 
 # V6 step order chain: 1.2 < 1.2b < 1.3 < 1.4 (full chain, not pairwise)
 O12="$(grep -n '^### Step 1.2: Launch implement sub-agent' "$EP" | cut -d: -f1)"

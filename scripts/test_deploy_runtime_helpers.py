@@ -23,6 +23,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import verify_runtime_deployment
+
 CARRIER = SCRIPTS_DIR / "deploy_runtime_helpers.sh"
 VERIFIER = SCRIPTS_DIR / "verify_runtime_deployment.py"
 
@@ -61,24 +66,6 @@ def run_verifier(*args, cwd=None):
     )
 
 
-def assert_pass(proc):
-    assert proc.returncode == 0, "rc=%s stdout=%s stderr=%s" % (
-        proc.returncode,
-        proc.stdout,
-        proc.stderr,
-    )
-    assert proc.stdout.strip().endswith("OUTCOME: pass"), proc.stdout
-
-
-def assert_refused(proc):
-    assert proc.returncode == 3, "rc=%s stdout=%s stderr=%s" % (
-        proc.returncode,
-        proc.stdout,
-        proc.stderr,
-    )
-    assert proc.stdout.strip().endswith("OUTCOME: tool_error"), proc.stdout
-
-
 def assert_outcome(proc, outcome, code):
     """Exactly one final OUTCOME line matching the outcome and the exit code."""
     assert proc.returncode == code, "rc=%s stdout=%s stderr=%s" % (
@@ -86,9 +73,17 @@ def assert_outcome(proc, outcome, code):
         proc.stdout,
         proc.stderr,
     )
+    expected = "OUTCOME: %s" % outcome
     lines = proc.stdout.strip().splitlines()
     outcome_lines = [line for line in lines if line.startswith("OUTCOME:")]
-    assert outcome_lines == ["OUTCOME: %s" % outcome], proc.stdout
+    assert outcome_lines == [expected], "expected single %s: %s" % (
+        expected,
+        proc.stdout,
+    )
+    assert bool(lines) and lines[-1] == expected, "final line is not %s: %s" % (
+        expected,
+        proc.stdout,
+    )
 
 
 def violation_names(proc, klass):
@@ -154,7 +149,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         proc = run_carrier(
             "--repo", canonical, "--home", runtime, cwd=self.tmp
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         link = runtime / "alpha.py"
         self.assertTrue(link.is_symlink(), proc.stdout)
         self.assertEqual(
@@ -177,7 +172,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         (runtime / "delta.py").symlink_to(canonical / "scripts" / "delta.py")
         before = os.readlink(runtime / "delta.py")
         proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertTrue((runtime / "gamma.py").is_symlink(), proc.stdout)
         self.assertEqual(
             os.path.realpath(runtime / "gamma.py"),
@@ -196,7 +191,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         proc = run_carrier(
             "--check", "--repo", canonical, "--home", runtime, cwd=self.tmp
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         lines = proc.stdout.splitlines()
         stale = [line for line in lines if line.startswith("stale:")]
         missing = [line for line in lines if line.startswith("missing:")]
@@ -220,7 +215,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         proc = run_carrier(
             "--check", "--facts", facts, "--home", runtime, cwd=workdir
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertTrue(
             any(
                 line.startswith("stale:") and "helper.py" in line
@@ -229,7 +224,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
             proc.stdout,
         )
         proc = run_carrier("--facts", facts, "--home", runtime, cwd=workdir)
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertEqual(
             os.path.realpath(runtime / "helper.py"),
             os.path.realpath(canonical / "scripts" / "helper.py"),
@@ -256,7 +251,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         proc = run_carrier(
             "--check", "--facts", facts, "--home", runtime, cwd=workdir
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertTrue(
             any(
                 line.startswith("stale:") and "local_helper.py" in line
@@ -265,7 +260,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
             proc.stdout,
         )
         proc = run_carrier("--facts", facts, "--home", runtime, cwd=workdir)
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertEqual(
             os.path.realpath(runtime / "local_helper.py"),
             os.path.realpath(checkout / "scripts" / "local_helper.py"),
@@ -288,24 +283,24 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         proc = run_carrier(
             "--facts", bare_facts, "--home", runtime, cwd=workdir
         )
-        assert_refused(proc)
+        assert_outcome(proc, "tool_error", 3)
         self.assertIn("no canonical repo resolved", proc.stdout)
         proc = run_carrier(
             "--check", "--facts", bare_facts, "--home", runtime, cwd=workdir
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertIn("advisory", proc.stdout)
         self.assertIn("skipped", proc.stdout)
         # Arm 2: a canonical repo that resolves but carries no manifest.
         empty = self.tmp / "empty-repo"
         empty.mkdir()
         proc = run_carrier("--repo", empty, "--home", runtime, cwd=workdir)
-        assert_refused(proc)
+        assert_outcome(proc, "tool_error", 3)
         self.assertIn("runtime-scripts.list", proc.stdout)
         proc = run_carrier(
             "--check", "--repo", empty, "--home", runtime, cwd=self.tmp
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertIn("advisory", proc.stdout)
         self.assertIn("skipped", proc.stdout)
 
@@ -328,7 +323,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         colliding = runtime / ("collider.py.bak-%s" % today)
         colliding.write_text("old sibling bytes\n")
         proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         # The scripts/ prefix maps to the runtime-home basename.
         self.assertTrue((runtime / "prefixed.py").is_symlink(), proc.stdout)
         self.assertEqual(
@@ -364,7 +359,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
             proc = run_carrier(
                 *mode_args, "--repo", canonical, "--home", runtime, cwd=self.tmp
             )
-            assert_pass(proc)
+            assert_outcome(proc, "pass", 0)
             self.assertEqual(self.canonical_snapshot(canonical), before)
 
     def test_missing_canonical_name_is_skipped_not_fabricated(self):
@@ -375,7 +370,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         proc = run_carrier(
             "--check", "--repo", canonical, "--home", runtime, cwd=self.tmp
         )
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertTrue(
             any(
                 line.startswith("skip:") and "ghost.py" in line
@@ -413,6 +408,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime.mkdir()
         proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
         assert_outcome(proc, "fail", 1)
+        self.assertNotIn("could not run", proc.stdout)
         self.assertIn("verify-closure-gap: b_sibling.py", proc.stdout)
         self.assertIn("runtime-scripts.list", proc.stdout)
         # Post-walk: the admitted entrypoint was linked before the refusal.
@@ -485,9 +481,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime = self.tmp / "runtime"
         runtime.mkdir()
         (runtime / "shadower.py").symlink_to(canonical / "scripts" / "shadower.py")
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "deploy"
-        )
+        proc = run_verifier("--repo", canonical, "--home", runtime)
         assert_outcome(proc, "fail", 1)
         self.assertIn("verify-closure-gap: dataclasses.py", proc.stdout)
         self.assertEqual(
@@ -554,15 +548,24 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
 
     def test_unadmitted_broken_sibling_remedy_is_restore_only(self):
         """An unadmitted sibling has no manifest line to drop: its unparseable
-        verdict carries the restore-only remedy, in check mode too."""
+        verdict carries the restore-only remedy in both standalone verifier
+        runs and deployer --check mode."""
         canonical = self.make_canonical([])
         (canonical / "scripts" / "needs_broken.py").write_text("import broken_sib\n")
         (canonical / "scripts" / "broken_sib.py").write_text("def :(\n")
         self.write_manifest(canonical, ["needs_broken.py"])
         runtime = self.tmp / "runtime"
         runtime.mkdir()
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "check"
+        proc = run_verifier("--repo", canonical, "--home", runtime)
+        assert_outcome(proc, "fail", 1)
+        self.assertIn(
+            "verify-unparseable: scripts/broken_sib.py: canonical bytes do not"
+            " parse (remedy: restore the canonical file)",
+            proc.stdout,
+        )
+        self.assertNotIn("drop its manifest line", proc.stdout)
+        proc = run_carrier(
+            "--check", "--repo", canonical, "--home", runtime, cwd=self.tmp
         )
         assert_outcome(proc, "pass", 0)
         self.assertIn(
@@ -631,8 +634,8 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
     def test_stale_regular_file_copy_is_named_not_canonical_and_never_executed(self):
         """Provenance witness: a home regular-file copy of an admitted name is
         never copied into the probe root nor executed, even though its bytes
-        would run and fail; the verifier names not-canonical instead (verifier
-        deploy mode refuses, check mode advises, exit 0)."""
+        would run and fail; the verifier names not-canonical instead (standalone
+        verifier refuses with exit 1, deployer --check advises with exit 0)."""
         canonical = self.make_canonical(["stale_guard.py"])
         runtime = self.tmp / "runtime"
         runtime.mkdir()
@@ -642,9 +645,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
             "open(%r, 'w').write('executed')\n"
             "sys.exit(3)\n" % str(marker)
         )
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "deploy"
-        )
+        proc = run_verifier("--repo", canonical, "--home", runtime)
         assert_outcome(proc, "fail", 1)
         self.assertIn("verify-not-canonical: stale_guard.py", proc.stdout)
         self.assertIn(
@@ -653,8 +654,8 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         )
         self.assertIn("0 entrypoints probed", proc.stdout)
         self.assertFalse(marker.exists(), "the stale bytes were executed")
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "check"
+        proc = run_carrier(
+            "--check", "--repo", canonical, "--home", runtime, cwd=self.tmp
         )
         assert_outcome(proc, "pass", 0)
         self.assertIn("verify-not-canonical: stale_guard.py", proc.stdout)
@@ -679,9 +680,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
             "sys.exit(3)\n" % str(marker)
         )
         (runtime / "linkout.py").symlink_to(decoy)
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "deploy"
-        )
+        proc = run_verifier("--repo", canonical, "--home", runtime)
         assert_outcome(proc, "fail", 1)
         self.assertIn("verify-not-canonical: linkout.py", proc.stdout)
         self.assertIn("0 entrypoints probed", proc.stdout)
@@ -720,7 +719,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime.mkdir()
         proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
         # Sanity: beside the real carrier the verifier resolves and passes.
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         proc = subprocess.run(
             ["bash", str(lone), "--repo", str(canonical), "--home", str(runtime)],
             cwd=str(self.tmp),
@@ -751,12 +750,10 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime = self.tmp / "runtime"
         runtime.mkdir()
         proc = run_carrier("--repo", repo_root, "--home", runtime, cwd=self.tmp)
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         self.assertTrue((runtime / "docs_branch_sync.sh").is_symlink(), proc.stdout)
         self.assertTrue((runtime / "cause_check.py").is_symlink(), proc.stdout)
-        proc = run_verifier(
-            "--repo", repo_root, "--home", runtime, "--mode", "deploy"
-        )
+        proc = run_verifier("--repo", repo_root, "--home", runtime)
         assert_outcome(proc, "pass", 0)
         self.assertNotIn("verify-closure-gap", proc.stdout)
         self.assertNotIn("verify-probe-fail", proc.stdout)
@@ -811,7 +808,7 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime = self.tmp / "runtime"
         runtime.mkdir()
         proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
-        assert_pass(proc)
+        assert_outcome(proc, "pass", 0)
         for name in admitted:
             link = runtime / name
             self.assertTrue(link.is_symlink(), proc.stdout)
@@ -876,10 +873,8 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         assert_outcome(proc, "fail", 1)
         self.assertTrue((runtime / "plan_readiness.py").is_symlink(), proc.stdout)
         self.assertFalse((runtime / "runtime_capabilities.py").exists())
-        # Standalone deploy mode: one refusal names the gap and the probe failure.
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "deploy"
-        )
+        # Standalone verifier: one refusal names the gap and the probe failure.
+        proc = run_verifier("--repo", canonical, "--home", runtime)
         assert_outcome(proc, "fail", 1)
         self.assertIn(
             "verify-closure-gap: runtime_capabilities.py", proc.stdout
@@ -933,13 +928,148 @@ class DeployRuntimeHelpersTest(unittest.TestCase):
         runtime = self.tmp / "runtime"
         runtime.mkdir()
         proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
-        assert_pass(proc)
-        proc = run_verifier(
-            "--repo", canonical, "--home", runtime, "--mode", "deploy"
-        )
+        assert_outcome(proc, "pass", 0)
+        proc = run_verifier("--repo", canonical, "--home", runtime)
         assert_outcome(proc, "pass", 0)
         self.assertEqual(violation_names(proc, "probe-fail"), [], proc.stdout)
         self.assertEqual(violation_names(proc, "closure-gap"), [], proc.stdout)
+
+    def test_probe_one_returns_reason_on_oserror(self):
+        """An unlaunchable interpreter returns a probe-fail reason string
+        instead of letting OSError escape probe_one."""
+        probe_scripts = self.tmp / "probe_scripts"
+        probe_scripts.mkdir()
+        missing_interpreter = self.tmp / "missing-python3"
+        reason = verify_runtime_deployment.probe_one(
+            str(missing_interpreter), probe_scripts, "stub.py"
+        )
+        self.assertIsNotNone(reason)
+        self.assertIn("the probe child could not start", reason)
+        self.assertIn(str(missing_interpreter), reason)
+
+    def test_shared_closure_gap_across_multiple_importers_is_reported_once(self):
+        """Two admitted entrypoints importing the same unadmitted local
+        sibling emit exactly one closure-gap violation for that sibling."""
+        canonical = self.make_canonical(["shared_gap.py"])
+        (canonical / "scripts" / "importer_a.py").write_text("import shared_gap\n")
+        (canonical / "scripts" / "importer_b.py").write_text("import shared_gap\n")
+        self.write_manifest(canonical, ["importer_a.py", "importer_b.py"])
+        runtime = self.tmp / "runtime"
+        runtime.mkdir()
+        proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
+        assert_outcome(proc, "fail", 1)
+        self.assertEqual(
+            violation_names(proc, "closure-gap"), ["shared_gap.py"], proc.stdout
+        )
+        self.assertEqual(
+            violation_names(proc, "probe-fail"),
+            ["importer_a.py", "importer_b.py"],
+            proc.stdout,
+        )
+
+    def test_verifier_rejects_removed_mode_and_manifest_flags(self):
+        """Unsupported --mode and --manifest flags fail with tool_error (exit 3)
+        and report unrecognized arguments on stderr."""
+        canonical = self.make_canonical(["clean_entry.py"])
+        runtime = self.tmp / "runtime"
+        runtime.mkdir()
+        proc = run_carrier("--repo", canonical, "--home", runtime, cwd=self.tmp)
+        assert_outcome(proc, "pass", 0)
+        proc = run_verifier("--repo", canonical, "--home", runtime)
+        assert_outcome(proc, "pass", 0)
+        manifest = canonical / "scripts" / "runtime-scripts.list"
+        for extra_args, rejected_flag in (
+            (["--mode", "deploy"], "--mode"),
+            (["--mode", "check"], "--mode"),
+            (["--manifest", str(manifest)], "--manifest"),
+        ):
+            with self.subTest(extra_args=extra_args):
+                proc = run_verifier(
+                    "--repo", canonical, "--home", runtime, *extra_args
+                )
+                assert_outcome(proc, "tool_error", 3)
+                self.assertIn("unrecognized arguments", proc.stderr)
+                self.assertIn(rejected_flag, proc.stderr)
+
+    def test_deployer_handles_verifier_tool_error_and_crash_exit_1(self):
+        """Verifier rc 3 (tool_error) and crash-rc 1 (no OUTCOME: fail) both
+        trigger skipped-verification advisories in --check mode and a
+        could-not-run failure in deploy mode."""
+        canonical = self.make_canonical(["solo.py"])
+        runtime = self.tmp / "runtime"
+        runtime.mkdir()
+        cases = (
+            (
+                "tool-error-rc3",
+                "import sys\n"
+                "print('error: simulated verifier failure')\n"
+                "print('OUTCOME: tool_error')\n"
+                "sys.exit(3)\n",
+                3,
+                "error: simulated verifier failure",
+            ),
+            (
+                "crash-rc1-no-outcome",
+                "import sys\n"
+                "sys.stderr.write('simulated startup crash\\n')\n"
+                "sys.exit(1)\n",
+                1,
+                "simulated startup crash",
+            ),
+        )
+        for label, stub_code, expected_rc, diagnostic in cases:
+            with self.subTest(case=label):
+                case_dir = self.tmp / label
+                case_dir.mkdir()
+                carrier_copy = case_dir / "deploy_runtime_helpers.sh"
+                shutil.copyfile(CARRIER, carrier_copy)
+                stub_verifier = case_dir / "verify_runtime_deployment.py"
+                stub_verifier.write_text(stub_code)
+
+                def run_case(*extra):
+                    return subprocess.run(
+                        ["bash", str(carrier_copy), *extra, "--repo", str(canonical), "--home", str(runtime)],
+                        cwd=str(self.tmp),
+                        capture_output=True,
+                        text=True,
+                    )
+
+                proc_check = run_case("--check")
+                assert_outcome(proc_check, "pass", 0)
+                self.assertIn(
+                    "advisory: deployment verification skipped: the verifier could not run (exit %d)"
+                    % expected_rc,
+                    proc_check.stdout,
+                )
+                self.assertNotIn("--mode check", proc_check.stdout)
+                self.assertNotIn(diagnostic, proc_check.stdout)
+
+                proc_deploy = run_case()
+                assert_outcome(proc_deploy, "fail", 1)
+                self.assertIn(
+                    "error: deployment verification could not run (verifier exit %d)"
+                    % expected_rc,
+                    proc_deploy.stdout,
+                )
+                self.assertIn(diagnostic, proc_deploy.stdout)
+                self.assertNotIn("OUTCOME: tool_error", proc_deploy.stdout)
+
+    def test_assert_outcome_rejects_duplicate_or_trailing_lines(self):
+        """assert_outcome rejects duplicate OUTCOME lines and trailing output
+        after the OUTCOME line."""
+        dup_proc = subprocess.CompletedProcess(
+            args=["stub"], returncode=0,
+            stdout="OUTCOME: pass\nOUTCOME: pass\n", stderr="",
+        )
+        with self.assertRaisesRegex(AssertionError, "expected single OUTCOME: pass"):
+            assert_outcome(dup_proc, "pass", 0)
+
+        trailing_proc = subprocess.CompletedProcess(
+            args=["stub"], returncode=0,
+            stdout="OUTCOME: pass\ntrailing noise\n", stderr="",
+        )
+        with self.assertRaisesRegex(AssertionError, "final line is not OUTCOME: pass"):
+            assert_outcome(trailing_proc, "pass", 0)
 
 
 if __name__ == "__main__":

@@ -43,9 +43,8 @@ Workers load several lenses and launch no nested review agents.
 You are running the review-plan skill. Review the following implementation plan with the five-worker
 panel from review-panel-selection.md. Apply severity-calibration.md and do not launch nested review agents.
 
-Read the source files the plan references to verify assumptions about data types, function signatures,
-pipeline order, and return contracts. The plan file is READ-ONLY for you: record findings only in the
-review record, never edit the plan.
+Follow review-plan Step 1 for source and direct-consumer reads. The plan file is READ-ONLY for you:
+record findings only in the review record, never edit the plan.
 
 Runtime discipline: emit a tool call or progress message at least every 2-3 minutes; read files in chunks
 of at most 400 lines; never run one command for longer than 60 seconds; on a rate-limit error from your own
@@ -54,11 +53,8 @@ operations in the reviewed repository.
 
 Classify every finding as Critical, High, Medium, or Low, with a separate blocking flag.
 
-Write the review to `{reviews_dir}/YYYY-MM-DD-plan-review-<slug>-r<N>.md` (use -r1, -r2, ... for each
-round). `<slug>` is the plan file name without its date prefix, in lowercase. The record is plain
-Markdown per review-staging: Metadata, findings with Comment and Analysis, and a `## Summary` with the
-counts, every blocking finding by id, and a last line `Verdict: ready=yes` or `Verdict: ready=no`.
-The check reads the file, not the chat reply.
+Write the plain-Markdown review record per review-plan Step 4 and review-staging (including `## Summary`
+and the final `Verdict: ready=yes` or `Verdict: ready=no`). The check reads the file, not the chat reply.
 
 <plan content here>
 ```
@@ -215,16 +211,17 @@ Then verify these structural failure modes and fix them in the plan:
   The heading-reset re-scan skips those bullets.
   Only reviewer simulation of the real parser state machine exposed the defect.
 - **Shared-seam overlap:**
-  A plan's `Files:` paths can overlap a sibling open plan's `Files:` paths on the same file section.
+  A plan can overlap a sibling or named parallel plan on the same file section, shared methods, fixtures, or assertions.
+  When both fixed revisions are available, compare those shared methods, fixtures, and assertions against their common base.
   Adjudicate the seam before you finalize.
+  When the sibling revision is unavailable, record that the check waits and do not block review.
   Record the disposition in `## Assumptions`, naming the sibling plan.
-  There are three dispositions.
   Re-anchor on the sibling's landed form when the sibling already executed.
   Declare the header execution dependency under the Seam rule when both plans are open.
   Drop the duplicated span as already covered when the sibling's landed form already delivers the edit.
   The posture is advisory.
   The adjudication adds no gate, validator, or refusal.
-  An unadjudicated seam is a review finding, never a mechanical stop.
+  An unadjudicated available seam is a review finding, never a mechanical stop.
 
 **Pre-finalization self-check:**
 Answer these questions before you call a plan ready:

@@ -83,6 +83,8 @@ PAUSE_NOTE_PREFIX = "parent-paused-empty-queue|"
 LIVE_BOUND_TOKENS = frozenset({
     "reactivation-patch-refused",
     "reactivation-patch-unverified",
+    "parent-sync-refused",
+    "parent-sync-unverified",
     "refused-fallback-re-create",
     "precheck-absent-leg",
     "refused-delete-leg",
@@ -420,6 +422,24 @@ def resolve_repo_root(explicit):
     return os.getcwd()
 
 
+def _parse_structured_live_bound(note):
+    """Parse a structured first-line live-bound rearm_note into
+    (token, automation_id, recorded_at), or None when invalid."""
+    if not isinstance(note, str) or not note.strip():
+        return None
+    first = note.splitlines()[0].strip()
+    parts = [p.strip() for p in first.split("|")] if first.count("|") >= 2 else first.split()
+    if len(parts) < 3:
+        return None
+    token, bound_id, ts_raw = parts[0], parts[1], parts[2]
+    if token not in LIVE_BOUND_TOKENS or not bound_id:
+        return None
+    recorded_at = parse_iso(ts_raw)
+    if recorded_at is None:
+        return None
+    return token, bound_id, recorded_at
+
+
 def classify_state_first(state, now):
     """The no-listing state-first decision (rc 0 verdicts only)."""
     recorded = state.get("parent_automation_id")
@@ -428,6 +448,11 @@ def classify_state_first(state, now):
     if not recorded:
         return build_verdict(CLASS_LISTING_REQUIRED, reason="null-parent-id", notes=notes)
     if absent_since is None:
+        parsed_bound = _parse_structured_live_bound(state.get("rearm_note"))
+        if parsed_bound is not None and timedelta(0) <= (now - parsed_bound[2]) <= 2 * CADENCE:
+            return build_verdict(
+                CLASS_LISTING_REQUIRED, reason="live-bound-rearm-note", notes=notes
+            )
         return build_verdict(CLASS_PARENT_OK, notes=notes)
     if live_pending_child(state, now):
         return build_verdict(CLASS_SURRENDERED, notes=notes)
@@ -470,20 +495,13 @@ def classify_with_listing(state, state_path, entries, repo_root, now, stale, not
 def is_live_bound_rearm_note(note, parent_ids, now):
     """True when note opens with a structured live-bound line matching a known
     defect token, a matched parent automation id, and a timestamp within CADENCE."""
-    if not isinstance(note, str) or not note.strip() or not parent_ids:
+    if not parent_ids:
         return False
-    first = note.splitlines()[0].strip()
-    parts = [p.strip() for p in first.split("|")] if first.count("|") >= 2 else first.split()
-    if len(parts) < 3:
+    parsed = _parse_structured_live_bound(note)
+    if parsed is None:
         return False
-    recorded_at = parse_iso(parts[2])
-    if recorded_at is None:
-        return False
-    return (
-        parts[0] in LIVE_BOUND_TOKENS
-        and parts[1] in parent_ids
-        and timedelta(0) <= (now - recorded_at) <= CADENCE
-    )
+    _token, bound_id, recorded_at = parsed
+    return bound_id in parent_ids and timedelta(0) <= (now - recorded_at) <= CADENCE
 
 
 def _classify_with_listing_locked(state, state_path, entries, repo_root, now, stale, notes):

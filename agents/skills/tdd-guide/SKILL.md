@@ -22,7 +22,7 @@ Write code before the test? Delete it. Start over. No exceptions.
 1. **Red**: Write one minimal failing test that defines a small increment of behavior
 2. **Verify Red**: Run the test, confirm it *fails* for the expected reason (missing feature, not a typo or error)
 3. **Green**: Implement the minimum code to make the test pass, no more, no less
-4. **Verify Green**: Run all tests, confirm everything passes
+4. **Verify Green**: Run tests per Test Execution Rules, confirm all pass
 5. **Refactor**: Improve code structure without changing behavior, run tests after each change
 6. **Repeat**: Next failing test for the next increment
 
@@ -60,11 +60,7 @@ Use small, frequent commits rather than large, infrequent ones.
 
 ## Test Failure Handling
 
-**Fix ALL failing tests, not just the ones related to your changes.**
-
-- Do not ignore test failures that appear unrelated to your current changes
-- Even if a failure seems to be a pre-existing issue, investigate and resolve it
-- If a failure genuinely cannot be fixed within current scope, explicitly report it to the user for decision
+Fix every failing test on the current branch; never dismiss failures as pre-existing or unrelated (see `agent_workflow_guidelines.md` section 11). If a failure genuinely cannot be fixed in scope, report it to the user for decision.
 
 ## Code Quality Standards
 
@@ -85,7 +81,7 @@ Use small, frequent commits rather than large, infrequent ones.
 
 ## Test Execution Rules
 
-- Automatically run the full project test suite at each TDD phase with the project's runner (see language-specific files in this skill directory), excluding only long-running integration tests.
+- Scope runs to the repo's `test_suite_policy` in `.ai-playbook/facts.md` (`coding_guidelines.md` section 44): run focused tests per phase and the full suite only as permitted, using the runner in the language files here.
 - After a test or fixture edit, rerun the affected tests; a prior pass verifies only the exact state it ran.
 
 ## Common Rationalizations (resist all of these)
