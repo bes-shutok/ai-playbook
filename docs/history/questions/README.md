@@ -32,6 +32,12 @@ answer: ""
 ---
 # Question: Should agents ask you before they add a new check to the review step?
 
+## Words used
+
+- **Check**: a written step that can block a piece of work.
+- **Witnessed need**: an incident that really happened, in a project other than this one.
+- **Review step**: the part of the workflow where another agent reads a change before it lands.
+
 ## Options
 
 Recommended: Option 1, ask first.
@@ -57,10 +63,4 @@ I looked for a way to remove an old check instead. The review step has none that
 
 - Option 1: the agent stops and writes this file. After your answer it continues with the plan.
 - Option 2: the agent adds the check and lists the reason in its commit message.
-
-## Words used
-
-- **Check**: a written step that can block a piece of work.
-- **Witnessed need**: an incident that really happened, in a project other than this one.
-- **Review step**: the part of the workflow where another agent reads a change before it lands.
 ```

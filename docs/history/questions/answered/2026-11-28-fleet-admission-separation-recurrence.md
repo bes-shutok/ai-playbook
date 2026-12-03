@@ -4,6 +4,7 @@ for:
   - docs/history/backlog/2026-11-28-maintenance-idle-capacity-misclassified.md
   - docs/history/prompts/plan/2026-11-28-maintenance-live-capacity-and-reservations.md
   - docs/history/plans/2026-11-29-maintenance-live-capacity-and-reservations.md
+  - docs/history/plans/2026-12-03-fleet-cap-active-session-attribution.md
 answer: "Approve separation rework (Recommended). also only workers for the current agent shall be considered. say I am using zcode, codex and claude. all 3 shold be considered independent so only head count by worktrees won't do. We need to consider only active sessions for the current agent"
 ---
 # Question: Should the fleet-capacity rules be reworked so stale claims and future launches stop counting as busy workers, or left unchanged?

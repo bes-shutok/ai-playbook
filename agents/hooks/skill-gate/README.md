@@ -15,12 +15,14 @@ The core is agent-agnostic: it ALWAYS exits 0 and emits one JSON line on stdout:
 ```
 
 Each adapter translates that decision into its agent's contract (Claude:
-stderr + exit 2 on block; agy/Cursor/Codex: top-level JSON, exit 0 always).
+stderr + exit 2 on block; agy/Cursor/Codex: top-level JSON, exit 0 always;
+ZCode: deny envelope on stdout + exit 2 on block).
 
 ## What the gate does
 
 The skill-gate gates writes to gated artifact classes (v2: `docs/history/plans/` and the
-project lessons corpus `docs/maintenance/development_lessons.md`). Before a
+project lessons corpus `docs/maintenance/development_lessons.md` and, when the corpus
+is sharded, its family-shard directory `docs/maintenance/lessons/`). Before a
 gated Write/Edit/MultiEdit is allowed, the gate requires a fresh per-(project,
 session) marker at
 `~/.ai-playbook/runtime/skill-invoked/<class>.<project>.<session>.marker`
@@ -36,10 +38,10 @@ checkout, so the gate is workflow discipline, not a security control.
 
 ## jq-free / python-parse convention
 
-All four adapters parse the stdin JSON payload with **python3, not jq** (see the
+All five adapters parse the stdin JSON payload with **python3, not jq** (see the
 plan Design Invariant). Rationale: agy hosts may not have jq (the cited article
 requires a grep/cut fallback), and python3 is already required by the core, so
-python3 is the single robust extraction path across all four agents.
+python3 is the single robust extraction path across all five agents.
 
 ## json.dumps-envelope invariant
 
@@ -61,6 +63,10 @@ Each agent's envelope shape is DISTINCT:
   hookSpecificOutput wrapper).
 - **Cursor** emits a flat top-level `{"allow_tool": ...}` (same shape as Codex;
   full-fidelity blocking, unlike the lessons-recall one-shot).
+- **ZCode** emits the deny envelope `{"decision": "block", "reason": ...}` on
+  stdout with `exit 2` on block; a pass is `exit 0` with EMPTY stdout (matches
+  the wired budget-guard ZCode precedent and the official hook contract:
+  exit 2 blocks a PreToolUse call).
 
 ## Session channel derivation (subprocess, not import)
 
@@ -104,8 +110,11 @@ mirrored Family D artifact), not the contract itself. Normally each agent only s
 own var, so hooks of different agents on the same repo do not interfere.
 
 Only the Claude adapter warns on empty SID (`CLAUDE_CODE_SESSION_ID absent;
-running in no-session mode`, BEFORE invoking the core); for Codex/Cursor/agy
-empty is documented steady state (r12-M4 relocated alarm).
+running in no-session mode`, BEFORE invoking the core); for Codex/Cursor/agy/
+ZCode empty is documented steady state (r12-M4 relocated alarm). The ZCode
+adapter derives through the helper's explicit input when the hook environment
+carries a session id (see the v5 paragraph above) and omits `--session-id`
+when none is set.
 
 ## Marker WRITE RECIPE (plans class)
 
@@ -153,7 +162,11 @@ The `learn` skill REFERENCES this section (does not restate constants). It
 writes/refreshes the learn marker on EVERY Write/Edit to the project lessons
 corpus (`docs/maintenance/development_lessons.md`, the path constant
 `PROJECT_CORPUS_REL` in `lessons_recall.py`) BEFORE the gated tool call. The
-marker write is FAIL-LOUD in the skill (abort with a clear error if unwritable).
+same recipe covers every Write/Edit under the sharded lessons directory
+`docs/maintenance/lessons/` (matcher constant `PROJECT_LESSONS_DIR_REL` in
+`scripts/skill_gate.py`, derived from `PROJECT_CORPUS_REL`), so refresh once
+before the capture's first gated write - shard write and index write alike.
+The marker write is FAIL-LOUD in the skill (abort with a clear error if unwritable).
 
 Steps 1-3, 5, and 6 are IDENTICAL to the plans recipe above (same runtime dir,
 same atomic write, same `FileExistsError` benign catch, same window). Only step
@@ -192,7 +205,7 @@ OUTCOME: EMPTY in BOTH files.
 Codex has NO BLOCKING `pre_tool_use` event in this install. Per the Task 5 GATE,
 `codex.sh` is NOT wired into any Codex config file (no config entry references
 it). The symlink at `~/.codex/hooks/skill-gate.sh` IS created (so the doctor's
-11-path check resolves and a future blocking event can be wired by adding ONLY
+12-path check resolves and a future blocking event can be wired by adding ONLY
 the config entry), but it is a NO-OP until Codex ships a blocking
 `pre_tool_use`. The adapter is authored in full so no rewrite is needed when
 that event lands.
@@ -227,6 +240,7 @@ session:
 | Claude | `timeout` (in `~/.claude/settings.json`, seconds) | `>= 2 * RESOLVER_GIT_TIMEOUT_S` (= 10) | Claude's default hook timeout is much larger than 10s; pin it tight so a stuck core does not block Write/Edit for ~60s+. Per-hook field is `timeout` (lowercase, seconds); the camelCase `T`-capitalized variant is NOT a recognized field and is silently ignored (verified against the plugin-dev `validate-hook-schema.sh` schema validator, which reads `.hooks[].timeout` as an integer in seconds with thresholds 5..600). |
 | Cursor | `timeout` (in `~/.cursor/hooks.json`) | `>= 2 * RESOLVER_GIT_TIMEOUT_S` (= 10) | same tight bound |
 | Codex | (set when the blocking `pre_tool_use` ships) | `>= 2 * RESOLVER_GIT_TIMEOUT_S` (= 10) | same tight bound |
+| ZCode | `timeout` (seconds, per entry in `~/.zcode/cli/config.json` `hooks.events.PreToolUse`) | `>= 2 * RESOLVER_GIT_TIMEOUT_S` (= 10) | same tight-bound recipe; the registration pins `"timeout": 10` |
 
 The agy host `~/.gemini/antigravity-cli/hooks.json` ships `timeout: 10`; the
 `#doctor_agy_timeout` selftest pins it. Claude/Cursor/Codex do NOT currently
@@ -359,13 +373,42 @@ agy constraints (r15-M4/r16-L5):
 - ALWAYS exit 0 (non-zero = hook FAILURE, not a block).
 - jq may be ABSENT on agy hosts; the adapter parses with python3.
 
+### ZCode (PreToolUse, exit-2 + stdout decision JSON)
+
+Register in `~/.zcode/cli/config.json` under `hooks.events.PreToolUse`. The
+entry form matches the ZCode hook schema (entry-level `matcher` regex tested
+case-sensitively against the tool name; `timeout` in seconds):
+
+```json
+{
+  "matcher": "Write|Edit",
+  "hooks": [{"type": "command", "command": "<absolute path to ~/.zcode/hooks/skill-gate.sh>", "timeout": 10}]
+}
+```
+
+Wiring constraints:
+- ABSOLUTE `command` path (JSON does not expand `~`; substitute your real home
+  directory in the installed entry).
+- `hooks.enabled` MUST be `true` at the top level; configuration-file hooks do
+  not fire without it.
+- `Write` and `Edit` also match the `ApplyPatch` tool-name alias (the matcher
+  is a regex over the tool name).
+- A NO-MATCHER entry (or an empty matcher) matches EVERY tool call, so every
+  consult would run on Bash/Agent calls too. Always set `matcher: "Write|Edit"`.
+- Block contract: `exit 2` with the deny envelope on stdout; a pass is
+  `exit 0` with empty stdout.
+
 ## Install (HOST-LEVEL)
 
 This is a HOST-LEVEL change: it creates symlinks under the `~/` agent config
-dirs. These are NEW filenames (`skill-gate.sh`, `skill_gate.py`), so `ln -sf`
-will not clobber existing hooks. Execution context: host. Impact: new symlinks
-in `~/` agent dirs + the new core symlink in `~/.ai-playbook/scripts/`. Rollback:
-`rm` the symlink paths.
+dirs (the ZCode adapter is the one exception: a real file copy, see the
+install block). These are NEW filenames (`skill-gate.sh`, `skill_gate.py`), so
+`ln -sf` will not clobber existing hooks. Execution context: host. Impact: new
+symlinks in `~/` agent dirs + the new core symlink in `~/.ai-playbook/scripts/`
++, for the ZCode host, one real-file copy under `~/.zcode/hooks/` and one added
+array member under `hooks.events.PreToolUse` in `~/.zcode/cli/config.json`.
+Rollback: `rm` the symlink paths and the copied adapter, and remove the
+config entry (reverse JSON edit).
 
 ```bash
 # Resolve clone path from user facts (key: instructions_repo); edit before running.
@@ -373,7 +416,7 @@ INSTRUCTIONS_REPO=~/path/to/ai-playbook
 # r12-M2: create target parent dirs that do not always exist on a default install
 # (the Task 3 INSTALL already mkdir'd these once; re-running is idempotent).
 # r13-M3: ~/.ai-playbook/scripts/ is the symlink TARGET dir for the cores + helper.
-mkdir -p ~/.ai-playbook/scripts ~/.codex/hooks ~/.gemini/antigravity-cli/hooks ~/.claude/hooks ~/.cursor/hooks
+mkdir -p ~/.ai-playbook/scripts ~/.codex/hooks ~/.gemini/antigravity-cli/hooks ~/.claude/hooks ~/.cursor/hooks ~/.zcode/hooks
 # Core + 2 leaves symlinked to ~/.ai-playbook/scripts/ (the core is
 # subprocess-invoked by every adapter; the leaves are NOT directly invoked by
 # the adapters but are symlinked alongside for single-source-model consistency
@@ -384,11 +427,19 @@ ln -sf "$INSTRUCTIONS_REPO/scripts/facts_paths.py"     ~/.ai-playbook/scripts/fa
 ln -sf "$INSTRUCTIONS_REPO/scripts/lessons_classify.py" ~/.ai-playbook/scripts/lessons_classify.py
 ln -sf "$INSTRUCTIONS_REPO/scripts/hooks_probe.py"       ~/.ai-playbook/scripts/hooks_probe.py
 ln -sf "$INSTRUCTIONS_REPO/scripts/hooks_log_summary.py" ~/.ai-playbook/scripts/hooks_log_summary.py
-# Four skill-gate adapter symlinks (absolute targets)
+# Five skill-gate adapter symlinks (absolute targets)
 ln -sf "$INSTRUCTIONS_REPO/agents/hooks/skill-gate/claude.sh" ~/.claude/hooks/skill-gate.sh
 ln -sf "$INSTRUCTIONS_REPO/agents/hooks/skill-gate/codex.sh"  ~/.codex/hooks/skill-gate.sh
 ln -sf "$INSTRUCTIONS_REPO/agents/hooks/skill-gate/cursor.sh" ~/.cursor/hooks/skill-gate.sh
 ln -sf "$INSTRUCTIONS_REPO/agents/hooks/skill-gate/agy.sh"    ~/.gemini/antigravity-cli/hooks/skill-gate.sh
+# ZCode EXCEPTION - the registered path must be a REAL FILE, not a symlink:
+# live-fired hooks on this host failed to exec a symlinked adapter whose
+# target sat in a sibling worktree (spawn-level failure, hook fail-open),
+# while the same bytes as a real file at the registered path ran the full
+# pipeline (witnessed 2026-12-05). Keep the copy in sync with the repo on
+# every skill-gate change (re-run this install line after landing).
+cp "$INSTRUCTIONS_REPO/agents/hooks/skill-gate/zcode.sh" ~/.zcode/hooks/skill-gate.sh
+chmod 755 ~/.zcode/hooks/skill-gate.sh
 ```
 
 (The Task 3 INSTALL step covers the helper + four lessons-recall adapter
@@ -408,18 +459,24 @@ the Task 4 Doctor spec for the full algorithm):
    `|`-split alternation is a SUPERSET of `{Write,Edit,MultiEdit}` is present,
    AND a SEPARATE `Bash` entry is preserved (no regression of
    `check-plan-review-gate.sh` (versioned at `agents/hooks/plan-review-gate/check-plan-review-gate.sh`)).
-2. **11 paths live + parent dirs exist**: the helper + 2 cores + 8 adapter
+2. **12 paths live + parent dirs exist**: the helper + 2 cores + 9 adapter
    symlinks all resolve (no dangling links); the parent dirs
    (`~/.ai-playbook/scripts/`, `~/.codex/hooks/`,
-   `~/.gemini/antigravity-cli/hooks/`, `~/.claude/hooks/`, `~/.cursor/hooks/`)
-   exist.
+   `~/.gemini/antigravity-cli/hooks/`, `~/.claude/hooks/`, `~/.cursor/hooks/`,
+   `~/.zcode/hooks/`) exist.
+   (ZCode scope, stated honestly: check (2) covers the ZCode install path and
+   parent dir ONLY. No doctor check reads `~/.zcode/cli/config.json`, so the
+   ZCode registration is HAND-VERIFIED at install time, mirroring the timeout
+   table's hand-sync note. Post-install verification: fire one gated write
+   from a ZCode session and confirm the consultation line in
+   `~/.ai-playbook/logs/hooks.log`.)
 3. **Subprocess idiom**: each adapter greps clean for the literal
    `python3 ~/.ai-playbook/scripts/session_channel.py` invocation and does NOT
-   read `CLAUDE_CODE_SESSION_ID` directly. (KNOWN LIMITATION: the predicate
-   flags the literal env-var name anywhere in the file, including the required
-   Claude empty-SID warning string; both `claude.sh` adapters emit that warning
-   per the r12-M4 plan obligation. This is a Task 4 core predicate issue, not
-   an adapter defect.)
+   read `CLAUDE_CODE_SESSION_ID` directly. (KNOWN LIMITATION, anchored
+   predicate: only a `$`-prefixed expansion of the env name - `$CLAUDE_CODE_SESSION_ID`
+   or `${CLAUDE_CODE_SESSION_ID}` - fails the scan; a bare token in a comment
+   or warning string does not match, so the required Claude empty-SID warning
+   string passes.)
 4. **Core-symbol + writable runtime**: the installed core resolves
    `classify_path`/`check_marker`, creates `~/.ai-playbook/runtime/skill-invoked/`
    if absent, and confirms that dir is writable by the skill uid.
@@ -441,6 +498,9 @@ the Task 4 Doctor spec for the full algorithm):
 - Claude surfaces it on stderr + exit 2.
 - Codex, Cursor, and agy all surface it as a flat top-level
   `{"allow_tool": false, "deny_reason": ...}` envelope, exit 0 (see the
+  json.dumps-envelope shapes above).
+- ZCode surfaces it as the deny envelope
+  `{"decision": "block", "reason": ...}` on stdout with exit 2 (see the
   json.dumps-envelope shapes above).
 
 **Observability** (LOUD keying mode, r11-M2): `~/.ai-playbook/logs/hooks.log`
@@ -498,6 +558,7 @@ Weekly cron (Mondays 09:00 local):
 | Codex | DEGRADED | Adapter symlink only | No blocking `pre_tool_use` in this install; symlink for doctor/future wiring |
 | agy | FULL | `PreToolUse` file-tool matcher + adapter symlink | Top-level JSON block; exit 0 always |
 | Cursor | FULL | `preToolUse` `Write\|EditNotebook` + adapter symlink | Full-fidelity blocking |
+| ZCode | not yet enumerated by `hooks_probe.py` | n/a (registration hand-verified at install) | No probe code changes in this plan; doctor check (2) covers the install path and parent dir |
 
 The probe never PASSes when the adapter symlink or required config registration
 is missing for a FULL-tier cell.

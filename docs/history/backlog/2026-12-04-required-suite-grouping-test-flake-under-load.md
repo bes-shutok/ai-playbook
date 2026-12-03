@@ -1,0 +1,38 @@
+---
+worth: yes
+reason: the required-suite runner's own suite flaked once under full-suite load, and the runner backs the landing gate, so an untraced flake there can make landing verdicts nondeterministic
+where: scripts/test_required_test_suite.py (test_safe_unittest_methods_are_grouped_by_class_on_full_run)
+added: 2026-12-04
+seen: 3
+level: cause
+---
+
+# Backlog: required-suite grouping test flakes under full-suite load
+
+## Observed versus expected
+
+Expected: every focused-suite run of `scripts/test_required_test_suite.py` passes deterministically. The runner it tests backs the landing gate. Observed: on 2026-12-04, one full-suite run failed `test_safe_unittest_methods_are_grouped_by_class_on_full_run`. That run counted 1 failed and 71 passed in about 50.6s. The code under test was byte-identical to the preceding and following green runs.
+
+## Witness
+
+Four full-suite runs during one execute-plan boundary. Three were green (50.21s, 50.62s, 50.30s; 72 passed + 10 subtests). One was red with only this test failed. The failing test passes in isolation in 0.43s. It passed in the immediate full-suite re-run with no code change between runs. Suspected area: load-sensitive timing or cross-test state in the full-run grouping path. The root cause is untraced.
+
+## Witness (second recurrence, 2026-12-04)
+
+Recaptured 2026-12-04 during Task 2 verification of the duration-evidence plan. Two further full-suite runs of scripts/test_required_test_suite.py each failed one or two timing tests. Run one failed test_cancel_during_retry_wait_records_cancelled_shape_and_attempts and test_flap_retry_scales_waits_respects_budget_and_skips_real_failures. Run two failed test_flap_retry_scales_waits_respects_budget_and_skips_real_failures and test_inventory_drift_and_zero_collection_fail_closed. All three tests passed in isolation. A third full run was green (74 passed, 25 subtests, 60.52s). The code under test was byte-identical across the red and green runs. Same suspected class: timing assertions under full-suite load, no product change involved.
+
+Phase 2 validation minutes later churned two more red full runs under the same load. Run one failed four timing tests. Only test_proven_safe_suite_runs_before_queued_unknown_serial_suite was captured by name. The other three names were lost to truncated output, an operator-side capture gap. Run two failed test_global_deadline_and_signal_cancellation_write_complete_partial_reports. Six distinct tests were seen failing across the episode: the four named above plus these two. The isolation run selected five of the six (all but the grouping test). It passed in 9.81s. The closing full run was green (74 passed, 25 subtests, 54.39s). The code under test stayed byte-identical across all runs.
+
+## Witness (landing-gate churn, 2026-12-04)
+
+The duration-evidence landing gate refused four runs in one hour. Host load averages sat at 17 to 24 throughout. Attempt one failed three tests: test_flap_retry_scales_waits_respects_budget_and_skips_real_failures. It also failed test_pytest_mixed_suite_reports_each_node_id_and_counts_failures_and_skips. It also failed test_zero_failure_flap_recovers_with_recorded_attempts_and_exact_accounting. Attempt two failed test_child_timeout_kills_a_term_ignoring_descendant_and_writes_failure_report. It also failed test_flap_retry_scales_waits_respects_budget_and_skips_real_failures again. It also failed test_global_deadline_and_signal_cancellation_write_complete_partial_reports. Attempt three failed the spawn-registration bootstrap test and one other timing test not captured by name. Attempt four failed test_pytest_mixed_suite_reports_each_node_id_and_counts_failures_and_skips alone. Every named test passed in isolation in under three seconds. Attempt five ran green with the host load falling (74 passed, 25 subtests, 55.84s) and the landing merged. The code under test was byte-identical across all five attempts.
+
+## Why it keeps happening
+
+The grouping test exercises the full-run classification path with real subprocess work. That work sits near the suite's timing envelope, so a host-load slowdown can flip the test without any product change. The duration-evidence block this plan added will record the ratio when it happens again. Nothing yet distinguishes a flake from a regression in the landing verdict.
+
+## Disposition (investigate skip, 2026-12-04)
+
+Investigated 2026-12-04. Anchored learn invocation, single-origin scope. Roster examined: the accounting_error row keeps its own operator-adjudicated evidence-wait disposition. It is not grouped. The governing record is the completed self-test plan's execution note (docs/history/plans/completed/2026-11-23-required-suite-self-test-red-on-main.md). That note says a 0-3-test load tail was known to remain under the heaviest runs. Further sizing rides its captured-evidence protocol only when a landing blocks again. This row's witness is the protocol's first captured recurrence. It did not block a landing: isolation and the immediate re-run were green. Rejected now: a sizing or determinism pin for this test. Evidence basis: the protocol's trigger has not fired, per the execution note's own wording. Also rejected: a new flake gate. No witnessed landing refusal stands behind it. Held to the protocol: capture each recurrence here. Act on the protocol's trigger. No prompt entry routed.
+
+Update (2026-12-04, post-landing): the protocol's trigger has now fired. Four landing refusals of the same rotating class stand in the landing-gate witness above. The captured-evidence protocol's sizing follow-through is now due in its own lane. This row records the trigger event only. The sizing is not improvised here.

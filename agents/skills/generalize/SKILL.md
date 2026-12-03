@@ -120,16 +120,15 @@ Every new lesson added to a repository's `development_lessons.md` must follow th
 
 ### Phase 5: Check for an existing same-family lesson
 
-Before writing a new entry, look for an existing lesson in the same family. The family map
-lives in-band in the lessons corpus itself, so resolve by grepping the `**Principle:** Family X`
-tags:
+Check existing same-family lessons via in-band `**Principle:** Family X` tags:
 
-1. **Grep the source (preferred).** Run
-   `grep -nE '^\*\*Principle:\*\* Family <X>' docs/maintenance/development_lessons.md` (project)
-   and the same grep on the user-level `development_lessons.md` (cross-project) to list every
-   lesson already tagged with the family. The tags ARE the index.
-2. **Full read (fallback).** If the grep returns nothing or the family is new, read the corpus to
-   confirm no same-family lesson exists under a different tag spelling.
+1. **Grep or read the family (preferred).** Run
+   `grep -nE '^\*\*Principle:\*\* Family <X>'` on single-file `docs/maintenance/development_lessons.md`
+   and the user-level `development_lessons.md`. When `docs/maintenance/lessons/` exists, read
+   `docs/maintenance/lessons/family-<key>*.md` (or `lessons.py read <root> --family <X>`) instead of
+   grepping the slim index.
+2. **Full read (fallback).** If nothing matches or the family is new, read the corpus to confirm
+   no same-family lesson exists under another tag spelling.
 
 **Prefer cross-ref over a new entry.** If an existing lesson already covers this family at this
 generality, add the new incident as a witness to that lesson (a second example, a cross-reference)
@@ -144,8 +143,13 @@ A consolidation pass is meaningless if the corpus has duplicate lesson numbers, 
 lessons sharing a number collapse ambiguously. Before anything else, gate on uniqueness:
 
 ```bash
-grep -oE '^[0-9]+\.' path/to/development_lessons.md | sort | uniq -d
+grep -hoE '^## [0-9]+\.' path/to/development_lessons.md docs/maintenance/lessons/*.md | sort | uniq -d
 ```
+
+On a sharded corpus the shard glob carries the bodies; on a legacy single-file corpus the
+file argument carries them and the other operand matches nothing. Read lesson bodies for
+Phases 2 through 4 from the shards (`docs/maintenance/lessons/family-*.md`) or, on a legacy
+corpus, the single file.
 
 If this prints anything, **abort with guidance.** Do not attempt consolidation over a corpus with
 duplicate numbers; tell the user to renumber until the `uniq -d` output is empty, then re-run.
@@ -292,7 +296,8 @@ When invoked directly (not as part of `learn`):
 1. Ask the user which mode: `map` (one incident or lesson) or `audit` (a corpus).
 2. For `map`: get the incident or lesson text, then run Phases 1 through 5 and report the family,
    shape trigger, and cross-ref-vs-new-entry decision.
-3. For `audit`: confirm the corpus path, run the `uniq -d` gate first, then Phases 1 through 5 and
+3. For `audit`: confirm the corpus path, run the `uniq -d` gate first (shard-glob operand set
+   per Phase 1), then Phases 1 through 5 and
    report the consolidation map and blind-spot analysis.
 4. Offer: "Want me to write the cross-refs / tag any untagged lessons / propose the new
    family to the catalog now?"

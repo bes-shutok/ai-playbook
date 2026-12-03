@@ -26,7 +26,7 @@ As a consumer of `plans`, reads plan format, task order, validation commands, re
 Implement sub-agent follows RED → GREEN → Refactor for behavioral tasks; runs validation commands with fresh output.
 
 ### Consumes `done` skill (final closeout only)
-The done skill runs once per run at the final closeout, before the squash landing: its sequence is learn, commit on the task branch, and land with `land_squash.sh`. Intermediate boundaries are the parent-owned light boundary (plain commit by explicit pathspec, then learn, then the record mirror, then the `task_boundary:` manifest row); the parent owns every boundary commit, and no landing runs mid-run; see [agent-logs.md](agent-logs.md).
+The done skill runs once per run at the final closeout. Its sequence is learn, commit on the task branch, and close out per the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`). Under the worktrees resolution it lands with `land_squash.sh`. Under the primary resolution it keeps the task branch checked out and reports it. Intermediate boundaries are the parent-owned light boundary (plain commit by explicit pathspec, then learn, then the record mirror, then the `task_boundary:` manifest row); the parent owns every boundary commit, and no landing runs mid-run; see [agent-logs.md](agent-logs.md).
 
 ### Consumes `learn` skill (every intermediate boundary)
 At every light boundary (Step 1.4 per task, Step 3.4 per review iteration), the parent invokes learn after the boundary's plain commit: learn captures lessons, files related-project backlog items per its Step 1.9, and invokes investigate over the rows it created or updated. The done closeout's Step 1 invokes learn only once per run, at the final closeout.

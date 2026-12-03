@@ -184,13 +184,35 @@ def _marker_path(
     return runtime_dir / f"{marker_prefix}.{project}.{session}.{MARKER_SUFFIX}"
 
 
+#: Project lessons shard directory relative to a repository root
+#: (``docs/maintenance/lessons``), derived from the single-source constants so
+#: shard edits stay inside the learn-class gate alongside ``PROJECT_CORPUS_REL``.
+PROJECT_LESSONS_DIR_REL = PROJECT_CORPUS_REL.parent / lessons_corpus.LESSONS_DIR_NAME
+
+
 def _ends_with_rel_suffix(target_real: Path, suffix: Path) -> bool:
-    """True iff ``target_real``'s path ends with ``suffix`` parts (structural)."""
+    """True iff ``target_real``'s path ends with ``suffix`` parts (structural).
+
+    Delegates to ``_under_rel_suffix``, which tests the target itself before
+    walking ancestors and therefore strictly subsumes the suffix-match case.
+    """
+    return _under_rel_suffix(target_real, suffix)
+
+
+def _under_rel_suffix(target_real: Path, suffix: Path) -> bool:
+    """True iff ``target_real`` is ``suffix`` or under a directory ending with
+    ``suffix`` parts (structural ancestor walk; immune to lexical prefixes)."""
     suffix_parts = suffix.parts
-    target_parts = target_real.parts
-    if len(target_parts) < len(suffix_parts):
+    if not suffix_parts:
         return False
-    return target_parts[-len(suffix_parts):] == suffix_parts
+    cur = target_real
+    while True:
+        if cur.parts[-len(suffix_parts):] == suffix_parts:
+            return True
+        parent = cur.parent
+        if parent == cur:
+            return False
+        cur = parent
 
 
 def _plans_path_matcher(target: str | Path, plans_dir: str | Path | None) -> bool:
@@ -227,13 +249,16 @@ def _plans_path_matcher(target: str | Path, plans_dir: str | Path | None) -> boo
 
 
 def _learn_path_matcher(target: str | Path, plans_dir: str | Path | None) -> bool:
-    """True iff ``target`` realpath ends with ``PROJECT_CORPUS_REL`` (Arm 2 discipline).
+    """True iff ``target`` realpath ends with ``PROJECT_CORPUS_REL`` or sits
+    under ``PROJECT_LESSONS_DIR_REL`` (``docs/maintenance/lessons/``).
 
     ``plans_dir`` is unused; kept for a uniform matcher signature.
     """
     del plans_dir  # unused; uniform registry signature
     target_real = Path(os.path.realpath(str(target)))
-    return _ends_with_rel_suffix(target_real, PROJECT_CORPUS_REL)
+    if _ends_with_rel_suffix(target_real, PROJECT_CORPUS_REL):
+        return True
+    return _under_rel_suffix(target_real, PROJECT_LESSONS_DIR_REL)
 
 
 GATED_CLASS_REGISTRY: dict[str, GatedClassEntry] = {
@@ -301,22 +326,7 @@ def _under_default_plans_suffix(target_real: Path) -> bool:
     cross-tree-worktree hole requires the global fallback); restricting Arm 2
     to the git toplevel would re-open the hole for worktree writes.
     """
-    # Derive the conventional anchor from DEFAULT_PLANS_DIR_SUFFIX (the single
-    # source of truth for the default layout) and compare its parts tuple
-    # against each suffix of the target's own realpath ancestors.
-    suffix_parts = DEFAULT_PLANS_DIR_SUFFIX.parts
-    if not suffix_parts:
-        return False
-    cur = target_real
-    # Iterate parent chain. cur.parent eventually == cur at the root.
-    while True:
-        if cur.parts[-len(suffix_parts):] == suffix_parts:
-            return True
-        parent = cur.parent
-        if parent == cur:
-            # Reached filesystem root.
-            return False
-        cur = parent
+    return _under_rel_suffix(target_real, DEFAULT_PLANS_DIR_SUFFIX)
 
 
 def check_marker(
@@ -627,7 +637,7 @@ def _write_marker(
 # --------------------------------------------------------------------------- #
 # Doctor (5 checks). Parameterizable for selftests via ``doctor_kwargs``.
 # --------------------------------------------------------------------------- #
-#: The 11 doctor paths (helper + 2 cores + 8 adapters) as ``~``-relative
+#: The 12 doctor paths (helper + 2 cores + 9 adapters) as ``~``-relative
 #: strings. The doctor expands ``~`` against the current HOME at call time.
 #: r13-L9 literalizes the lessons-recall paths; r13-M6 pins the predicate.
 #: OUT OF SCOPE: the leaves (facts_paths.py, lessons_classify.py) are reached
@@ -648,15 +658,17 @@ _DOCTOR_PATHS = [
     "~/.codex/hooks/skill-gate.sh",
     "~/.cursor/hooks/skill-gate.sh",
     "~/.gemini/antigravity-cli/hooks/skill-gate.sh",
+    "~/.zcode/hooks/skill-gate.sh",
 ]
 
-#: Parent dirs of the 11 paths that must also exist.
+#: Parent dirs of the 12 paths that must also exist.
 _DOCTOR_PARENT_DIRS = [
     "~/.ai-playbook/scripts/",
     "~/.codex/hooks/",
     "~/.gemini/antigravity-cli/hooks/",
     "~/.claude/hooks/",
     "~/.cursor/hooks/",
+    "~/.zcode/hooks/",
 ]
 
 
@@ -677,7 +689,7 @@ def _doctor() -> tuple[bool, list[str]]:
         find an entry whose matcher ``|``-split alternation is a SUPERSET of
         ``{Write,Edit,MultiEdit}``; FAIL iff none. ALSO assert a SEPARATE
         ``"Bash"`` entry is preserved.
-    (2) 11 paths live + parent dirs exist: for EACH of the 11 paths FAIL LOUD
+    (2) 12 paths live + parent dirs exist: for EACH of the 12 paths FAIL LOUD
         iff ``test -e`` is false OR (``[ -L ] && [ ! -e ]`` dangling);
         ``readlink -f`` is informational only. ALSO each parent dir exists.
     (3) Subprocess idiom: grep each adapter (``agents/hooks/skill-gate/*.sh``
@@ -704,7 +716,7 @@ def _doctor() -> tuple[bool, list[str]]:
         failures.extend(pretooluse_fail)
 
     # --------------------------------------------------------------- #
-    # Check (2): 11 paths live + parent dirs exist.
+    # Check (2): 12 paths live + parent dirs exist.
     # --------------------------------------------------------------- #
     paths_ok, paths_fail = _doctor_check_paths()
     if not paths_ok:
@@ -782,7 +794,7 @@ def _doctor_check_pretooluse_array(settings_path: Path) -> tuple[bool, list[str]
 
 
 def _doctor_check_paths() -> tuple[bool, list[str]]:
-    """Check (2): 11 paths live + parent dirs exist.
+    """Check (2): 12 paths live + parent dirs exist.
 
     Predicate (r13-M6): for each path FAIL LOUD iff ``test -e <path>`` is false
     OR (``[ -L <path> ] && [ ! -e <path> ]`` dangling symlink). ``readlink -f``
@@ -1814,11 +1826,11 @@ def selftest() -> int:
         )
 
     # ------------------------------------------------------------------ #
-    # doctor_dangling_symlink: dangling symlink among 11 paths -> FAIL.
+    # doctor_dangling_symlink: dangling symlink among 12 paths -> FAIL.
     # ------------------------------------------------------------------ #
     with tempfile.TemporaryDirectory() as td:
         td_path = Path(td)
-        # Build a synthetic HOME tree with all 11 paths live first.
+        # Build a synthetic HOME tree with all 12 paths live first.
         with isolated_home(td_path):
             for raw in _DOCTOR_PATHS:
                 p = Path(raw).expanduser()
@@ -1840,6 +1852,24 @@ def selftest() -> int:
                 any("skill_gate.py" in f for f in fails),
                 str(fails),
             )
+
+    # ------------------------------------------------------------------ #
+    # doctor_zcode_checked_set: the ZCode adapter's install path and parent
+    # dir are in the doctor's checked set, and the count pin holds (12).
+    # ------------------------------------------------------------------ #
+    check(
+        "doctor_zcode_checked_set: _DOCTOR_PATHS contains ~/.zcode/hooks/skill-gate.sh",
+        "~/.zcode/hooks/skill-gate.sh" in _DOCTOR_PATHS,
+    )
+    check(
+        "doctor_zcode_checked_set: _DOCTOR_PARENT_DIRS contains ~/.zcode/hooks/",
+        "~/.zcode/hooks/" in _DOCTOR_PARENT_DIRS,
+    )
+    check(
+        "doctor_zcode_checked_set: _DOCTOR_PATHS carries exactly 12 entries",
+        len(_DOCTOR_PATHS) == 12,
+        f"count={len(_DOCTOR_PATHS)}",
+    )
 
     # ------------------------------------------------------------------ #
     # doctor_agy_timeout: parametrize timeout against RESOLVER_GIT_TIMEOUT_S.
@@ -3268,6 +3298,95 @@ def selftest() -> int:
             allow2 and reason2 == "",
             f"allow={allow2} reason={reason2!r}",
         )
+
+    # ------------------------------------------------------------------ #
+    # learn_shard_dir_gated: docs/maintenance/lessons/*.md (incl. traversal,
+    # symlink, cross-tree) stays inside the learn-class gate; sibling prefix
+    # docs/maintenance/lessons-extra/ and docs/lessons/ stay ungated.
+    # ------------------------------------------------------------------ #
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        main_repo = td_path / "main_shard"
+        worktree = td_path / "wt_shard"
+        make_git_repo(main_repo)
+        make_git_repo(worktree)
+        shards_dir = main_repo / "docs" / "maintenance" / "lessons"
+        shards_dir.mkdir(parents=True)
+        (main_repo / "src").mkdir()
+        shard_a = shards_dir / "family-a.md"
+        shard_a.write_text("## 1. Alpha\n", encoding="utf-8")
+        sym_shard = main_repo / "shard_link.md"
+        os.symlink(str(shard_a), str(sym_shard))
+        home_dir = td_path / "home"
+        home_dir.mkdir()
+        runtime_dir = home_dir / ".ai-playbook" / "runtime" / "skill-invoked"
+
+        shard_targets = [
+            ("direct shard", str(shard_a), main_repo),
+            ("new sub-shard", str(shards_dir / "family-h2.md"), main_repo),
+            (
+                "traversal into lessons/",
+                str(main_repo / "src" / ".." / "docs" / "maintenance" / "lessons" / "family-b.md"),
+                main_repo,
+            ),
+            ("symlink to shard", str(sym_shard), main_repo),
+            ("cross-tree absolute shard", str(shard_a), worktree),
+        ]
+        for label, tgt, start in shard_targets:
+            allow_blk, reason_blk = run_consult(
+                tgt,
+                start_dir=start,
+                home_dir=home_dir,
+                session_id="sess-shard",
+                runtime_dir=runtime_dir,
+            )
+            check(
+                f"learn_shard_dir_gated: BLOCK without marker ({label})",
+                not allow_blk and reason_blk == LEARN_BLOCK_MESSAGE,
+                f"allow={allow_blk} reason={reason_blk!r}",
+            )
+
+        # Fresh learn marker admits shard writes in same repo/session.
+        write_marker_at(
+            start_dir=main_repo,
+            home_dir=home_dir,
+            session_id="sess-shard",
+            runtime_dir=runtime_dir,
+            mtime_offset=0,
+            marker_prefix="learn",
+        )
+        allow_ok, reason_ok = run_consult(
+            str(shards_dir / "family-h2.md"),
+            start_dir=main_repo,
+            home_dir=home_dir,
+            session_id="sess-shard",
+            runtime_dir=runtime_dir,
+        )
+        check(
+            "learn_shard_dir_gated: ALLOW shard write with fresh learn marker",
+            allow_ok and reason_ok == "",
+            f"allow={allow_ok} reason={reason_ok!r}",
+        )
+
+        # Non-matching sibling paths must stay ungated (no lexical-prefix false positive).
+        (main_repo / "docs" / "maintenance" / "lessons-extra").mkdir(parents=True)
+        (main_repo / "docs" / "lessons").mkdir(parents=True)
+        for label, non_tgt in (
+            ("lessons-extra sibling", str(main_repo / "docs" / "maintenance" / "lessons-extra" / "family-a.md")),
+            ("docs/lessons without maintenance", str(main_repo / "docs" / "lessons" / "family-a.md")),
+        ):
+            allow_non, reason_non = run_consult(
+                non_tgt,
+                start_dir=main_repo,
+                home_dir=home_dir,
+                session_id="sess-shard-other",
+                runtime_dir=runtime_dir,
+            )
+            check(
+                f"learn_shard_dir_gated: ALLOW non-matching ({label})",
+                allow_non and reason_non == "",
+                f"allow={allow_non} reason={reason_non!r}",
+            )
 
     # ------------------------------------------------------------------ #
     # write_marker_learn_cli: --write-marker learn creates learn.*.marker.

@@ -5,7 +5,7 @@ Load this file only when you write a question for the operator. The ask conditio
 
 ## Question file
 
-Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered; a Gate-scope plan relying on a standing answered file under `docs/history/questions/answered/` also appends its plan path to `for:` (pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`).
+Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered. A Gate-scope plan relying on a standing answered file under `docs/history/questions/answered/` also appends its plan path to `for:`. The plan path is pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`.
 
 Front matter:
 
@@ -19,7 +19,7 @@ answer: ""
 ```
 
 - `asked`: the date the question was written.
-- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, the entry's anticipated plan path (docs/history/plans/<emission-date>-<entry-slug>.md) joins this list at emission time, beside the origin row; the investigate skill's Stage 4 emission rule owns the composition duty, and this file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty: a decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
+- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, its anticipated plan path joins `for:` at emission time. The path follows `docs/history/plans/<emission-date>-<entry-slug>.md` and lands beside the origin row. The investigate skill's Stage 4 emission rule owns the composition duty. This file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty. A decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
 - `answer`: empty until the operator answers. Then it holds the operator's answer recorded per `agents/skills/answer/SKILL.md` Stage 2, in double quotes.
   It may span lines. Recording the answer carries the Answer-recording disposition duty of
   `agents/skills/plans/plan-lifecycle.md` (prune dead entries; dispose when the list holds no
@@ -43,22 +43,23 @@ The file reads clearly to a person who did not follow the work. Follow the plain
 
 1. `# Question:` one plain sentence of 25 words or fewer that the operator can answer by choosing
    an option.
-2. `## Options`: start with two leading lines before the numbered options.
+2. `## Words used`: the dictionary, read first, directly under the question line. A one-line plain
+   definition of every term that is not everyday English: project terms, skill and script names,
+   and identifiers such as T1, A1 or D2. Every later section reads with its terms already defined.
+3. `## Options`: start with two leading lines before the numbered options.
    - `Recommended: <option choice>` names the recommended option.
    - `Why: <one plain sentence>` states the reason for that recommendation.
    - List two or three numbered options below those lines, with the recommended option first.
    - Each option states what happens, plus its cost or risk.
-3. `## What happened`: the concrete event, with dates, file paths, and a short excerpt.
-4. `## Why it matters`: the consequence in plain words.
-5. `## What I tried`: the cause pass, the cause found or not found, and why each option failed the
+4. `## What happened`: the concrete event, with dates, file paths, and a short excerpt.
+5. `## Why it matters`: the consequence in plain words.
+6. `## What I tried`: the cause pass, the cause found or not found, and why each option failed the
    lean test. For ask condition A2, say whether no cause was found or the output did not fit one
    page. For ask condition A5, give the measured values from the landing lean check.
-6. `## Examples`: a before and after for each option.
-7. `## Words used`: a one-line plain definition of every term that is not everyday English: project
-   terms, skill and script names, and identifiers such as T1, A1 or D2.
+7. `## Examples`: a before and after for each option.
 
 The question line and the options use no identifier and no abbreviation. Those go into the
-sections below them.
+`Words used` section at the top.
 
 Before you leave the file, run `python3 scripts/cause_check.py lint-question <file>` (the path
 rule for `cause_check.py` is the one given for `seen` in `SKILL.md`). It must print
@@ -67,4 +68,4 @@ identifiers in the question and options, and a `Words used` entry for each backt
 identifier. It warns (exit 0) when leading `Recommended:` or `Why:` lines are missing, empty, out
 of order, or buried. Older archived files stay valid. Check the wording and confirm the
 recommended option is first yourself.
-`python3 scripts/cause_check.py digest --repo .` shows every open question and any answered residue in one view.
+`python3 scripts/cause_check.py digest --repo .` shows every open question and any answered residue in one view. When `scripts/check_sentence_length.py` is present, run `python3 scripts/check_sentence_length.py <file>` and tighten flagged prose before committing.

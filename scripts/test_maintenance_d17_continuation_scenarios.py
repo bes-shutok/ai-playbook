@@ -31,7 +31,7 @@ class MaintenanceD17GuardCompositionTest(unittest.TestCase):
             "primary", 40.0, now + 150 * 60, now=now
         )
         quota_wall = quota_window_probe.make_limit(
-            "primary", 95.0, now + 150 * 60, now=now
+            "primary", 100.0, now + 150 * 60, now=now
         )
 
         headroom_verdict, headroom_reasons = quota_window_probe.evaluate_pause(
@@ -46,6 +46,9 @@ class MaintenanceD17GuardCompositionTest(unittest.TestCase):
         now = 1_000
         fixture = quota_window_probe.make_limit(
             "primary", 40.0, now + 150 * 60, now=now
+        )
+        floor_continue = quota_window_probe.make_limit(
+            "primary", 96.0, now + 150 * 60, now=now
         )
         forbidden = AssertionError("pure evaluate_pause crossed a host-touching surface")
         with ExitStack() as stack:
@@ -64,9 +67,12 @@ class MaintenanceD17GuardCompositionTest(unittest.TestCase):
             stack.enter_context(mock.patch.object(quota_window_probe.urllib.request, "urlopen", side_effect=forbidden))
             stack.enter_context(mock.patch.object(quota_window_probe.subprocess, "Popen", side_effect=forbidden))
             decision, reasons = quota_window_probe.evaluate_pause([fixture], "primary")
+            floor_decision, floor_reasons = quota_window_probe.evaluate_pause([floor_continue], "primary")
 
         self.assertEqual(decision, "continue")
         self.assertEqual(reasons, [])
+        self.assertEqual(floor_decision, "continue")
+        self.assertTrue(any("start floor met" in r for r in floor_reasons), floor_reasons)
 
     def test_hygiene_scan_reports_no_hit_for_this_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

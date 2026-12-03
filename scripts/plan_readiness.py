@@ -16,8 +16,9 @@ Checks, in order:
    `*-plan-review-<slug>[-p<8-lowercase-hex>]-r<N>.md` under {reviews_dir} exists and its last
    `ready=yes` or `ready=no` token says yes.
 
-A review record is a plain markdown file. There is no sidecar, digest, seal,
-or schema check. {reviews_dir} resolves from `.ai-playbook/facts.md`
+A review record is a plain markdown file. The script performs no sidecar,
+digest, seal, or schema check. A pass covers the review verdicts, not edits made after
+the last round record. {reviews_dir} resolves from `.ai-playbook/facts.md`
 (key reviews_dir) unless --reviews-dir is given; when the plan's checkout owns no
 facts.md or no reviews_dir key, the main checkout (first `worktree ` line of
 `git worktree list --porcelain`) supplies it, relative values anchoring at the
@@ -231,7 +232,7 @@ def _repo_root() -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = _Parser(description="Plan readiness check")
+    parser = _Parser(description=__doc__)
     parser.add_argument("plan_path")
     parser.add_argument("--pre-round", action="store_true", help="check plan shape only")
     parser.add_argument("--reviews-dir", help="override {reviews_dir}")

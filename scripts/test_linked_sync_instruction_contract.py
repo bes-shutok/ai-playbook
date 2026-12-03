@@ -87,6 +87,30 @@ class LinkedSyncInstructionContractTest(unittest.TestCase):
         self.assertIn("the `root-cause` skill's Seen command for the plan's surfaces", text)
         self.assertIn("the Seen definition owns the counting semantics", text)
 
+    def _ask_conditions_section(self, text: str) -> str:
+        start = text.index("## Ask conditions")
+        end = text.index("\n## ", start + 5)
+        return text[start:end]
+
+    def test_root_cause_ask_conditions_carry_the_repeat_offender_default(self):
+        text = self.read(ROOT_CAUSE)
+        section = self._ask_conditions_section(text)
+        intro = " ".join(section.split("- **A1:**", 1)[0].split())
+        self.assertIn(
+            "surface with Seen 3 or more (a repeat-offender surface) never asks by itself",
+            intro)
+        self.assertIn("a passing lean fix goes ahead with `Resolution: lean`", intro)
+
+    def test_root_cause_a1_binds_the_standing_policy_file_for_small_net_growth(self):
+        text = self.read(ROOT_CAUSE)
+        section = self._ask_conditions_section(text)
+        a1 = " ".join(section.split("- **A1:**", 1)[1].split("- **A2:**", 1)[0].split())
+        self.assertIn(
+            "docs/history/questions/answered/2026-12-04-operator-question-frequency-standing-defaults.md",
+            a1)
+        self.assertIn("small priced net growth", a1)
+        self.assertIn("binds it instead of asking again", a1)
+
 
 if __name__ == "__main__":
     unittest.main()

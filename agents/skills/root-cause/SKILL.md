@@ -3,21 +3,20 @@ name: root-cause
 description: >
   Find the cause of a recurring or self-made problem before a fix is framed. Use at every framing
   step (backlog capture, investigate, plan authoring, review) and on request. Records the cause
-  check (five answers) and, when a trigger fires, runs the cause pass: history of earlier fixes,
-  a why table with competing branches, a self-made check, options with a delete option, and a
-  backward check. Ends in a lean resolution or an operator question. Trigger phrases: "root
+  check (five answers) and, when a trigger fires, runs the cause pass: fix history, a why table
+  with competing branches, a self-made check, options with a delete option, and a backward check. Ends in a lean resolution or an operator question. Trigger phrases: "root
   cause", "why does this keep happening", "5 whys", "cause check", "symptom or cause".
 ---
 
 # Root Cause
 
-Every step that frames work checks the framing it received. This skill makes the step ask one more
-thing: is this the right problem? A fix at the symptom level leaves the cause, and the same files
-get repaired again and again.
+Every step that frames work checks the framing it received; this skill makes the step ask one more
+thing: is this the right problem? A symptom-level fix leaves the cause, and the same files get
+repaired again and again.
 
 ## Triggers (read this first)
 
-A trigger starts a cause pass. It does not by itself ask the operator. With no trigger, use the
+A trigger starts a cause pass; it does not by itself ask the operator. With no trigger, use the
 short path below and stop reading.
 
 - **T1 recurrence:** Seen is 3 or more for any surface.
@@ -27,7 +26,7 @@ short path below and stop reading.
 
 T1 is computed. T2 to T4 are declared by the author and challenged by the reviewers.
 
-- **Surface:** a repo path that the work changes or that the defect lives in. For a plan: the
+- **Surface:** a repo path the work changes or the defect lives in. For a plan: the
   `Surface:` header plus every path in the tasks' `Files:` lines. For a backlog row: its `where:`
   path.
 - **Seen:** the number of backlog rows and plans added under `docs/history/backlog/` or
@@ -40,16 +39,15 @@ T1 is computed. T2 to T4 are declared by the author and challenged by the review
   ```
 
   When `scripts/cause_check.py` is absent, use the copy under `~/.ai-playbook/scripts/`. The
-  command prints `seen: N` (the largest number over the given surfaces) and the matching items.
-  Exit 3 means the history is not complete (shallow clone) or git failed: report it, do not guess.
+  command prints `seen: N` (the largest number over the given surfaces) plus the matching items.
+  Exit 3 means the history is incomplete (shallow clone) or git failed: report it, do not guess.
 - **Level:** the link of the why chain that the fix touches: `symptom`, `mechanism`, or `cause`.
 - **Machinery:** a gate, check, validator, receipt, seal, pin, ledger, or duty sentence.
 
 ## Short path and the cause check (no trigger)
 
 Record only the five answers of the cause check, in 10 lines or fewer. Add nothing else: a backlog
-row or an investigate entry has no `Triggers:` or `Resolution:` line (those belong to a plan
-header). A plan in Gate scope still carries its header lines (see Plan header lines) and adds no
+row or an investigate entry has no `Triggers:` or `Resolution:` line (plan-header material). A plan in Gate scope still carries its header lines (see Plan header lines) and adds no
 why table. The five answers:
 
 1. **Seen:** the number from the command above.
@@ -61,8 +59,8 @@ why table. The five answers:
 5. **Delete option:** what breaks if the mechanism is removed instead of hardened?
 
 A single code defect with no trigger uses `systematic-debugging` alone. A backlog row records Seen,
-Level and the Why chain (`seen:` and `level:` in its front matter, "Why it keeps happening" in its
-body); the investigate entry and the plan header carry the answers too.
+Level and the Why chain (`seen:` and `level:` front matter, "Why it keeps happening" body); the
+investigate entry and the plan header carry the answers too.
 
 Everything below applies only when a trigger fired, or when the plan header lines are needed.
 
@@ -75,8 +73,8 @@ carries a `Triggers:` line. Older plans without the line are grandfathered.
 
 - `Surface:` the surface paths, separated by commas.
 - `Fix level:` the Level of the chosen fix.
-- `Triggers: T1 <yes|no>, T2 <yes|no>, T3 <yes|no>, T4 <yes|no>`. All four are required, and `yes`
-  or `no` is the first token of each. The line records the values after the cause pass.
+- `Triggers: T1 <yes|no>, T2 <yes|no>, T3 <yes|no>, T4 <yes|no>`. All four are required; `yes` or
+  `no` is each value's first token. The line records the values after the cause pass.
 - `Resolution: lean` or `Resolution: operator`.
   - `lean` also needs `Cause evidence: <path:line or commit>` and
     `Lean claim: no machinery; harness non-test lines <= 0`. With no fired trigger, the value of
@@ -91,17 +89,16 @@ Run the six steps in order. The output fits on one page.
 
 1. **Frame.** State the expected behavior, the observed behavior, and the surfaces.
 2. **History.** Run `seen`. List the earlier fixes on each surface (from `git log` and the matched
-   rows and plans). For each fix, say why it did not hold.
+   rows and plans); for each fix, say why it did not hold.
 3. **Why table.** One row per link, with its evidence and a mark: `observed` (seen in a file, log,
    or commit, cited as `path:line` or a commit) or `inferred` (concluded from observed facts). A
    link that rests only on inferred facts is low confidence.
-   - Make at least two branches. For each branch, write the observation that would disprove it,
-     check that observation, and drop the branch it disproves.
-   - A branch stops at the earliest point where behavior differs from what was expected, and at a
-     cause the repository can change.
+   - Make at least two branches; for each, write the observation that would disprove it, check
+     it, and drop the branch it disproves.
+   - A branch stops where behavior first differs from what was expected, and at a cause the
+     repository can change.
    - There is no fixed count of five. At most 8 rows.
    - "The agent forgot" and "human error" are never a stop. Ask what made the error possible.
-   - For a single code defect, the backward trace in `systematic-debugging` supplies the rows.
    - Name a root-cause family (A to H, see `generalize`) when one fits.
 4. **Self-made check.** Did the harness build the failing thing? Does the fix add more of it?
 5. **Options.** At least two. One of them deletes the mechanism. Give the Level of each. An option
@@ -121,17 +118,20 @@ If an unattended run cannot finish within one page, treat the item as ask condit
 ## Ask conditions
 
 A lean option that fixes the cause goes ahead with `Resolution: lean`. The review panel checks the
-cause claim. The landing lean check (`cause_check.py lean-check`) checks the lean claim against the
-real diff. The agent asks the operator only when a genuine uncertainty or an operator-only decision
-stands, meaning one of A1-A5 or the framing uncertainties below holds:
+cause claim; the landing lean check (`cause_check.py lean-check`) checks it against the real diff. A surface with Seen 3 or more (a repeat-offender surface) never asks by itself; a
+passing lean fix goes ahead with `Resolution: lean`. The agent asks the operator only when a
+genuine uncertainty or an operator-only decision stands: one of A1-A5 or the framing uncertainties
+below:
 
 - **A1:** no lean option fixes the cause (the fix must add machinery or grow the harness). For a
   Gate-scope plan, `T2 yes` always uses `Resolution: operator` backed by an answered question file
   under `docs/history/questions/` whose `for:` lists the plan (a consumer-project incident supports
-  admission under `AGENTS.md` or inside the question file, never bypassing `plan_readiness.py`);
-  when the operator's ask or a standing answered file already settles the decision, bind that
-  answered file instead of asking again.
-- **A2:** the cause pass found no cause with evidence, or its output did not fit one page. The
+  admission under `AGENTS.md` or in the question file, never bypassing `plan_readiness.py`);
+  for small priced net growth (every admission test passes), the standing policy file
+  `docs/history/questions/answered/2026-12-04-operator-question-frequency-standing-defaults.md`
+  settles the ask, and A1 binds it instead of asking again; when the operator's ask or another
+  standing answered file settles the decision, bind that file instead of asking again.
+- **A2:** the cause pass found no cause with evidence, or its output did not fit one page; the
   question file's `## What I tried` names which.
 - **A3:** the cause fix crosses the scope bound: it changes behavior that other projects see, or it
   deletes something that an answered question file or a consumer incident put in place.
@@ -145,8 +145,8 @@ Framing uncertainties (outside A1-A5):
 - an irreversible or outward-facing step has no standing authorization;
 - two authority surfaces (facts, lessons, answered questions) disagree on what to do.
 
-Do not ask when the operator's ask already authorizes the work, when a conventional default exists,
-or when the repository (files, history, facts) answers it (witness:
+Do not ask when the operator's ask already authorizes the work, a conventional default exists,
+or the repository (files, history, facts) answers it (witness:
 `docs/history/questions/answered/2026-12-01-weekly-upstream-skill-check.md`). So the agent may remove
 machinery on its own, and asks before adding unapproved machinery.
 
@@ -176,17 +176,16 @@ with other work.
   a plan-lane entry with a lean resolution, or a question file and a skip reported as
   `needs-operator: <question file>`.
 - **plans:** Phase 1 runs the problem framing (the cause check, and the cause pass on a trigger)
-  before its scope-extension gate, and the Step 1.4 block records the result. A lean cause fix is
-  plan scope.
-- **answer:** the answer skill is the consumer of the intake side this skill provides; when a
-  question file exists, the presentation, the answer recording, the adjudication routing,
-  and the disposal are owned by `agents/skills/answer/SKILL.md`; this skill keeps the Question
-  standard, the recurrence rule, and the mechanical checks.
+  before its scope-extension gate; Step 1.4 records the result. A lean cause fix is plan scope.
+- **answer:** the answer skill owns the answer side: when a question file exists, the
+  presentation, the answer recording, the adjudication routing, and the disposal are owned by
+  `agents/skills/answer/SKILL.md`; this skill keeps the Question standard, the recurrence rule,
+  and the mechanical checks.
 - **review-plan:** Step 1 reads the cause inputs for the workers, a fired trigger with no accepted lean
   resolution and no answered operator decision is a readiness blocker, and a dispute of the cause or
   the lean claim that survives the fold is A4.
-- **review-agents:** the architecture lens carries the pattern `architecture#symptom-vs-cause`, which
-  owns the questions a reviewer asks.
+- **review-agents:** the architecture lens carries `architecture#symptom-vs-cause`, which owns a
+  reviewer's questions.
 - **doing-code-review:** when the diff closes a backlog row or executes a plan, the
   design-simplicity worker gets the same inputs and applies that pattern.
 - **maintenance:** the survey removes held work (`cause_check.py held`, and plans whose readiness run
@@ -194,18 +193,17 @@ with other work.
   from the filtered sets; a child that ends on a question file or a `needs-operator:` refusal records
   `failed` with `outcome_reason` `needs-operator` and earns no failure or progress credit. The
   authoring prompt never accepts an ask condition by default: it writes the question file, lands it
-  on its own branch, and ends the run with no plan.
-- **session-rem:** a recurring pattern first seen in a session digest enters a cause pass as history evidence; its Seen count still comes from `scripts/cause_check.py seen`, never from a digest's own counts.
+  on its own branch, and ends with no plan.
+- **session-rem:** a pattern first seen in a session digest enters a cause pass as history evidence; its Seen count comes from `scripts/cause_check.py seen`, never from digest counts.
 
 ## Sources
 
-The method follows known root-cause practice, and it takes these ideas from public skills. No text
-is copied from them.
+The method follows known root-cause practice; the ideas below come from public skills. No text is
+copied from them.
 
-- The structured-root-cause-research skill by meiiie (MIT): the observed and inferred evidence marks,
-  competing branches that each have a disproving observation, and the stop at the first
-  divergence.
-- The 5-whys skill from the awesome-skills collection (MIT): the why table with evidence on every link, and the stop conditions.
+- The structured-root-cause-research skill by meiiie (MIT): observed and inferred evidence marks,
+  competing branches each with a disproving observation, and the stop at the first divergence.
+- The 5-whys skill (awesome-skills, MIT): the why table with evidence on every link, and the stop conditions.
 - The case against a single 5 Whys chain: BMJ Quality and Safety (2016), "The problem with
   '5 whys'"; and "The infinite hows" (O'Reilly).
 

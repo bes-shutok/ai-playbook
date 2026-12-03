@@ -36,10 +36,11 @@ default_subagent_model = "<user-selected-model>"
 
 The configuration is the policy source. The hook checks each explicit worker
 launch request against it. The installed hook and this versioned source are
-program copies; their bytes must match. The read-only alignment probe checks
-the active registration, the installed target, source-byte equality, and the
-selected model in the effective config before execute-plan mutates Codex run
-claims or handoff intents. Follow the active-run precautions in the
+program copies; their bytes must match. The standalone, read-only alignment
+probe checks the active registration, installed target, source-byte equality,
+and selected model in the effective config. Execute-plan does not run this
+probe; run it manually during setup and before a workflow that depends on
+worker launches. Follow the active-run precautions in the
 [execute-plan runtime contract](../../skills/execute-plan/runtime-contract.md)
 before changing host policy files.
 
@@ -50,12 +51,44 @@ this file. Register it for `UserPromptSubmit` and the catch-all `PreToolUse`
 entry in `~/.codex/hooks.json`. The catch-all entry lets the guard inspect
 worker-launch arguments before the launch is executed.
 
-Run the read-only alignment probe from a terminal outside a blocked Codex
-session:
+Set `REPO_ROOT` to the absolute path of this checkout. Run the read-only
+alignment probe from a terminal outside a blocked Codex session, with the
+current directory set to the working directory used by the registered hook
+(the working directory of the Codex session the hook serves; for the default
+config path and an absolute registered command the directory does not matter
+and this requirement binds only relative inputs):
 
 ```bash
-python3 scripts/codex_model_guard_probe.py
+HOOK_CONFIG_LITERAL="${CODEX_CONFIG:-$HOME/.codex/config.toml}"
+test -f "$HOOK_CONFIG_LITERAL" && test -r "$HOOK_CONFIG_LITERAL"
+HOOK_CONFIG_ABS="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$HOOK_CONFIG_LITERAL")"
+
+python3 "$REPO_ROOT/scripts/codex_model_guard_probe.py" \
+  --registration "$HOME/.codex/hooks.json" \
+  --source "$REPO_ROOT/agents/hooks/codex-model-guard/require-luna.py" \
+  --config "$HOOK_CONFIG_ABS"
 ```
+
+Run this probe after configuring the selected worker model and before any
+workflow that requires worker launches. Run it from the hook's working
+directory so relative registration and config paths resolve as they do for the
+hook. Check the hook's effective config: use its nonempty `CODEX_CONFIG`
+literally (the hook does not expand `~`), resolving a relative path from the
+hook's working directory, or use `~/.codex/config.toml` when `CODEX_CONFIG` is
+unset or empty. From that directory, confirm the literal config path is a
+readable regular file before canonicalizing it. Set `HOOK_CONFIG_ABS` to its
+canonical absolute path. Always pass `--config`; without it the probe resolves
+a nonempty `CODEX_CONFIG` differently from the hook (it expands `~`). Run the probe with `--config "$HOOK_CONFIG_ABS"`,
+then confirm the result reports the same canonical `config_path`, the expected
+registered `hook_path`, and `status: ok`. The probe reports `hook_path` only
+when all checks pass. On any failure, inspect `~/.codex/hooks.json` directly
+and identify the active `PreToolUse` command whose matcher applies to `Agent`;
+do not infer the registered target from a failed probe result. Check that the
+literal registered target is a readable regular file from the hook's working
+directory before canonicalizing it. If the hook's config path is unknown,
+the path checks fail, or the probe does not return `ok`, do not start a
+workflow that requires worker launches. The probe does not select a model or
+change host configuration.
 
 An `ok` result means the registration resolves to one installed guard, the
 installed bytes match this source, and the selected config value is readable.
@@ -65,12 +98,27 @@ the active target named by `~/.codex/hooks.json` and refresh that installed
 file from this versioned source:
 
 ```bash
-cp agents/hooks/codex-model-guard/require-luna.py <installed-guard-path-from-registration>
-python3 scripts/codex_model_guard_probe.py
+INSTALLED_GUARD_LITERAL="<literal registered target confirmed in ~/.codex/hooks.json>"
+test -f "$INSTALLED_GUARD_LITERAL" && test -r "$INSTALLED_GUARD_LITERAL"
+INSTALLED_GUARD_PATH="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$INSTALLED_GUARD_LITERAL")"
+cp "$REPO_ROOT/agents/hooks/codex-model-guard/require-luna.py" "$INSTALLED_GUARD_PATH"
+python3 "$REPO_ROOT/scripts/codex_model_guard_probe.py" \
+  --registration "$HOME/.codex/hooks.json" \
+  --source "$REPO_ROOT/agents/hooks/codex-model-guard/require-luna.py" \
+  --config "$HOOK_CONFIG_ABS"
 ```
 
+Before copying, inspect the active registration and confirm the literal target
+is the intended installed guard. Do not use `hook_path` from a failed probe;
+failure results do not include it. After copying, re-derive and check the
+effective config path, then run the probe from the hook's working directory
+with absolute repository paths and verify
+`hook_path`, `config_path`, and `status: ok` again.
+
 For registration or config failures, correct the active hook registration or
-`agents.default_subagent_model` in the effective config, then rerun the probe.
+`agents.default_subagent_model` in the effective config, then re-derive the
+effective config path and rerun the probe from the hook's working directory.
+Verify `hook_path`, `config_path`, and `status: ok` again.
 The probe never writes host files. Do not edit the guard to bypass its check or
 ask a blocked agent to repair its own hook. Before changing host hook or config
 files, follow the active-run precautions in the execute-plan runtime contract.

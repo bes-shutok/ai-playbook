@@ -225,24 +225,42 @@ def _append_injection(state_path: Path, number: int, ts: float) -> None:
         return
 
 
-def _load_corpus_text(path: Path | None) -> str:
-    """Read a corpus file as text, returning "" if absent/unreadable. The
-    corpus is READ-ONLY (this function never writes; see ``#corpus_readonly``).
-    """
-    if path is None or not path.is_file():
-        return ""
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-
-
-def _select_rank_concat(
+def _load_family_lessons(
+    corpus_path: Path | None,
     family: str,
-    prompt: str,
-    corpus_text: str,
 ) -> list[lessons_corpus.Lesson]:
-    """Return ALL family-matched lessons RANKED (title-phrase-match first via
+    """Load one corpus's lessons for ``family`` through ``lessons_corpus.load_family``.
+
+    The corpus is READ-ONLY (never writes; see ``#corpus_readonly``).
+
+    F3 error-class separation (zero free-text matching on error strings):
+    - ``LessonsCorpusNotFoundError``: optional corpus absent (cold start) -> [].
+    - ``LessonsFamilyEmptyError``: healthy corpus has no lessons in ``family`` -> [].
+    - ``OSError``: unreadable file -> [] (preserves read-only best-effort).
+    - Any other ``LessonsCorpusError`` (malformed index, mixed layout, missing
+      indexed shard, duplicate across shards, invalid family key): genuine
+      corruption or caller bug -> propagates loudly out of ``_consult`` so
+      ``main`` logs ``keying=error`` instead of misreporting
+      ``suppress-empty-corpus``.
+    """
+    if corpus_path is None:
+        return []
+    try:
+        return lessons_corpus.load_family(corpus_path, family)
+    except (
+        lessons_corpus.LessonsCorpusNotFoundError,
+        lessons_corpus.LessonsFamilyEmptyError,
+    ):
+        return []
+    except OSError:
+        return []
+
+
+def _rank_lessons(
+    family: str,
+    lessons: list[lessons_corpus.Lesson],
+) -> list[lessons_corpus.Lesson]:
+    """Rank family-matched lessons (title-phrase-match first via
     ``phrase_present``, then lowest number). The caller concatenates, budgets,
     and de-dups the returned list.
 
@@ -251,12 +269,6 @@ def _select_rank_concat(
     meaningful (``#budget_rank_priority``): the title-matched lesson survives
     even when it is the longest body.
     """
-    prompt_lower = prompt.lower()
-    matched: list[lessons_corpus.Lesson] = []
-    for lesson in lessons_corpus.iter_lessons(corpus_text):
-        if family in lesson.tags:
-            matched.append(lesson)
-
     def title_phrased(lesson: lessons_corpus.Lesson) -> bool:
         title_lower = lesson.title.lower()
         for phrase in lessons_classify.PROMPT_INTENT_VOCAB.get(family, []):
@@ -266,8 +278,7 @@ def _select_rank_concat(
 
     # Sort: title-phrase-matched first (True sorts after False, so negate),
     # then lowest number.
-    matched.sort(key=lambda L: (not title_phrased(L), L.number))
-    return matched
+    return sorted(lessons, key=lambda L: (not title_phrased(L), L.number))
 
 
 #: Regex matching a family tag line ``**Principle:** Family <X> (...)``. The
@@ -355,13 +366,16 @@ def _consult(
     })
 
     # Step 3: resolve corpora (user-level via facts_paths; project-level cwd-
-    # relative). Read both, concatenate the text so iter_lessons sees the union.
+    # relative). Family reads go through lessons_corpus.load_family (both-layout
+    # tolerance: sharded family shards or legacy single-file fallback).
     user_corpus = facts_paths.user_corpus_path(start_dir)
     project_corpus = start_dir / PROJECT_CORPUS_REL
-    corpus_text = _load_corpus_text(user_corpus) + "\n\n" + _load_corpus_text(project_corpus)
+    matched = _load_family_lessons(user_corpus, family) + _load_family_lessons(
+        project_corpus, family
+    )
 
-    # Select + rank ALL family-matched lessons from the union corpus.
-    ranked = _select_rank_concat(family, prompt, corpus_text)
+    # Rank ALL family-matched lessons from the union corpus.
+    ranked = _rank_lessons(family, matched)
 
     # Step 4 + 5: de-dup. project is derived by CALLING the resolver (single
     # shared function object with skill_gate.py). session is SANITIZED.
@@ -1485,6 +1499,231 @@ def selftest() -> int:
                 adapter_idx.strip().split("\n") == expected_lines,
                 f"adapter={adapter_idx.strip()!r} expected={expected_lines!r}",
             )
+
+        # Sharded project corpus + user corpus: cursor.sh reads the slim index
+        # file ONLY for the sharded project corpus (no shard bodies needed!) and
+        # keeps iter_lessons for the user corpus.
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            proj_root = td_path / "docs" / "maintenance"
+            (proj_root / "lessons").mkdir(parents=True)
+            # Index-only (zero shard files on disk) proves cursor.sh reads the
+            # index file rather than opening shards after the flip!
+            (proj_root / "development_lessons.md").write_text(
+                "# Sharded index\n\n"
+                "#12: Later G in part 2 (family-g2.md)\n"
+                "#4: Earlier G in part 1 (family-g1.md)\n"
+                "#8: Project B (family-b.md)\n"
+                "#15: Unclassified item (family-unclassified.md)\n",
+                encoding="utf-8",
+            )
+            # User corpus carries an even lower B (#2) and an A (#6).
+            shared_dir = td_path / "shared"
+            shared_dir.mkdir()
+            (shared_dir / "development_lessons.md").write_text(
+                "## 6. User A\n**Principle:** Family A (user)\nbody\n"
+                "## 2. User B\n**Principle:** Family B (user)\nbody\n",
+                encoding="utf-8",
+            )
+            (td_path / ".ai-playbook").mkdir()
+            (td_path / ".ai-playbook" / "facts.md").write_text(
+                f"| `shared_docs_dir` | `{shared_dir}` |\n", encoding="utf-8"
+            )
+            scripts_src = Path(__file__).resolve().parent
+            scripts_link_dir = td_path / ".ai-playbook" / "scripts"
+            scripts_link_dir.mkdir(parents=True)
+            for name in ("lessons_recall.py", "session_channel.py",
+                         "facts_paths.py", "lessons_classify.py",
+                         "lessons_corpus.py"):
+                target = scripts_src / name
+                if target.is_file():
+                    os.symlink(str(target), str(scripts_link_dir / name))
+            with isolated_home(td_path):
+                import subprocess as _sp_cs
+                proc_s = _sp_cs.run(
+                    ["bash", str(cursor_adapter)],
+                    input=b"{}",
+                    capture_output=True,
+                    cwd=str(td_path),
+                )
+            idx_s = ""
+            raw_s = proc_s.stdout.decode("utf-8", errors="replace")
+            if raw_s.strip():
+                idx_s = json.loads(raw_s).get("additionalContext", "")
+            expected_sharded = [
+                "Family A: #6 User A",
+                "Family B: #2 User B",
+                "Family G: #4 Earlier G in part 1",
+            ]
+            check(
+                "cursor_adapter_sharded: exit 0 and lowest-number menu merges user iter_lessons + project index-only",
+                proc_s.returncode == 0 and idx_s.strip().split("\n") == expected_sharded,
+                f"rc={proc_s.returncode} got={idx_s.strip().split()!r} expected={expected_sharded!r}",
+            )
+
+            # Corrupt sharded project index: logs keying=error to hooks.log,
+            # keeps exit 0, and preserves the healthy user-corpus menu!
+            (proj_root / "development_lessons.md").write_text(
+                "#9: Malformed index line with no shard paren\n", encoding="utf-8"
+            )
+            with isolated_home(td_path):
+                proc_bad = _sp_cs.run(
+                    ["bash", str(cursor_adapter)],
+                    input=b"{}",
+                    capture_output=True,
+                    cwd=str(td_path),
+                )
+            idx_bad = ""
+            raw_bad = proc_bad.stdout.decode("utf-8", errors="replace")
+            if raw_bad.strip():
+                idx_bad = json.loads(raw_bad).get("additionalContext", "")
+            log_file = td_path / ".ai-playbook" / "logs" / "hooks.log"
+            err_rows = []
+            if log_file.is_file():
+                for ln in log_file.read_text(encoding="utf-8").splitlines():
+                    if ln.strip():
+                        try:
+                            obj = json.loads(ln)
+                        except ValueError:
+                            continue
+                        if obj.get("keying") == "error" and obj.get("source") == "cursor":
+                            err_rows.append(obj)
+            check(
+                "cursor_adapter_corrupt_project: exit 0, logs keying=error, preserves user menu",
+                proc_bad.returncode == 0
+                and len(err_rows) == 1
+                and idx_bad.strip().split("\n") == ["Family A: #6 User A", "Family B: #2 User B"],
+                f"rc={proc_bad.returncode} err_rows={err_rows!r} idx={idx_bad!r}",
+            )
+
+    # ------------------------------------------------------------------ #
+    # sharded_load_family_and_f3_errors: project corpus in sharded layout
+    # recalls via load_family (incl. numeric sub-shards), treats benign empty
+    # family as suppress-empty-corpus, and surfaces corruption loudly (F3).
+    # ------------------------------------------------------------------ #
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        proj_root = td_path / "docs" / "maintenance"
+        ldir = proj_root / "lessons"
+        ldir.mkdir(parents=True)
+        (proj_root / "development_lessons.md").write_text(
+            "# Index\n\n"
+            "#10: Plain G in part 1 (family-g1.md)\n"
+            "#20: Report dropped rows in part 2 (family-g2.md)\n"
+            "#30: Unrelated A (family-a.md)\n",
+            encoding="utf-8",
+        )
+        (ldir / "family-g1.md").write_text(
+            "## 10. Plain G in part 1\n**Principle:** Family G (p1)\nbody p1\n",
+            encoding="utf-8",
+        )
+        (ldir / "family-g2.md").write_text(
+            "## 20. Report dropped rows in part 2\n**Principle:** Family G (p2)\nbody p2\n",
+            encoding="utf-8",
+        )
+        (ldir / "family-a.md").write_text(
+            "## 30. Unrelated A\n**Principle:** Family A (a)\nbody a\n",
+            encoding="utf-8",
+        )
+        state_dir = td_path / "state"
+        out_sharded = run_core(
+            "the report dropped a row",
+            start_dir=td_path,
+            state_dir=state_dir,
+            no_dedup=True,
+        )
+        check(
+            "sharded_recall: recalls both G sub-shards and ranks title-matched #20 first",
+            "Lesson #20" in out_sharded
+            and "Lesson #10" in out_sharded
+            and "Lesson #30" not in out_sharded
+            and out_sharded.index("Lesson #20") < out_sharded.index("Lesson #10"),
+            repr(out_sharded[:200]),
+        )
+
+    # F3 benign empty family in healthy sharded corpus -> suppress-empty-corpus, no error.
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        proj_root = td_path / "docs" / "maintenance"
+        ldir = proj_root / "lessons"
+        ldir.mkdir(parents=True)
+        (proj_root / "development_lessons.md").write_text(
+            "# Index\n\n#30: Only A (family-a.md)\n", encoding="utf-8"
+        )
+        (ldir / "family-a.md").write_text(
+            "## 30. Only A\n**Principle:** Family A (a)\nbody a\n", encoding="utf-8"
+        )
+        state_dir = td_path / "state"
+        out_empty_fam = run_core(
+            "the report dropped a row",
+            start_dir=td_path,
+            state_dir=state_dir,
+            no_dedup=True,
+        )
+        log_path = td_path / ".ai-playbook" / "logs" / "hooks.log"
+        rows = [
+            json.loads(ln)
+            for ln in log_path.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ] if log_path.is_file() else []
+        check(
+            "sharded_empty_family_benign: empty output, suppress-empty-corpus, no keying=error",
+            out_empty_fam == ""
+            and any(r.get("outcome") == RECALL_OUTCOME_SUPPRESS_EMPTY_CORPUS for r in rows)
+            and not any(r.get("keying") == "error" for r in rows),
+            str(rows),
+        )
+
+    # F3 corrupt sharded corpus -> _consult raises loudly; main fails open logging keying=error.
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        proj_root = td_path / "docs" / "maintenance"
+        ldir = proj_root / "lessons"
+        ldir.mkdir(parents=True)
+        (proj_root / "development_lessons.md").write_text(
+            "#1: Missing indexed shard (family-g.md)\n", encoding="utf-8"
+        )
+        state_dir = td_path / "state"
+        raised_exc = None
+        try:
+            run_core(
+                "the report dropped a row",
+                start_dir=td_path,
+                state_dir=state_dir,
+                no_dedup=True,
+            )
+        except lessons_corpus.LessonsCorpusError as exc:
+            raised_exc = exc
+        check(
+            "sharded_corrupt_corpus: _consult raises LessonsShardError (not swallowed as empty)",
+            type(raised_exc) is lessons_corpus.LessonsShardError,
+            repr(raised_exc),
+        )
+        # main() still fails open (exit 0) and logs keying=error (NOT suppress-empty-corpus).
+        orig_cwd = os.getcwd()
+        os.chdir(str(td_path))
+        try:
+            with isolated_home(td_path):
+                rc_corrupt = main([
+                    "--prompt", "the report dropped a row",
+                    "--state-dir", str(state_dir),
+                    "--no-dedup",
+                ])
+        finally:
+            os.chdir(orig_cwd)
+        log_path = td_path / ".ai-playbook" / "logs" / "hooks.log"
+        rows_c = [
+            json.loads(ln)
+            for ln in log_path.read_text(encoding="utf-8").splitlines()
+            if ln.strip()
+        ] if log_path.is_file() else []
+        check(
+            "sharded_corrupt_corpus: main exits 0 and logs keying=error (no suppress-empty-corpus)",
+            rc_corrupt == 0
+            and any(r.get("keying") == "error" for r in rows_c)
+            and not any(r.get("outcome") == RECALL_OUTCOME_SUPPRESS_EMPTY_CORPUS for r in rows_c),
+            f"rc={rc_corrupt} rows={rows_c!r}",
+        )
 
     # ------------------------------------------------------------------ #
     # dedup_state_writer_refuses_symlink_leaf (r1-M2): _append_injection

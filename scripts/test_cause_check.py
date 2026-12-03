@@ -243,6 +243,8 @@ class AnsweredAndHeldTests(TempRepoCase):
         self.assertEqual(outcome(proc), "OUTCOME: pass")
 
 
+QUESTION_LINE = "# Question: Should agents ask before they add a new rule?"
+
 GOOD = """---
 asked: 2026-11-22
 for:
@@ -251,6 +253,11 @@ answer: ""
 ---
 # Question: Should agents ask before they add a new rule?
 
+## Words used
+
+- **`done` skill**: the workflow file that closes a work session.
+- **T1**: the rule that fires when a file was named three times in 60 days.
+
 ## Options
 
 1. **Yes (recommended).** Agents ask first. Cost: some work waits.
@@ -258,7 +265,7 @@ answer: ""
 
 ## What happened
 
-- On 2026-11-22 the `done` skill grew again (see rule T1 below).
+- On 2026-11-22 the `done` skill grew again (see rule T1 above).
 
 ## Why it matters
 
@@ -272,11 +279,6 @@ I looked for a lean option and found none.
 
 - Option 1: the agent writes a question.
 - Option 2: the agent adds the rule.
-
-## Words used
-
-- **`done` skill**: the workflow file that closes a work session.
-- **T1**: the rule that fires when a file was named three times in 60 days.
 """
 
 GOOD_NEW = GOOD.replace(
@@ -297,6 +299,62 @@ class LintQuestionTests(TempRepoCase):
         self.assertIn(needle, proc.stdout)
         self.assertEqual(outcome(proc), "OUTCOME: fail")
 
+    def test_backticked_term_inside_words_used_does_not_self_flag(self):
+        text = GOOD.replace(
+            "- **T1**: the rule that fires when a file was named three times in 60 days.",
+            "- **T1**: the rule in `scripts/t1_rule.md` that fires when a file was named three times in 60 days.",
+        )
+        proc = self.lint(text)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_legacy_words_used_last_shape_fails(self):
+        lines = GOOD.splitlines()
+        wu = lines.index("## Words used")
+        end = lines.index("## Options")
+        block = lines[wu:end]
+        legacy = "\n".join(lines[:wu] + lines[end:]).rstrip("\n") + "\n" + "\n".join(block) + "\n"
+        self.assert_fails(legacy, "out of order")
+
+    def test_term_after_fenced_sample_containing_words_used_heading_is_flagged(self):
+        fenced_examples = (
+            "## Examples\n\n```\n# Question: sample?\n## Words used\n- **Sample**: an entry.\n```\n\n"
+            "- Option 1: the agent writes a question.\n- Option 2: the agent adds the rule.\n\n"
+            "After the sample the `scripts/x.py` tool runs.\n"
+        )
+        text = GOOD.replace(
+            "## Examples\n\n- Option 1: the agent writes a question.\n- Option 2: the agent adds the rule.\n",
+            fenced_examples,
+        )
+        self.assert_fails(text, "scripts/x.py")
+
+    def test_fenced_block_inside_words_used_keeps_later_terms_reportable(self):
+        dictionary_fence = (
+            "## Words used\n\n- **`done` skill**: the workflow file that closes a work session.\n\n"
+            "```\n## A sample heading\nthe `scripts/fence_only.py` tool\n```\n\n"
+            "- **T1**: the rule in `scripts/t1_rule.md` that fires when a file was named three times in 60 days.\n"
+        )
+        text = GOOD.replace(
+            "## Words used\n\n- **`done` skill**: the workflow file that closes a work session.\n"
+            "- **T1**: the rule that fires when a file was named three times in 60 days.\n",
+            dictionary_fence,
+        )
+        text = text.replace("grew again", "grew in `scripts/x.py`")
+        proc = self.lint(text)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+        self.assertIn("term without a `Words used` entry: scripts/x.py", proc.stdout)
+        self.assertNotIn("scripts/fence_only.py", proc.stdout)
+        self.assertNotIn("scripts/t1_rule.md", proc.stdout)
+
+    def test_empty_words_used_section_flags_body_terms(self):
+        empty = GOOD.replace(
+            "- **`done` skill**: the workflow file that closes a work session.\n"
+            "- **T1**: the rule that fires when a file was named three times in 60 days.\n",
+            "",
+        )
+        self.assert_fails(empty, "T1")
+
     def test_good_example_passes(self):
         proc = self.lint(GOOD)
         self.assertEqual(proc.returncode, 0, proc.stdout)
@@ -312,11 +370,11 @@ class LintQuestionTests(TempRepoCase):
 
     def test_long_question_line_fails(self):
         long_q = "# Question: " + " ".join(["word"] * 26) + "?"
-        self.assert_fails(GOOD.replace(GOOD.splitlines()[6], long_q), "26 words")
+        self.assert_fails(GOOD.replace(QUESTION_LINE, long_q), "26 words")
 
     def test_twenty_five_words_pass(self):
         q = "# Question: " + " ".join(["word"] * 25) + "?"
-        self.assertEqual(self.lint(GOOD.replace(GOOD.splitlines()[6], q)).returncode, 0)
+        self.assertEqual(self.lint(GOOD.replace(QUESTION_LINE, q)).returncode, 0)
 
     def test_one_option_fails(self):
         self.assert_fails(GOOD.replace("2. **No.** Agents add rules freely. Risk: the rule count keeps growing.\n", ""), "1 option")
@@ -329,7 +387,7 @@ class LintQuestionTests(TempRepoCase):
         self.assert_fails(GOOD.replace("grew again", "grew in `scripts/x.py`"), "scripts/x.py")
 
     def test_identifier_without_entry_fails(self):
-        self.assert_fails(GOOD.replace("rule T1 below", "rule T1 and A5 below"), "A5")
+        self.assert_fails(GOOD.replace("rule T1 above", "rule T1 and A5 above"), "A5")
 
     def test_identifier_in_question_line_fails(self):
         self.assert_fails(GOOD.replace("add a new rule?", "add rule T1?"), "question line")

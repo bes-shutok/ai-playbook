@@ -71,6 +71,34 @@ def carrier_liveness_note(at_stamp: str) -> dict:
             "note": "carrier-liveness|status=ok|fire=" + at_stamp}
 
 
+def carrier_exit_note(at_stamp: str, automation_id="automation-exit",
+                      scheduled_at_ms=None, outcome="landed",
+                      detail="exit detail") -> dict:
+    scheduled = str(int(scheduled_at_ms)) if scheduled_at_ms is not None \
+        else "null"
+    return {"at": at_stamp, "note":
+            "carrier-exit|automation_id=%s|scheduled_at=%s|outcome=%s"
+            "|detail=%s" % (automation_id if automation_id is not None
+                            else "null", scheduled, outcome, detail)}
+
+
+def retry_arm_note(at_stamp: str, automation_id="automation-arm",
+                   scheduled_at_ms=None) -> dict:
+    scheduled = str(int(scheduled_at_ms)) if scheduled_at_ms is not None \
+        else "null"
+    return {"at": at_stamp, "note":
+            "carrier-retry-arm|automation_id=%s|scheduled_at=%s"
+            "|disposition=armed|carrier=null|carrier_scheduled_at=null"
+            "|payload_path=null" % (automation_id, scheduled)}
+
+
+def permit_snapshot_note() -> str:
+    """A finalized-permit-shaped note string (a valid `children[].note`)."""
+    return ("child-create-in-progress|claim_runtime=rt-1|claim_session=sess-1|"
+            "claim_started_at=2026-12-04T00:00:00Z|expected_fire_at="
+            "2026-12-04T03:00:00Z|fire_lineage=ordinary")
+
+
 def unrelated_note(at_stamp: str) -> dict:
     return {"at": at_stamp, "note": "unrelated residue record"}
 
@@ -271,6 +299,94 @@ def test_notes_total_over_30_subset_within_cap_exit_0(tmp_path):
     assert final_outcome(proc) == "OUTCOME: pass"
 
 
+def test_carrier_exit_notes_over_cap_exit_1(tmp_path):
+    """[class: REPOSITORY_TEST] A notes array whose carrier-exit subset
+    reaches 31 entries (the newest-30 prefix-scoped cap state-file.md
+    records for the class, beside the carrier-liveness cap): exit 1 naming
+    the carrier-exit cap."""
+    notes = [carrier_exit_note(s, scheduled_at_ms=1793934000000 + i * 60_000)
+             for i, s in enumerate(note_stamps(31))]
+    state = write_fixture(tmp_path, notes=notes)
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 1
+    text = combined(proc)
+    assert "carrier-exit" in text, text
+    assert "30" in text, text
+    assert final_outcome(proc) == "OUTCOME: fail"
+
+
+def test_retry_arm_notes_over_cap_exit_1(tmp_path):
+    """[class: REPOSITORY_TEST] A notes array whose carrier-retry-arm
+    subset reaches 31 entries (the newest-30 prefix-scoped cap
+    state-file.md records for the arming marker class): exit 1 naming the
+    carrier-retry-arm cap."""
+    notes = [retry_arm_note(s, scheduled_at_ms=1793934000000 + i * 60_000)
+             for i, s in enumerate(note_stamps(31))]
+    state = write_fixture(tmp_path, notes=notes)
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 1
+    text = combined(proc)
+    assert "carrier-retry-arm" in text, text
+    assert "30" in text, text
+    assert final_outcome(proc) == "OUTCOME: fail"
+
+
+def test_both_new_prefixes_at_cap_plus_unrelated_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] 30 carrier-exit notes and 30
+    carrier-retry-arm notes (each exactly at its recorded cap) plus 5
+    unrelated entries: exit 0; each cap counts its own prefix subset, not
+    all notes, so a total-counting misread fails this test."""
+    stamps = note_stamps(65)
+    notes = [carrier_exit_note(s, scheduled_at_ms=1793934000000 + i * 60_000)
+             for i, s in enumerate(stamps[:30])]
+    notes += [retry_arm_note(s, scheduled_at_ms=1793934000000 + i * 60_000)
+              for i, s in enumerate(stamps[30:60])]
+    notes += [unrelated_note(s) for s in stamps[60:]]
+    state = write_fixture(tmp_path, notes=notes)
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+def test_child_note_valid_string_and_absent_accepted_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] A children entry whose optional note member
+    carries a valid string (the finalized permit snapshot shape) and a
+    sibling entry with the member absent: exit 0; absent stays valid and a
+    present string takes no finding."""
+    noted = child_entry("child-noted", note_stamps(2)[0])
+    noted["note"] = permit_snapshot_note()
+    bare = child_entry("child-bare", note_stamps(2)[1])
+    state = write_fixture(tmp_path, children=[noted, bare])
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+@pytest.mark.parametrize("bad_note", [42, ["not-a-string"], {"tok": "x"},
+                                      True, None])
+def test_child_note_non_string_rejected_exit_1(tmp_path, bad_note):
+    """[class: REPOSITORY_TEST] A children entry whose note member is
+    present but not a string (number, array, object, boolean, null):
+    exit 1 naming the member, one finding per bad entry shape."""
+    child = child_entry("child-bad-note", note_stamps(1)[0])
+    child["note"] = bad_note
+    state = write_fixture(tmp_path, children=[child])
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 1
+    assert "note member is not a string" in combined(proc), combined(proc)
+    assert final_outcome(proc) == "OUTCOME: fail"
+
+
 def test_notes_entry_type_boolean_named_string_tolerated(tmp_path):
     """[class: REPOSITORY_TEST] A notes entry that is neither object nor
     string (a bare boolean, the witnessed corruption shape): exit 1 naming
@@ -382,6 +498,54 @@ def test_child_entry_missing_required_key_named_exit_1(tmp_path, missing_key):
     assert proc.returncode == 1
     assert missing_key in combined(proc), combined(proc)
     assert final_outcome(proc) == "OUTCOME: fail"
+
+
+def test_child_entry_with_identity_keys_tolerated_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] A children entry carrying the additive
+    runtime_id and session_id members beside the full schema-4 example key
+    set (realistic values from the canonical sources): exit 0 with no
+    finding naming either key; the children shape check tolerates the
+    additive identity members (the tolerance the lean claim binds to the
+    byte-unchanged verifier)."""
+    child = child_entry("child-with-identity", note_stamps(1)[0])
+    child["runtime_id"] = "zcode"
+    child["session_id"] = "session-3f8a21"
+    state = write_fixture(tmp_path, children=[child])
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 0, combined(proc)
+    text = combined(proc)
+    assert "runtime_id" not in text, text
+    assert "session_id" not in text, text
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+def test_child_entry_without_identity_keys_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] A children entry carrying exactly the
+    schema-4 example key set with no runtime_id or session_id member at
+    all: exit 0; absence of the additive identity members is not an error
+    (the tolerance is additive, never a requirement)."""
+    child = child_entry("child-no-identity", note_stamps(1)[0])
+    assert "runtime_id" not in child
+    assert "session_id" not in child
+    state = write_fixture(tmp_path, children=[child])
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+def test_child_identity_keys_not_in_required_key_family():
+    """[class: REPOSITORY_TEST] The verifier's children required-key family
+    (the only per-key presence check the children shape check runs) names
+    neither runtime_id nor session_id: no check requires the additive
+    identity keys, the direct complement of the parametrized missing-key
+    witness above."""
+    required = scheduler_state_verify.SchedulerStateVerify.CHILDREN_REQUIRED_KEYS
+    assert "runtime_id" not in required
+    assert "session_id" not in required
 
 
 @pytest.mark.parametrize(
@@ -580,3 +744,358 @@ def test_class_anchor_scheduler_state_verify_present():
     """[class: REPOSITORY_TEST] The plan's primary class anchor holds: the
     module exposes the `SchedulerStateVerify` behavior owner class."""
     assert hasattr(scheduler_state_verify, "SchedulerStateVerify")
+
+
+# --------------------------------------------------------------------------- #
+# Task 2 witnesses: the closing-record duties' mechanical embodiment. The
+# writers in scripts/maintenance_fire_outcomes.py (landed by Task 1) are the
+# targeted notes[] edit under scheduler_state_write_lock with the drift-retry
+# discipline the duties prescribe, so each witness stubs the state write
+# through that writer against a fixture state file and asserts the landed
+# note's exact content. Every fixture lives under pytest tmp_path; the real
+# scheduler state file is never touched; no automation primitives are used.
+# --------------------------------------------------------------------------- #
+
+import maintenance_fire_outcomes as mfo  # noqa: E402
+
+EXIT_PINNED_FIRE_MS = 1793934000000  # the fire ledger row's scheduled_at
+EXIT_NOW_ISO = "2026-12-04T12:00:00+00:00"
+EXIT_LAND_DETAIL = "landed at recorded tip 1a2b3c4d5e6f"
+EXIT_SECOND_PRODUCT = "landed at recorded tip 7f8e9d0c1b2a"
+EXIT_NOOP_REASON = "empty dispatch queue at close"
+MUTATION_TARGET = "docs/history/plans/plan-mutate.md"
+
+
+def exit_notes(state_path: Path) -> list:
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    return [n for n in state["notes"]
+            if isinstance(n.get("note"), str)
+            and n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+
+
+def exit_fields(state_path: Path) -> list:
+    parsed = [mfo.parse_carrier_exit_note(n["note"])
+              for n in exit_notes(state_path)]
+    assert all(fields is not None for fields in parsed)
+    return parsed
+
+
+def test_closeout_contexts_record_exact_details(tmp_path):
+    """[class: REPOSITORY_TEST] Stubbed state writes for the three closeout
+    contexts (scheduler turn, dispatched child, in-session run) closing in
+    sequence on one shared fixture per polarity: each context lands one
+    carrier-exit note whose detail names the exact recorded tip or product
+    and one whose detail equals the expected reason; distinct closes
+    accumulate (a second unscheduled exit is never suppressed by the first
+    one's key) and a verbatim resubmission of a close reuses its note; any
+    empty or mismatched detail fails."""
+    contexts = {
+        "scheduler-turn": ("automation-turn", EXIT_PINNED_FIRE_MS),
+        "dispatched-child": ("automation-child", EXIT_PINNED_FIRE_MS + 60_000),
+        "in-session-run": (None, None),
+    }
+    landed_path = write_fixture(tmp_path / "landed")
+    for name, (aid, ms) in contexts.items():
+        result = mfo.record_carrier_exit_note(
+            landed_path, aid, ms, "landed", EXIT_LAND_DETAIL, EXIT_NOW_ISO)
+        assert result["status"] == "recorded", (name, result)
+    # a second distinct unscheduled close accumulates beside the first
+    second = mfo.record_carrier_exit_note(
+        landed_path, None, None, "landed", EXIT_SECOND_PRODUCT, EXIT_NOW_ISO)
+    assert second["status"] == "recorded", second
+    # a drift-retry resubmission of the first unscheduled close reuses it
+    repeat = mfo.record_carrier_exit_note(
+        landed_path, None, None, "landed", EXIT_LAND_DETAIL, EXIT_NOW_ISO)
+    assert repeat["status"] == "unchanged", repeat
+    fields = exit_fields(landed_path)
+    assert len(fields) == 4, fields
+    assert sum(1 for f in fields
+               if f["automation_id"] == "automation-turn") == 1
+    assert sum(1 for f in fields
+               if f["automation_id"] == "automation-child") == 1
+    assert all(f["scheduled_at"] == str(EXIT_PINNED_FIRE_MS)
+               for f in fields if f["automation_id"] == "automation-turn")
+    in_session = [f for f in fields if f["automation_id"] == "null"]
+    assert len(in_session) == 2, in_session
+    assert sorted(f["detail"] for f in in_session) == sorted(
+        [EXIT_LAND_DETAIL, EXIT_SECOND_PRODUCT])
+    assert all(f["detail"] == EXIT_LAND_DETAIL
+               for f in fields if f["automation_id"] != "null")
+    for fields_row in fields:
+        assert fields_row["outcome"] == "landed"
+        assert fields_row["detail"], "empty landed detail"
+
+    noop_path = write_fixture(tmp_path / "noop")
+    for name, (aid, ms) in contexts.items():
+        result = mfo.record_carrier_exit_note(
+            noop_path, aid, ms, "no-op", EXIT_NOOP_REASON, EXIT_NOW_ISO)
+        assert result["status"] == "recorded", (name, result)
+    fields = exit_fields(noop_path)
+    assert len(fields) == 3, fields
+    assert sorted(f["automation_id"] for f in fields) == [
+        "automation-child", "automation-turn", "null"]
+    for fields_row in fields:
+        assert fields_row["outcome"] == "no-op"
+        assert fields_row["detail"], "empty no-op detail"
+        assert fields_row["detail"] == EXIT_NOOP_REASON
+
+
+def test_empty_queue_stand_down_quota_pause_exits_one_note_each(tmp_path):
+    """[class: REPOSITORY_TEST] The excluded-class carve-out does not
+    exist: empty-queue, stand-down, and quota-pause exits each record
+    exactly one carrier-exit note with the expected reason, and a repeated
+    close of the same exit class does not duplicate it."""
+    cases = {
+        "empty-queue": ("automation-queue", EXIT_PINNED_FIRE_MS,
+                        "empty-queue stand-down, nothing dispatchable"),
+        "stand-down": ("automation-stand", EXIT_PINNED_FIRE_MS + 60_000,
+                       "covered stand-down, no dispatchable work"),
+        "quota-pause": (None, None, "quota pause before exhaustion"),
+    }
+    for name, (aid, ms, reason) in cases.items():
+        state_path = write_fixture(tmp_path / name)
+        result = mfo.record_carrier_exit_note(
+            state_path, aid, ms, "no-op", reason, EXIT_NOW_ISO)
+        assert result["status"] == "recorded", (name, result)
+        fields = exit_fields(state_path)
+        assert len(fields) == 1, name
+        assert fields[0]["detail"] == reason, name
+        if name == "empty-queue":
+            repeat = mfo.record_carrier_exit_note(
+                state_path, aid, ms, "no-op", reason, EXIT_NOW_ISO)
+            assert repeat["status"] == "unchanged", repeat
+            assert len(exit_fields(state_path)) == 1, name
+
+
+def test_carrier_exit_note_scheduled_at_exact_source_or_null(tmp_path):
+    """[class: REPOSITORY_TEST] A scheduled exit renders the exact source
+    timestamp (here the recorded children[] entry's fire instant, whose
+    epoch-ms form equals the fire ledger row's scheduled_at); a
+    non-scheduled session renders null, never a guessed stamp."""
+    recorded = child_entry("child-src", note_stamps(1)[0])
+    recorded["automation_id"] = "automation-recorded"
+    recorded["fire_at"] = "2026-11-06T03:00:00+00:00"
+    assert mfo._parse_ts_ms(recorded["fire_at"]) == EXIT_PINNED_FIRE_MS
+    state_path = write_fixture(tmp_path, children=[recorded])
+    mfo.record_carrier_exit_note(
+        state_path, recorded["automation_id"], EXIT_PINNED_FIRE_MS,
+        "landed", EXIT_LAND_DETAIL, EXIT_NOW_ISO)
+    fields = exit_fields(state_path)
+    assert len(fields) == 1
+    assert fields[0]["automation_id"] == "automation-recorded"
+    assert fields[0]["scheduled_at"] == str(EXIT_PINNED_FIRE_MS)
+
+    unsched = write_fixture(tmp_path / "unsched")
+    mfo.record_carrier_exit_note(
+        unsched, None, None, "landed", "in-session product landed",
+        EXIT_NOW_ISO)
+    fields = exit_fields(unsched)
+    assert len(fields) == 1
+    assert fields[0]["automation_id"] == "null"
+    assert fields[0]["scheduled_at"] == "null"
+
+
+def test_ledger_provenance_note_uses_recorded_pair(tmp_path):
+    """[class: REPOSITORY_TEST] Session-context identifiers and times
+    disagree with the recorded (automation_id, scheduled_at) pair: the
+    writer receives the pair derived from the fixture's recorded
+    children[] entry (the sanctioned source path), the note carries
+    that recorded pair, the session-context values appear nowhere in
+    the produced state, and null rides only the unscheduled session's
+    note."""
+    context_id = "automation-from-session-context"
+    context_ms = EXIT_PINNED_FIRE_MS + 12345
+    recorded = child_entry("child-prov", note_stamps(1)[0])
+    recorded["automation_id"] = "automation-ledger-row"
+    recorded["fire_at"] = "2026-11-06T03:00:00+00:00"
+    assert mfo._parse_ts_ms(recorded["fire_at"]) == EXIT_PINNED_FIRE_MS
+    # The session-context pair is deliberately never handed to the
+    # writer: the recorded pair derives from the children[] entry per
+    # the ledger-derived attribution duty.
+    state_path = write_fixture(tmp_path, children=[recorded])
+    mfo.record_carrier_exit_note(
+        state_path, recorded["automation_id"],
+        mfo._parse_ts_ms(recorded["fire_at"]), "landed",
+        EXIT_LAND_DETAIL, EXIT_NOW_ISO)
+    fields = exit_fields(state_path)
+    assert len(fields) == 1
+    assert fields[0]["automation_id"] == recorded["automation_id"]
+    assert fields[0]["scheduled_at"] == str(EXIT_PINNED_FIRE_MS)
+    assert fields[0]["scheduled_at"] != "null"
+    whole = state_path.read_text(encoding="utf-8")
+    # Test-premise guards, not a production property: the writer receives
+    # the recorded pair, so a session-context value can only appear in the
+    # produced state through a future edit of this test wiring the
+    # literals into the call.
+    assert context_id not in whole, whole
+    assert str(context_ms) not in whole, whole
+
+    unsched = write_fixture(tmp_path / "unsched")
+    mfo.record_carrier_exit_note(
+        unsched, None, None, "no-op", EXIT_NOOP_REASON, EXIT_NOW_ISO)
+    fields = exit_fields(unsched)
+    assert len(fields) == 1
+    assert fields[0]["scheduled_at"] == "null"
+
+
+def test_mutation_trace_entry_note_preserves_retry_tokens(tmp_path):
+    """[class: REPOSITORY_TEST] Entry-recorded mutation: the finalized
+    child note carries mutation_session=<id> beside the preserved
+    fire_lineage and retry_origin tokens, with the phase token dropped."""
+    origin_key = "automation-origin@%d" % EXIT_PINNED_FIRE_MS
+    permit = child_entry("child-permit", note_stamps(1)[0])
+    permit["target"] = MUTATION_TARGET
+    permit["note"] = mfo.permit_note_text(
+        "runtime-alpha", "sess-child", EXIT_NOW_ISO, "before-create",
+        "2026-11-06T03:00:00+00:00", "retry", retry_origin=origin_key)
+    state_path = write_fixture(tmp_path, children=[permit])
+    result = mfo.finalize_child_success(
+        state_path, MUTATION_TARGET, "automation-new",
+        EXIT_PINNED_FIRE_MS + 3_600_000, "2026-11-06T04:00:00+00:00",
+        now_iso=EXIT_NOW_ISO, mutation_session="sess-mutator-42")
+    assert result["status"] == "finalized", result
+    entry = json.loads(state_path.read_text(encoding="utf-8"))["children"][0]
+    assert "mutation_session=sess-mutator-42" in entry["note"], entry["note"]
+    assert "fire_lineage=retry" in entry["note"], entry["note"]
+    assert "retry_origin=%s" % origin_key in entry["note"], entry["note"]
+    assert "phase=" not in entry["note"], entry["note"]
+
+
+def test_turn_side_mutation_names_session_in_decision_reason(tmp_path):
+    """[class: REPOSITORY_TEST] Turn-side mutation: the mutating session
+    rides the turn's decision_reason through the module's targeted
+    decision_reason write mode, never a new record class."""
+    state_path = write_fixture(tmp_path)
+
+    def mutate(state):
+        mfo._record_lane_reason(
+            state, "execute",
+            "paused stale record: mutation_session=sess-turn-7")
+        return {"status": "recorded", "reason": "turn-mutation-attributed"}
+
+    outcome = mfo._targeted_state_edit(state_path, mutate,
+                                       operation="turn-mutation")
+    assert outcome["status"] == "recorded", outcome
+    decisions = json.loads(
+        state_path.read_text(encoding="utf-8"))["decision_reason"]
+    assert "sess-turn-7" in decisions["execution"], decisions
+
+
+def test_writer_append_prunes_newest_30_and_state_verifies(tmp_path):
+    """[class: REPOSITORY_TEST] The carries' causal tie end to end: a
+    success finalize appending the 31st proven-safe carrier-retry-arm
+    marker prunes to the newest 30 (oldest evicted) and the produced state
+    passes this verifier's cap check (exit 0), so writer-produced state
+    never permanently trips the new cap check."""
+    origin_ms = EXIT_PINNED_FIRE_MS - 60_000
+    now_ms = EXIT_PINNED_FIRE_MS + 25 * 60 * 60 * 1000
+    safe_markers = [
+        {"at": s, "note": mfo.retry_marker_text(
+            "automation-old-%d" % i, EXIT_PINNED_FIRE_MS - (30 - i) * 60_000,
+            "armed", carrier=None, carrier_scheduled_at=None,
+            payload_path=None)}
+        for i, s in enumerate(note_stamps(30))]
+    permit = child_entry("child-permit", note_stamps(1)[0])
+    permit["target"] = MUTATION_TARGET
+    permit["note"] = mfo.permit_note_text(
+        "runtime-alpha", "sess-child", EXIT_NOW_ISO, "before-create",
+        mfo.iso_from_epoch_ms(origin_ms), "retry",
+        retry_origin="automation-origin@%d" % origin_ms)
+    state_path = write_fixture(tmp_path, notes=safe_markers, children=[permit])
+    result = mfo.finalize_child_success(
+        state_path, MUTATION_TARGET, "automation-new",
+        EXIT_PINNED_FIRE_MS + 3_600_000, "2026-11-06T04:00:00+00:00",
+        now_iso=EXIT_NOW_ISO, now_ms=now_ms)
+    assert result["status"] == "finalized", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    armed = [n["note"] for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)]
+    assert len(armed) == 30, len(armed)
+    assert any("automation_id=automation-origin|" in text for text in armed)
+    assert not any("automation_id=automation-old-0|" in text
+                   for text in armed), "oldest marker not evicted"
+    assert any("automation_id=automation-old-29|" in text for text in armed)
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+def test_writer_null_scheduled_exits_prune_by_at_and_verify(tmp_path):
+    """[class: REPOSITORY_TEST] The null-scheduled retention axis end to
+    end: 30 null-scheduled exit notes plus one new stamped note prunes the
+    oldest-by-at null note (the new note survives) and the produced state
+    passes this verifier's cap check (exit 0)."""
+    old_notes = [{"at": "2026-10-01T00:%02d:00+00:00" % i,
+                  "note": mfo.carrier_exit_note_text(
+                      "automation-null-%d" % i, None, "no-op",
+                      "unscheduled exit %d" % i)}
+                 for i in range(30)]
+    state_path = write_fixture(tmp_path, notes=old_notes)
+    result = mfo.record_carrier_exit_note(
+        state_path, "automation-new", EXIT_PINNED_FIRE_MS, "landed",
+        EXIT_LAND_DETAIL, EXIT_NOW_ISO)
+    assert result["status"] == "recorded", result
+    assert result["reason"] == "exit-note-recorded-with-retention-prune"
+    notes = [n["note"] for n in exit_notes(state_path)]
+    assert len(notes) == 30, len(notes)
+    assert any("automation_id=automation-new|" in text for text in notes)
+    assert not any("automation_id=automation-null-0|" in text
+                   for text in notes), "oldest-by-at null note not pruned"
+    assert any("automation_id=automation-null-29|" in text for text in notes)
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+def test_unscheduled_closes_accumulate_and_resubmission_reuses(tmp_path):
+    """[class: REPOSITORY_TEST] The closing writer's exact-note idempotency
+    axis: two distinct unscheduled closes accumulate their own notes (the
+    second close is never suppressed by the first one's key), and a
+    verbatim resubmission (the drift-retry discipline's re-run) of one
+    close reuses its note without duplicating it."""
+    state_path = write_fixture(tmp_path)
+    first = mfo.record_carrier_exit_note(
+        state_path, None, None, "no-op", "quota pause before exhaustion",
+        EXIT_NOW_ISO)
+    assert first["status"] == "recorded", first
+    second = mfo.record_carrier_exit_note(
+        state_path, None, None, "no-op", EXIT_NOOP_REASON, EXIT_NOW_ISO)
+    assert second["status"] == "recorded", second
+    fields = exit_fields(state_path)
+    assert len(fields) == 2, fields
+    assert [f["detail"] for f in fields] == [
+        "quota pause before exhaustion", EXIT_NOOP_REASON]
+    repeat = mfo.record_carrier_exit_note(
+        state_path, None, None, "no-op", "quota pause before exhaustion",
+        EXIT_NOW_ISO)
+    assert repeat["status"] == "unchanged", repeat
+    assert repeat["note"] == first["note"]
+    assert len(exit_fields(state_path)) == 2
+
+
+def test_writer_null_key_closes_prune_by_at_and_verify(tmp_path):
+    """[class: REPOSITORY_TEST] The null-key unscheduled closes end to end:
+    distinct closes accumulate (30 unscheduled closes pre-seeded), so one
+    new unscheduled close prunes the oldest-by-at close (the new close
+    survives) and the produced state passes this verifier's cap check
+    (exit 0)."""
+    old_notes = [{"at": "2026-10-01T00:%02d:00+00:00" % i,
+                  "note": mfo.carrier_exit_note_text(
+                      None, None, "no-op", "unscheduled close %d" % i)}
+                 for i in range(30)]
+    state_path = write_fixture(tmp_path, notes=old_notes)
+    result = mfo.record_carrier_exit_note(
+        state_path, None, None, "landed", EXIT_LAND_DETAIL, EXIT_NOW_ISO)
+    assert result["status"] == "recorded", result
+    assert result["reason"] == "exit-note-recorded-with-retention-prune"
+    notes = [n["note"] for n in exit_notes(state_path)]
+    assert len(notes) == 30, len(notes)
+    assert any(text.endswith("detail=%s" % EXIT_LAND_DETAIL)
+               for text in notes), "newest close not kept"
+    assert not any(text.endswith("detail=unscheduled close 0")
+                   for text in notes), "oldest-by-at close not pruned"
+    assert any(text.endswith("detail=unscheduled close 29")
+               for text in notes)
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"

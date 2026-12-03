@@ -1,11 +1,7 @@
 ---
 asked: 2026-11-28
 for:
-  - docs/history/backlog/2026-11-29-strand-detector-misses-untracked-claim-strands.md
-  - docs/history/plans/2026-11-29-strand-detector-untracked-claim-strands.md
-  - docs/history/backlog/2026-11-29-claim-held-dry-pick-idles-until-parent-cadence.md
-  - docs/history/plans/2026-11-29-claim-held-dry-pick-window-conservation.md
-  - docs/history/plans/2026-12-03-silent-carrier-exits-successor-and-record-gaps.md
+  - docs/history/plans/2026-12-04-retry-claim-execution-recovery.md
 answer: "Indefinite operation approved (2026-11-28, interactive, Option 1): the operator directed that maintenance work indefinitely, until no tasks remain or the five-hour limit, scheduling the continuation right after the limit, while pointing at the overnight idle window; carrier mandates become work-conserving behind explicit operator caps, a wall arms the reset-anchored successor, and silent strand death gains the observer-side detector."
 ---
 # Question: How should carrier mandates spend leftover quota: work-conserving sessions with reset-anchored wall successors, or unit-capped one-shots?

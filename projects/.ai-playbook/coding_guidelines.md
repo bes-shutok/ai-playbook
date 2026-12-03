@@ -159,8 +159,10 @@ When the expected count of items is known (not just "at least one"), use exact e
 
 This catalog is **finalized** by the `generalize audit` (see the `generalize` skill). The
 anchor sets below are the authoritative illustrative subset drawn from the audit; the
-complete per-repo lesson map is greppable in each repo's `development_lessons.md`
-(`grep -nE '^\*\*Principle:\*\* Family X'`), and cross-project lessons live in the
+complete per-repo lesson map is reachable in each repo's `development_lessons.md`
+(`grep -nE '^\*\*Principle:\*\* Family X'` on single-file repos, or directly via
+`docs/maintenance/lessons/family-<key>*.md` behind the `#N` index at
+`development_lessons.md` on sharded repos), and cross-project lessons live in the
 user-level `development_lessons.md` (strict, gated). Shape triggers may be revised by a
 future audit run, but the family set (A to H) is stable.
 
@@ -189,9 +191,11 @@ a whole corpus. The catalog is the family authority; the concrete incident is al
 - G. Data-loss observability: unmatched or dropped records must surface; never silent discard. See #24.
 - H. Verify the real thing, not the abstraction: do not trust names, summaries, or mocks; trace actual data and behavior. See #25.
 
-Inline anchors in each family are an illustrative subset; grep each repo's
-`development_lessons.md` (`grep -nE '^\*\*Principle:\*\* Family X'`) for the full project-tier
-lesson map per family, and the user-level `development_lessons.md` for cross-project lessons.
+Inline anchors in each family are an illustrative subset; read each sharded repo's
+`docs/maintenance/lessons/family-<key>*.md` shards (or grep single-file
+`development_lessons.md` with `grep -nE '^\*\*Principle:\*\* Family X'`) for the full
+project-tier lesson map per family, and the user-level `development_lessons.md` for
+cross-project lessons.
 
 ### Lesson tag format
 
@@ -220,14 +224,17 @@ lesson, in the form:
   zero tags, more than one, or a tag outside `VALID_FAMILIES`; a catalog change that adds a
   family surfaces as a visible `invalid-family` failure until `VALID_FAMILIES` and the #18-#25
   section are updated together. The `learn` Step 6.6 gate hard-blocks on a violation.
-- **Project level** (each repo's `docs/maintenance/development_lessons.md`): the tag is a
-  **convention**, written by `learn`/`generalize` for best-effort in-project AI recall. Project
-  files are plain markdown, valid standalone with NO skill, gate, or user-corpus dependency;
-  nothing enforces the tag and a missing/malformed tag does not break the project. A project
-  that wants strictness can opt into a project-local gate later.
+- **Project level** (each repo's `docs/maintenance/development_lessons.md`, plus
+  `docs/maintenance/lessons/family-<key>*.md` when sharded behind the numbered index): the
+  tag is a **convention**, written by `learn`/`generalize` for best-effort in-project AI
+  recall. Project files are plain markdown, valid standalone with NO skill, gate, or
+  user-corpus dependency; nothing enforces the tag and a missing/malformed tag does not
+  break the project. A project that wants strictness can opt into a project-local gate
+  later.
 
 Cross-project lessons live in the user-level `development_lessons.md` (strict, gated);
-repo-specific lessons live in each repo's `development_lessons.md` (convention). Both layers
+repo-specific lessons live in each repo's `development_lessons.md` (single file, or slim
+`#N` index with family shards under `docs/maintenance/lessons/`; convention). Both layers
 load on demand, so recall works from either.
 
 ## 18. Equivalence-class coverage (A)

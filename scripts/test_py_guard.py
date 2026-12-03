@@ -15,7 +15,7 @@ child left no survivor), and the stdin contract (a heredoc or piped script
 runs under the guard, failures and parse errors propagate, an argv-fed reader
 gets the piped bytes, the cap still binds a stdin-fed script, a tty stays
 detached, an empty pipe stays a no-op).
-Run: python3 scripts/test_py_guard.py
+Run: pytest scripts/test_py_guard.py
 
 Machinery admission: docs/history/backlog/completed/2026-11-21-agent-runaway-python-memory-guard.md
 (operator-directed ad-hoc landing 2026-11-21; review 2027-02-21).
@@ -69,20 +69,27 @@ STDIN_ALLOCATOR = (
 )
 
 
+def guard_env():
+    env = dict(os.environ)
+    # Ambient startup output would false-red the exact-equality pins below:
+    # BASH_ENV makes the guard's non-interactive bash source a startup file,
+    # SHELLOPTS can export xtrace, and PYTHONVERBOSE makes the wrapped
+    # interpreter print import traces (the exec shim's -I covers the shim
+    # only; the execvp'd child inherits the environment). PYTHONPROFILEIMPORTTIME
+    # makes the same child print import timing tables.
+    for ambient in ("AI_PLAYBOOK_GUARD_DEBUG", "BASH_ENV", "SHELLOPTS", "PYTHONVERBOSE",
+                    "PYTHONPROFILEIMPORTTIME"):
+        env.pop(ambient, None)
+    return env
+
+
 def run_guard(args, cwd, timeout=45, env_extra=None, stdin=None):
     # stdin: str feeds the guard through a pipe ("" is an explicit empty
     # pipe); an int is passed through as an open file descriptor (the pty
     # slave for the terminal pin). None passes no stdin argument, so the
     # guard inherits the test process's own stdin (harmless today: no check
     # wraps a stdin reader, and a tty is detached by the guard itself).
-    env = dict(os.environ)
-    # Ambient startup output would false-red the exact-equality pins below:
-    # BASH_ENV makes the guard's non-interactive bash source a startup file,
-    # SHELLOPTS can export xtrace, and PYTHONVERBOSE makes the wrapped
-    # interpreter print import traces (the exec shim's -I covers the shim
-    # only; the execvp'd child inherits the environment).
-    for ambient in ("AI_PLAYBOOK_GUARD_DEBUG", "BASH_ENV", "SHELLOPTS", "PYTHONVERBOSE"):
-        env.pop(ambient, None)
+    env = guard_env()
     if env_extra:
         env.update(env_extra)
     stdin_kwargs = {}
@@ -246,6 +253,7 @@ def test_signal_trap_kills_group_on_sigterm(tmp_path):
     proc = subprocess.Popen(
         [str(GUARD), "--", "python3", "-c", child_code],
         cwd=str(tmp_path),
+        env=guard_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

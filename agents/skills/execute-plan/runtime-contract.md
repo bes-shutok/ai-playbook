@@ -71,9 +71,9 @@ Conditional restore. After the recovery worker's checks pass, the parent seriali
 
 Resume selection binds to the requested plan's own execution identity: start from the plan's exact repository-relative path and saved execution manifest, cross-checked against the registered placement, before any saved-manifest refresh or worktree provisioning. Missing or conflicting identity evidence preserves the existing work and reports the conflicting plan or placement, never supplied by branch-name resemblance or newest timestamp.
 
-Preserve the Worktree-first standard: a run resolves its placement from the project's
-`worktree_policy` key per the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`),
-landing with `scripts/land_squash.sh`. Do not move existing work between worktrees as part of execution.
+Preserve the Worktree-first standard: a run resolves its placement and closeout from the project's
+`worktree_policy` key per the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`).
+Under the worktrees resolution it lands with `scripts/land_squash.sh`. Under the primary resolution it ends with the commit-and-report closeout on the kept task branch. Do not move existing work between worktrees as part of execution.
 
 Each task's boundary is the parent-owned light boundary and follows successful
 implementation, validation, and the required intermediate review: the parent

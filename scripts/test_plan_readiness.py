@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Behavior tests for scripts/plan_readiness.py (plan shape plus plain review verdict)."""
 
+import ast
 import os
 import shutil
 import subprocess
@@ -606,6 +607,26 @@ class CauseGateTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertIn("shallow", proc.stderr)
         self.assertEqual(proc.stdout.strip().splitlines()[-1], "OUTCOME: tool_error")
+
+
+class HelpTextLimitTests(unittest.TestCase):
+    """The --help description states the post-round-edit certification limit."""
+
+    SENTENCE = "A pass covers the review verdicts, not edits made after the last round record."
+
+    def test_docstring_and_help_render_carry_the_limit_sentence(self):
+        doc = ast.get_docstring(ast.parse(SCRIPT.read_text(encoding="utf-8")))
+        self.assertIsNotNone(doc)
+        self.assertEqual(1, " ".join(doc.split()).count(self.SENTENCE))
+        # COLUMNS=4000: the flattened post-implementation help description
+        # measures under 2000 chars, so 4000 sits far above any wrap threshold
+        # the formatter can apply; the sentence must survive unwrapped.
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--help"],
+            capture_output=True, text=True, env=dict(os.environ, COLUMNS="4000"),
+        )
+        self.assertEqual(0, proc.returncode)
+        self.assertIn(self.SENTENCE, proc.stdout)
 
 
 if __name__ == "__main__":

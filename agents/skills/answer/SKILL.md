@@ -28,13 +28,13 @@ Read the whole question file before you write the chat message. Follow the secti
 
 Only the operator's answer fills the `answer:` field, in double quotes.
 
-Record the operator's chat reply into `answer:`. When an interactive chat ask already authorizes the work without a separate question, record that ask. Fix clear spelling typos silently by default while keeping wording and decision faithful. Do not paraphrase, summarize, or substitute a default. If an edit could shift meaning or intent is unclear, ask the operator to confirm adjusted wording before writing `answer:`.
+Record the operator's chat reply into `answer:`. When an interactive chat ask already authorizes the work without a separate question, record that ask. Fix clear spelling typos silently by default while keeping wording and decision faithful. Do not paraphrase, summarize, or substitute a default. If an edit could shift meaning or intent is unclear, ask the operator to confirm adjusted wording before writing `answer:`. Write the recording on the run's own task branch (under the resolved placement root), land it before or with the disposal that serves it, and never leave it as uncommitted bytes in the primary checkout.
 
 Recording the answer carries the Answer-recording disposition duty of `agents/skills/plans/plan-lifecycle.md` by reference; Stage 4 routes that duty.
 
 ## Stage 3: Route the adjudication
 
-When the operator's answer decides work that a landing or review blocked (for example, a refused lean check), route the answer to the rider section and the same-landing disposal that the Question-file closeout bullet of `agents/skills/plans/plan-lifecycle.md` owns. Route to that owner and do not restate what the rider section contains or when disposal runs.
+When the operator's answer decides work that a landing or review blocked (for example, a refused lean check), route the answer to the rider section and the same-landing disposal that the Question-file closeout bullet of `agents/skills/plans/plan-lifecycle.md` owns. Route to that owner and do not restate what the rider section contains or when disposal runs. When the operator's answer authorizes a fix whose dispatch artifacts are missing, restore or re-emit them in the same landing that records the answer.
 
 Precedent: `docs/history/plans/completed/2026-11-26-governor-constrained-defer-doctrine-conflict-completed.md`.
 

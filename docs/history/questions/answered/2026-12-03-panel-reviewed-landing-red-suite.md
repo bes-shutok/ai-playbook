@@ -2,7 +2,7 @@
 asked: 2026-12-03
 for:
   - docs/history/backlog/2026-11-26-panel-reviewed-landing-left-required-suite-red.md
-answer: ""
+answer: "ok"
 ---
 
 # Question: Should we close the historical red-suite landing report now that the brittle check is gone, or keep it open?

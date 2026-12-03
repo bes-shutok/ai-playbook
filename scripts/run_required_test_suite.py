@@ -2457,8 +2457,41 @@ class RequiredTestSuiteRunner:
                 "peak_owned_rss_kib": self.peak_owned_rss_kib,
                 "host_load_is_context_only": True,
             } if self.capture_process_context else None),
+            "duration_evidence": self._build_script_cap_evidence(suites),
         })
         return report
+
+    def _build_script_cap_evidence(self, suites: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Assemble warning-only per-script cap ratios from finished suite records."""
+        cap = float(self.per_script_timeout)
+        entries: list[dict[str, Any]] = []
+        for suite in suites:
+            if "started_at" in suite and suite["started_at"] is None:
+                continue
+            observed = max(0.0, float(suite.get("duration") or 0.0))
+            ratio = round(observed / cap, 2) if cap > 0 else 0.0
+            shard_entries = []
+            for shard in suite.get("shards", []):
+                if "started_at" in shard and shard["started_at"] is None:
+                    continue
+                shard_observed = max(0.0, float(shard.get("duration") or 0.0))
+                shard_ratio = round(shard_observed / cap, 2) if cap > 0 else 0.0
+                shard_entries.append({
+                    "shard_id": shard["shard_id"],
+                    "outcome": shard.get("outcome"),
+                    "observed_duration": shard_observed,
+                    "fixed_cap": cap,
+                    "ratio": shard_ratio,
+                })
+            entries.append({
+                "source_suite": suite["source_suite"],
+                "outcome": suite.get("outcome"),
+                "observed_duration": observed,
+                "fixed_cap": cap,
+                "ratio": ratio,
+                "shards": shard_entries,
+            })
+        return entries
 
     def _receive_signal(self, sig: signal.Signals):
         if not self.cancelled.is_set():

@@ -18,19 +18,18 @@ One skill reads every agent's past sessions through one bundled digest reader, f
 - **window:** the half-open time range from `--start` up to `--end`, both given on the command line and recorded in the digest.
 - **output root:** the folder digests are written under; resolved as the Configuration section states.
 - **day folder:** `<output root>/session-rem/<date>/`, holding one day's digest; the date is the window end's UTC date.
+- **manual window:** an operator ask whose named window differs from the default daily window (for example a seven-day review); a run for one is a manual run.
+- **manual root:** the root a manual run resolves for both readers: `<output root>/session-rem/manual/<start-date>_to_<end-date>/` (UTC dates, matching the day folder's date basis), span-keyed so the folder name carries both window dates.
 - **digest:** the three files of a day folder: `digest.md` (the reading surface), `records.jsonl` (one common session record per line), and `coverage.json` (the coverage lines as data).
 - **coverage line:** one line per store stating how many sessions were listed, skipped, or could not be read, and why.
 - **unrecognized shape:** a store whose records no longer match what its adapter expects (a renamed field, a record of an unexpected kind, or a line that is not JSON).
-- **per-record ceiling:** 64 KB. A larger record is skipped and counted, never cut.
-- **head-and-tail caps:** at most 20 first and 20 last messages per session, each cut to 2,000 characters.
+- **per-record ceiling:** 64 KB, a larger record is skipped and counted, never cut; **head-and-tail caps:** at most 20 first and 20 last messages per session, each cut to 2,000 characters.
 - **memory guard:** `scripts/py_guard.sh`, the wrapper that gives a Python process a hard memory ceiling (1 GiB unless the operator raises it); the path resolves from the root of the skills repository, so a command whose stated working directory is the skill folder is wrapped as `../../..`-relative or run with the repository root as the working directory.
 - **facts document:** the gitignored `.ai-playbook/facts.md` whose opening TOML block carries project keys.
-- **harvest-owned output directory:** `<output root>/session-rem/friction-audit`, the one friction-reader output folder the remember pass always uses, so its checkpoints advance from run to run and stay separate from the weekly audit's.
+- **harvest-owned output directory:** `<output root>/session-rem/friction-audit`, the friction-reader output folder the daily pass always uses, so its checkpoints advance from run to run and stay separate from the weekly audit's; a manual run uses its own root's friction folder instead.
 - **data map:** the `## Data map` section of `docs/maintenance/recurring-tasks/friction-audit.md`, the single home of the store shapes.
-- **candidate:** a repeated pattern the `distill` command reports with its count, sessions, days, agents, and source quotes.
-- **evidence bar:** the least a candidate must show: 3 distinct sessions on 2 distinct days.
-- **monthly report:** `<output root>/session-rem/monthly/<date>/candidates.md`.
-- **monthly folder:** the dated folder under `session-rem/monthly/` holding one distill run's report and `proposals.md`.
+- **candidate:** a repeated pattern the `distill` command reports with its count, sessions, days, agents, and source quotes; the **evidence bar** it must show is 3 distinct sessions on 2 distinct days.
+- **monthly report:** `<output root>/session-rem/monthly/<date>/candidates.md`, the report a **monthly folder** (the dated folder under `session-rem/monthly/`) holds beside its `proposals.md`.
 
 ## Configuration (from facts document)
 
@@ -42,7 +41,7 @@ Every location resolves in the same order: the command-line override, then the f
 | `codex_sessions_dir` | the Codex session store, one JSON-lines rollout file per session under dated folders | `$HOME/.codex/sessions` |
 | `claude_projects_dir` | the Claude Code session store, one JSON-lines transcript file per session under a folder per project | `$HOME/.claude/projects` |
 | `session_rem_window_hours` | the length in hours of the sliding window the remember pass fixes each run | 24 |
-| `metrics_dir` | the output root, the folder that holds the day folders, the monthly folders, and the harvest-owned output directory | `.ai-playbook/metrics` |
+| `metrics_dir` | the output root, the folder that holds the day folders, the monthly folders, the harvest-owned output directory, and the manual subtree under `session-rem/manual/` | `.ai-playbook/metrics` |
 
 ## Daily remember pass
 
@@ -54,9 +53,9 @@ Open the backlog rows and the lessons index first, so nothing is filed twice lat
 
 ### Gather
 
-Fix the window: the end is now, the start is now minus `session_rem_window_hours` (fallback 24), both written as ISO 8601 with the zone.
+Fix the window: the end is now, the start is now minus `session_rem_window_hours` (fallback 24), both written as ISO 8601 with the zone. When the operator's ask names a window other than this default daily window, the run is a manual run and resolves the manual root for both readers below; a default ask, or a rerun of the default window, keeps today's paths exactly, preserving the reader's intentional same-window rerun replacement, and the daily and monthly paths stand untouched. The manual root's span folder is named for both window dates, so a second manual window sharing the end date cannot replace the first; when the span folder for the window already exists, any manual run resolves a fresh folder by suffixing the run's own UTC wall-clock start (not the window start) in ISO 8601 form onto the span name, the original span folder staying untouched, and an operator override that reuses an existing span folder holds rows since the run's window start but after that folder's own reader state.
 
-From the skill folder, run the digest reader under the memory guard:
+From the skill folder, run the digest reader under the memory guard; a manual run adds `--out-root <manual root>` so the digest lands under that root:
 
 ```text
 python3 scripts/session_digest.py digest --start <start> --end <end>
@@ -64,7 +63,7 @@ python3 scripts/session_digest.py digest --start <start> --end <end>
 
 Read the coverage lines first (they open `digest.md` and are carried in `coverage.json`), then one card per session with its opening asks, its tool failures, and how it ended.
 
-Then, from the root of the skills repository that holds this skill (the checkout whose `agents/skills/` holds it), run the friction reader into the harvest-owned output directory, under the memory guard. `<output root>` is the absolute output root the Configuration section resolves for this run (the digest run wrote its day folder under that same root, at `<output root>/session-rem/<date>/`):
+Then, from the root of the skills repository that holds this skill (the checkout whose `agents/skills/` holds it), run the friction reader under the memory guard into the harvest-owned output directory, or with `--out-dir` pointed at `<manual root>/session-rem/friction-audit` for a manual run. `<output root>` is the absolute output root the Configuration section resolves for this run (the digest run wrote its day folder under that same root, at `<output root>/session-rem/<date>/`; a manual run's day folder lands under its manual root instead):
 
 ```text
 python3 agents/skills/maintenance/scripts/friction_audit_quant.py --out-dir <output root>/session-rem/friction-audit --since <start> --cadence-days 1
@@ -79,6 +78,7 @@ File the patterns the digest shows through the learn and investigate skills unde
 ### Prune and index
 
 The dedupe, row, and entry rules of the skills the pass files through govern here: dedupe against the orient phase's reading, compose rows in the learn skill's capture shape, and leave entries to the investigate skill's emission rules. Close the run by writing a summary into the day folder: the window, what was filed where, and the coverage lines in short form.
+A manual run's summary names its manual root and window, every evidence citation in it and in the filed rows names them too, and both state the friction coverage the folder's reader state carries per source: the store sources cover rows since the window start in a recipe-fresh folder and rows since the window start but after the folder's reader state in a reused folder, while the log source follows the folder's day watermark (a fresh folder mines every log day the directory holds, the current partial day included; a reused folder mines every day strictly after its watermark day, each in full (the watermark advances only through complete days, so the current partial day is mined now and re-mined in full by the next run)). A filed row never cites the daily day folder for manual evidence.
 
 ## Monthly distill pass
 

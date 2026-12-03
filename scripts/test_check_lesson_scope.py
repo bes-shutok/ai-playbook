@@ -729,3 +729,233 @@ class FocusModeTest(unittest.TestCase):
         elapsed = time.monotonic() - start
         self.assertLess(elapsed, 60.0, f"focused run took {elapsed:.1f}s")
         self.assertTrue(code in (0, 1))
+
+
+HUB_SCRIPT = Path(__file__).resolve().parent / "lessons.py"
+
+
+def _run_hub(*args: str, stdin_text: str | None = None) -> tuple[int, str, str]:
+    proc = subprocess.run(
+        [sys.executable, str(HUB_SCRIPT), *args],
+        input=stdin_text,
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+class ShardedCaptureRoundTripTest(unittest.TestCase):
+    """Capture round-trip over a synthetic sharded fixture root (plan Task 3):
+    append lands body in the family shard plus the index line, load_lesson
+    returns it, the fixture gate violation set shifts only by the new lesson,
+    sub-shard append targets the numerically-last part and rolls over at the
+    ceiling, legacy single-file append stays intact, and check_lesson_scope
+    audits changed shards directly."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name) / "docs" / "maintenance"
+        self.lessons_dir = self.root / "lessons"
+        self.index_file = self.root / "development_lessons.md"
+        scripts_dir = str(Path(__file__).resolve().parent)
+        if scripts_dir not in sys.path:
+            sys.path.insert(0, scripts_dir)
+        import lessons_corpus
+
+        self.lessons_corpus = lessons_corpus
+
+    def _seed_one_shard_fixture(self) -> None:
+        self.lessons_dir.mkdir(parents=True, exist_ok=True)
+        self.index_file.write_text(
+            "# Fixture lessons index\n\n"
+            "#10: Seed alpha rule (family-a.md)\n",
+            encoding="utf-8",
+        )
+        (self.lessons_dir / "family-a.md").write_text(
+            "## 10. Seed alpha rule\n"
+            "**Principle:** Family A (seed reason)\n"
+            "Seed alpha body.\n",
+            encoding="utf-8",
+        )
+
+    def test_capture_round_trip_append_load_and_gate_delta(self) -> None:
+        self._seed_one_shard_fixture()
+        # Pre-append gate verdict: clean (0 violations).
+        rc_pre, out_pre, _err = _run_hub("index", str(self.root))
+        self.assertEqual(rc_pre, 0, out_pre)
+
+        # Pre-append index bytes, captured for the append-only prefix assert.
+        idx_before = self.index_file.read_text(encoding="utf-8")
+
+        # 1) Append a validly tagged Family A lesson through the hub.
+        rc_a, out_a, err_a = _run_hub(
+            "append",
+            str(self.root),
+            "--title",
+            "New alpha rule",
+            "--body",
+            "**Principle:** Family A (captured reason)\nCaptured alpha body.\n",
+        )
+        self.assertEqual(rc_a, 0, err_a)
+        self.assertEqual(out_a.strip(), "appended: #11 (family-a.md)")
+
+        # Body landed in family-a.md AND index line appended to development_lessons.md.
+        shard_text = (self.lessons_dir / "family-a.md").read_text(encoding="utf-8")
+        self.assertIn("## 11. New alpha rule\n", shard_text)
+        self.assertIn("Captured alpha body.\n", shard_text)
+        idx_text = self.index_file.read_text(encoding="utf-8")
+        self.assertIn("#11: New alpha rule (family-a.md)\n", idx_text)
+        # Append-only contract: pre-append index content is byte-intact as an
+        # exact prefix (no existing line rewritten or reordered).
+        self.assertTrue(idx_text.startswith(idx_before), idx_text)
+
+        # load_lesson returns the appended lesson verbatim.
+        loaded_11 = self.lessons_corpus.load_lesson(self.root, 11)
+        self.assertEqual(loaded_11.number, 11)
+        self.assertEqual(loaded_11.title, "New alpha rule")
+        self.assertEqual(loaded_11.tags, ("A",))
+
+        # Gate violation set stays empty (validly tagged lesson adds 0 violations).
+        rc_post_a, out_post_a, _err = _run_hub("index", str(self.root))
+        self.assertEqual(rc_post_a, 0, out_post_a)
+        self.assertIn("OK: 2 lessons validated", out_post_a)
+
+        # 2) Append an untagged lesson: lands in family-unclassified.md + index line,
+        #    load_lesson returns it, and the fixture gate violation set shifts ONLY
+        #    by the new lesson (UL#12: untagged).
+        rc_u, out_u, err_u = _run_hub(
+            "append",
+            str(self.root),
+            "--title",
+            "Untagged follow-up",
+            "--body",
+            "Body without a principle tag.\n",
+        )
+        self.assertEqual(rc_u, 0, err_u)
+        self.assertEqual(out_u.strip(), "appended: #12 (family-unclassified.md)")
+        loaded_12 = self.lessons_corpus.load_lesson(self.root, 12)
+        self.assertEqual(loaded_12.title, "Untagged follow-up")
+        self.assertEqual(loaded_12.tags, ())
+
+        rc_gate_root, out_gate_root, _err = _run_hub("index", str(self.root))
+        self.assertEqual(rc_gate_root, 1)
+        self.assertEqual(out_gate_root.splitlines(), ["UL#12: untagged"])
+
+        # File-argument form resolves to root when lessons/ exists beside it.
+        rc_gate_file, out_gate_file, _err = _run_hub("index", str(self.index_file))
+        self.assertEqual(rc_gate_file, 1)
+        self.assertEqual(out_gate_file, out_gate_root)
+
+    def test_subshard_append_numerically_last_and_ceiling_rollover(self) -> None:
+        self.lessons_dir.mkdir(parents=True, exist_ok=True)
+        self.index_file.write_text(
+            "# H sub-shard fixture\n\n"
+            "#1: H part one (family-h1.md)\n"
+            "#2: H part two (family-h2.md)\n"
+            "#9: H part ten (family-h10.md)\n",
+            encoding="utf-8",
+        )
+        (self.lessons_dir / "family-h1.md").write_text(
+            "## 1. H part one\n**Principle:** Family H (p1)\nbody 1\n", encoding="utf-8"
+        )
+        (self.lessons_dir / "family-h2.md").write_text(
+            "## 2. H part two\n**Principle:** Family H (p2)\nbody 2\n", encoding="utf-8"
+        )
+        (self.lessons_dir / "family-h10.md").write_text(
+            "## 9. H part ten\n**Principle:** Family H (p10)\nbody 10\n", encoding="utf-8"
+        )
+
+        # Under ceiling: targets numerically-last family-h10.md (not lexicographic h2),
+        # deriving next number from index maximum (9 + 1 = 10).
+        rc1, out1, err1 = _run_hub(
+            "append",
+            str(self.root),
+            "--title",
+            "Fits in part ten",
+            "--body",
+            "**Principle:** Family H (fits)\nshort body\n",
+        )
+        self.assertEqual(rc1, 0, err1)
+        self.assertEqual(out1.strip(), "appended: #10 (family-h10.md)")
+
+        # At/over ceiling: rolls over into new numeric part family-h11.md.
+        h10_bytes = (self.lessons_dir / "family-h10.md").stat().st_size
+        rc2, out2, err2 = _run_hub(
+            "append",
+            str(self.root),
+            "--title",
+            "Starts part eleven",
+            "--body",
+            "**Principle:** Family H (rollover)\n" + ("x" * 40) + "\n",
+            "--ceiling",
+            str(h10_bytes + 20),
+        )
+        self.assertEqual(rc2, 0, err2)
+        self.assertEqual(out2.strip(), "appended: #11 (family-h11.md)")
+        self.assertEqual(
+            [l.number for l in self.lessons_corpus.load_family(self.root, "H")],
+            [1, 2, 9, 10, 11],
+        )
+
+    def test_legacy_single_file_append_and_hub_read(self) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.index_file.write_text(
+            "# Legacy corpus\n\n"
+            "## 5. Existing rule\n"
+            "**Principle:** Family B (legacy)\n"
+            "Existing body.\n",
+            encoding="utf-8",
+        )
+        # Pre-flip root-form gate refuses loud (exit 2), never a pass.
+        rc_pre, _out_pre, err_pre = _run_hub("index", str(self.root))
+        self.assertEqual(rc_pre, 2)
+        self.assertIn("lessons directory not found", err_pre)
+
+        # Legacy append writes directly to development_lessons.md without creating lessons/.
+        rc_app, out_app, err_app = _run_hub(
+            "append",
+            str(self.index_file),
+            "--title",
+            "Legacy appended rule",
+            "--body",
+            "**Principle:** Family A (legacy add)\nNew legacy body.\n",
+        )
+        self.assertEqual(rc_app, 0, err_app)
+        self.assertEqual(out_app.strip(), "appended: #6 (development_lessons.md)")
+        self.assertFalse(self.lessons_dir.exists())
+
+        # Hub read subcommand works through the loader on both layouts.
+        rc_rd, out_rd, err_rd = _run_hub("read", str(self.root), "--number", "6")
+        self.assertEqual(rc_rd, 0, err_rd)
+        self.assertIn("## 6. Legacy appended rule", out_rd)
+        self.assertIn("New legacy body.", out_rd)
+
+    def test_check_lesson_scope_audits_changed_shard_directly(self) -> None:
+        self._seed_one_shard_fixture()
+        rc_app, _out_app, err_app = _run_hub(
+            "append",
+            str(self.root),
+            "--title",
+            "Keep rollout PR titles in sync",
+            "--body",
+            f"**Principle:** Family A (dup scope check)\n\n{RULE_A}\n",
+        )
+        self.assertEqual(rc_app, 0, err_app)
+        master = Path(self._tmp.name) / "company-guidelines.md"
+        master.write_text(
+            f"# Company guidelines\n\n## 51. Keep rollout PR titles in sync\n\n{RULE_A}\n",
+            encoding="utf-8",
+        )
+        shard_path = self.lessons_dir / "family-a.md"
+        shard_lines = shard_path.read_text(encoding="utf-8").splitlines()
+        new_heading_line = next(
+            i for i, ln in enumerate(shard_lines, start=1) if ln.startswith("## 11.")
+        )
+        code, out, err = _run(
+            str(shard_path), str(master), "--focus", f"corpus:{new_heading_line}"
+        )
+        self.assertEqual(code, 1, err)
+        self.assertIn("DUPLICATE:", out)
+        self.assertIn(f"family-a.md:{new_heading_line}", out)
+

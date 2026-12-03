@@ -3055,7 +3055,7 @@ The final design (two-tier source-level resolver: registry tier 1, row-evidence 
 **Required behavior:**
 1. Record statistics during synthesis, not from memory after reporting to the user.
 2. Tag each finding with **Pattern** so `review-agents/*.md` edits can target high-discard patterns.
-3. Update **Triage outcomes** after `receiving-code-review` without rewriting synthesis tables.
+3. Update **Triage outcomes** after `receiving-review` without rewriting synthesis tables.
 4. Emit a required `.stats.json` sidecar for aggregation across reviews; use `wrong-owner` discard code with `lead: <agent>` when tiered ownership merges non-lead returns.
 
 **Shape trigger (when to suspect this family):** Review workflows exist but there is no `{reviews_dir}/` artifact with `## Review Statistics`, or staging docs lack **Agents**, **Pattern**, and discard **Reason** columns.
@@ -3571,7 +3571,7 @@ The final design (two-tier source-level resolver: registry tier 1, row-evidence 
 
 **Example:** A branch review fixed wrong exception ownership on a mixed transport converter, then a same-day soften restored the sibling-module exception. Later focused rounds exited blocking-clean without re-checking. An external PR bot restaged both that ownership issue and a catalog-key N+1 loop the quality lens already described but agents skipped because N was tiny.
 
-**See also:** review-loop Soften / regression watchlist and exit criteria; receiving-code-review Soften tracking; doing-code-review java-spring / kotlin-spring Transport Exception Mapping; quality.md catalog-loop item; Family H verification and Family D single SOT.
+**See also:** review-loop Soften / regression watchlist and exit criteria; receiving-review Soften tracking; doing-code-review java-spring / kotlin-spring Transport Exception Mapping; quality.md catalog-loop item; Family H verification and Family D single SOT.
 
 ## 169. A Canonical Spec Example Shown In Multiple Formats Must Keep All Formats Consistent
 
@@ -3988,7 +3988,7 @@ The final design (two-tier source-level resolver: registry tier 1, row-evidence 
 
 **Witness (same plan, review r6, 2026-08-20):** Three r1-added routing clauses (trigger phrases routed from the folded command into destination skills) still had no probe; the r5 audit enumerated the block's existing probes and fix-commit-derived restored clauses, but not routing clauses the plan's own initial tasks added. Each clause got a dedicated span probe verified to match exactly once (uniqueness checked before adopting). Derivation: the obligation inventory is "which phrase must exist in which file" over the whole plan, not only probes-plus-fix-history.
 
-**See also:** #171 (wrong `rg -E` flag; different false-green mechanism), #179 (skill internal contradiction after partial edit), #190 (same-line character order; different false-green), `plans` Validation Commands authoring rules, `receiving-code-review` staging triage, coding_guidelines.md #18/#25 (Family A / Family H).
+**See also:** #171 (wrong `rg -E` flag; different false-green mechanism), #179 (skill internal contradiction after partial edit), #190 (same-line character order; different false-green), `plans` Validation Commands authoring rules, `receiving-review` staging triage, coding_guidelines.md #18/#25 (Family A / Family H).
 
 
 ## 188. Pairwise Before-Last Checks Do Not Prove Full Order
@@ -9370,3 +9370,62 @@ the same run-report discipline family).
 **Why:** witnessed once (playbook repo, landing preparation for a kept branch): the branch-argument rebase moved the primary checkout onto the task branch; the next `git worktree add` for that branch refused ("already used by worktree at <primary>"), exposing the move. Recovery was a clean `git switch <base>` before any write; the landing helper's primary-on-base check would have refused later with the cause less obvious.
 
 **See also:** #352 (the worktree-add detached-HEAD sibling: assert checkout state after scripted git commands that touch branch topology).
+
+## 588. Split Tracked Restores From Untracked Cleanup in Git Rollbacks
+
+**Principle:** Family H (verify the real thing, not the abstraction: a restore command's all-or-nothing abort over mixed tracked and untracked pathspecs is part of its contract, and a recovery runbook that composes it must match that contract).
+
+**Trigger:** a migration or recovery runbook restores tracked files with `git checkout -- <corpus> <untracked-dir>` and the directory holds only untracked (new) files.
+
+**Rule:** `git checkout -- <path>...` resolves every pathspec against git-known files first and aborts the whole command before restoring anything when any member matches nothing (an all-untracked directory has zero tracked blobs). Split recovery into independent steps: restore the tracked surfaces (`git checkout -- <corpus>`), then remove the untracked contents (`rm -rf <untracked-dir>` or per-path), so one step's success never depends on another step's pathspec resolving. Verify recovery commands against a scratch repo (including the zero-tracked-files edge) before pinning them in a plan.
+
+**Why:** witnessed 2026-12-03 (playbook repo, migration-plan review): a plan's recovery step read `git checkout -- docs/maintenance/development_lessons.md docs/maintenance/lessons`; at the migration's start the lessons directory had no tracked files, so the single command would abort entirely (corpus unrestored, shards unrecovered) exactly when recovery mattered. An r3 testing worker reproduced the abort in a scratch repo and the plan split the step into two independent commands.
+
+**See also:** #96 (the untracked-file sibling: `git checkout --` cannot revert an untracked file at all), #382 (a pathspec commit cannot stage untracked paths: add first, then commit).
+
+## 589. Register a Hook After Its Script, and Remove the Registration First
+
+**Principle:** Family E (temporal/ordering invariants: a hook registration and the script it runs are two artifacts with one fixed create order and the reverse remove order).
+
+**Trigger:** registering a temporary hook, shim, or wrapper that the agent host runs around tool calls, or diagnosing tool calls refused with a hook error.
+
+**Rule:** 1. Create the script first, then register the hook, in one step. 2. Remove the registration before the script, or in the same step; never point a registration into a temporary directory, and never leave one armed across a pause or a session end. 3. Scope the registration to the tools it needs, never to every tool call. 4. Treat a registration as live at once for every running session; do not wait for a client restart before probing it. 5. When a tool call is refused with a hook error naming a missing script, retry a bounded number of times, then report the exact error to the operator. No tool works in that session, including the tools a repair needs, so the repair comes from outside the agent sessions.
+
+**Why:** witnessed 2026-12-05 (playbook repo): a live-witness step registered a matcher-less pre-tool hook that ran a script under a temporary directory. While the script was absent, every tool call the blocked session tried was refused: shell, file reads, and bookkeeping. The session could not diagnose or repair itself, and the operator had to intervene. The arming session had also assumed that the entry would take effect only after a client restart; the refusals in a session started long before disprove that.
+
+**See also:** #582 (a guard whose release path runs only under the guard is a one-way latch; this is the host-hook instance).
+## 590. A Newest-N Retention Cap Needs Its Stamp and Every Append Site, or It Prunes the Wrong End
+
+**Principle:** Family H (verify the real thing, not the abstraction: which entries a cap keeps, and which writers call the prune, is part of the cap's contract, not an implementation detail to assume from the sort).
+
+**Trigger:** implementing or reviewing a newest-N retention cap over a growing record list whose writers append at several call sites.
+
+**Rule:** pin the surviving END, not just a count: a sort key that defaults every entry to the bottom (a missing timestamp extractor) inverts the prune and keeps the oldest N forever while discarding each new write, so test at cap+1 asserting the just-appended entry survives and the oldest is evicted. Then enumerate every append site in the writer family: a cap contract honored at one append path and skipped at another silently exceeds the cap, and once a validator enforces the cap, every write through the skipped path becomes permanent repair churn.
+
+**Why:** witnessed 2026-12-04 (playbook repo, an execution run's task review): a prefix-cap exit-note writer passed no stamp extractor, so the stable sort kept append order and the cap pruned the newest entries; the just-written note died on the same write that created it, defeating keyed idempotency (verified by an in-memory probe: 31 notes, newest pruned). The same review's scratch discrimination found the sibling success-path finalize appending without calling the shared prune at all, landing one entry over cap while the refusal path pruned correctly.
+
+**See also:** #319 (re-derive a sweep/retention refusal before blaming the predicate; the baseline may be in the wrong checkout).
+
+## 591. A Dedup Key Assembled From Optional Members Is One Constant Key For Every Event Missing Them
+
+**Principle:** Family H (verify the real thing, not the abstraction: what a dedup key can distinguish is part of its contract; a key that exists is not dedup that works).
+
+**Trigger:** implementing or reviewing an idempotency early-return whose key is assembled from optional members (an automation id, a schedule stamp) that are legitimately absent for an entire event class.
+
+**Rule:** when every distinguishing member of a key defaults to the same constant, that key is ONE key for the whole class: the first write suppresses every later distinct event, the suppression is success-shaped ("unchanged", "reused"), and per-context test fixtures mask it because each context gets its own empty store. Scope the dedup axis per writer class (a closing writer reuses only its own byte-identical output; an identity observer keys on real ids) or add a discriminator to the key, and pin the accumulation shape: two distinct events of the null-member class in ONE fixture must both land.
+
+**Why:** witnessed 2026-12-05 (playbook repo, an execution run's task review): a carrier exit-note writer keyed unscheduled closes to ("null","null") - the first quota-pause or in-session close recorded its note and every later distinct close was suppressed as exit-note-reused (probe-verified: two distinct in-session products, the second lost; the writer reported unchanged with no write). The fix scoped idempotency by writer axis (byte-identical reuse for closes, keyed suppression for the observer), and as a side effect first made the class's newest-30 age prune reachable for the accumulated null-key shape.
+
+**See also:** #310 (the sibling poisoning: a stable key written before the outcome is known), #590 (the retention-cap sibling from the same review family: the cap needs its stamp and every append site).
+
+## 592. A Run Record's Timestamp Is Read From the Clock at Write Time, Never Derived From Durations or Memory
+
+**Principle:** Family H (verify the real thing: a timestamped record line is evidence, and evidence is read from its source at write time, not reconstructed from arithmetic).
+
+**Trigger:** writing any timestamped run-record line (boundary receipts, launch-wave lines, pause or resume records, exit notes, triage lines) during a long multi-worker phase, or reconciling run records against commit and reflog metadata afterward.
+
+**Rule:** 1. At every timestamped record write, read the clock in the same step and copy the read output verbatim into the line; never derive the time by adding remembered durations to a remembered start point. 2. When a written time must relate to other records (commits, reflog entries, peer commits), cross-check it against those artifacts' own metadata, which are clock-authoritative, before relying on the ordering either way. 3. If a derived time was already written, flag the affected lines as estimates when a discrepancy surfaces, and re-derive the true sequence from the authoritative metadata rather than from the estimates.
+
+**Why:** witnessed 2026-12-05 (playbook repo): a run's manifest lines written mid-run carried times estimated from worker durations and launch arithmetic; they drifted roughly 45 minutes fast with no in-run signal, because every derived time was internally consistent with the next derived time. After the run landed and tore down, a peer session re-registered the same-named worktree, and the peer's commit dates contradicted the manifest's account of the landing and teardown sequence; reconciling the two cost a forensic detour through commit metadata before the true order was established. The run's clocks were never wrong; only the derived record was.
+
+**See also:** #590 (the Family H sibling from the same run family: a retention cap needs its stamp and every append site), #480 (probe the live window rather than trusting a stated boundary).

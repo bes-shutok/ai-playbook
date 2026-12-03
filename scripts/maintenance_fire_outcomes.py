@@ -23,6 +23,17 @@ missing or unreadable, so the re-derivation and overlaps reports carry a
 visible unknown entry instead of an indistinguishable empty list; a
 present store with no retained rows still reads empty.
 
+Task 1 (plan docs/history/plans/2026-12-03-silent-carrier-exits-successor-and-record-gaps.md;
+incident stack docs/history/backlog/2026-12-03-zero-turn-fired-carrier-silent-death-no-successor.md
+plus docs/history/backlog/2026-12-03-carrier-exit-records-unreliable-or-absent.md)
+adds the arming-leg machinery: the ``carrier-retry-arm|`` marker and
+``carrier-exit|`` note grammars, the per-target ``children[].note`` create
+permit, the runtime-local capacity reservation, the census lineage witness
+over the unique fire-time child-note snapshot, interrupted-create recovery,
+retention saturation, the parked-retry in-session discharge claim, and the
+zero-turn exit observer. Every function is bounded, keyed, and fail-closed:
+unknown evidence never writes.
+
 The read path cross-checks every executed terminal row against the
 runtime session store at the terminal-evidence boundary (plan
 docs/history/plans/2026-11-20-automation-run-terminal-outcome-contradicts-session-store.md
@@ -792,26 +803,28 @@ def _census_unknown(reason, workspace_key, since_ms, now_ms, **extra):
 
 
 def _trace_state_surface(state_path):
-    """Read the scheduler state's outcome-note keys. Returns
-    ``(status, keys)`` with status ``ok``, ``unsupplied``, ``absent``, or
-    ``unreadable``. A supplied path whose file does not exist is absent,
-    and an unreadable surface never reads as empty, so the unwired signal
-    degrades to unknown instead of a false no-traces."""
+    """Read the scheduler state's outcome-note keys and children entries.
+    Returns ``(status, keys, children)`` with status ``ok``, ``unsupplied``,
+    ``absent``, or ``unreadable``. A supplied path whose file does not
+    exist is absent, and an unreadable surface never reads as empty, so
+    the unwired signal degrades to unknown instead of a false no-traces."""
     if state_path is None:
-        return "unsupplied", set()
+        return "unsupplied", set(), []
     path = Path(state_path)
     if not path.is_file():
-        return "absent", set()
+        return "absent", set(), []
     try:
         _, state = _load_state(path)
     except (OSError, ValueError):
-        return "unreadable", set()
+        return "unreadable", set(), []
     keys = set()
     for entry in state.get("notes") or []:
         key = outcome_note_key(entry.get("note") if isinstance(entry, dict) else None)
         if key is not None:
             keys.add(key)
-    return "ok", keys
+    children = state.get("children") \
+        if isinstance(state.get("children"), list) else []
+    return "ok", keys, children
 
 
 def _trace_index_surface(index_path):
@@ -948,6 +961,13 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
                     table=_AUTOMATIONS_TABLE,
                     missing=sorted(REQUIRED_CENSUS_AUTOMATION_COLUMNS
                                    - auto_columns))
+            prompt_map = {}
+            if REQUIRED_AUTOMATION_COLUMNS.issubset(auto_columns):
+                prompt_rows = conn.execute(
+                    "SELECT automation_id, prompt FROM %s"
+                    " WHERE workspace_key = ?" % _AUTOMATIONS_TABLE,
+                    (workspace_key,)).fetchall()
+                prompt_map = {row[0]: row[1] for row in prompt_rows}
             cur = conn.execute(
                 "SELECT r.run_id, r.automation_id, r.scheduled_at, r.outcome,"
                 " r.session_id, r.dispatch_status, r.attempts, a.recurring"
@@ -978,7 +998,7 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
     finally:
         conn.close()
 
-    state_status, state_note_keys = _trace_state_surface(state_path)
+    state_status, state_note_keys, state_children = _trace_state_surface(state_path)
     index_status, index_lines = _trace_index_surface(index_path)
     session_store_path = resolve_session_db_path(session_db)
     grouped = {}
@@ -1056,6 +1076,15 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
             "note_state": note_state,
             "correction_state": correction_state,
         }
+        if state_status == "ok":
+            member.update(_member_lineage_fields(
+                state_children, automation_id, scheduled_at,
+                prompt_map.get(automation_id), record_present))
+        else:
+            member.update({"lineage": UNKNOWN,
+                           "lineage_reason": "trace-surface-%s" % state_status,
+                           "lineage_retry_origin": None,
+                           "prompt_consistent": None})
         if len(entries) > 1:
             member["matched_run_ids"] = sorted(entry[0] for entry in entries)
         members.append(member)
@@ -1182,6 +1211,16 @@ def census_members(db_path, workspace_key, since_ms=None, now_ms=None,
                 "note_state": note_state,
                 "correction_state": correction_state,
             }
+            if state_status == "ok":
+                member.update(_member_lineage_fields(
+                    state_children, aid, resolved_ts,
+                    prompt_map.get(aid), record_present))
+            else:
+                member.update({"lineage": UNKNOWN,
+                               "lineage_reason":
+                                   "trace-surface-%s" % state_status,
+                               "lineage_retry_origin": None,
+                               "prompt_consistent": None})
             if len(matched_rows) > 1:
                 member["matched_run_ids"] = sorted(r[0] for r in matched_rows)
             members.append(member)
@@ -1812,6 +1851,1964 @@ def rederive_missing_corrections(db_path, index_path, workspace_key,
             entry["index_status"] = "ambiguous"
         report.append(entry)
     return report
+
+
+# ---------------------------------------------------------------------------
+# Task 1 arming leg: note grammars, the per-target child-create permit, the
+# runtime-local capacity reservation, the census lineage witness,
+# interrupted-create recovery, retention saturation, the parked-retry
+# in-session discharge claim, and the zero-turn exit observer. The survey
+# arm owns the prose workflow; every function here is keyed and fail-closed
+# so unknown evidence never writes.
+# ---------------------------------------------------------------------------
+
+CARRIER_RETRY_ARM_PREFIX = "carrier-retry-arm|"
+CARRIER_EXIT_PREFIX = "carrier-exit|"
+PERMIT_NOTE_PREFIX = "child-create-in-progress|"
+PERMIT_PHASES = ("before-create", "create-submitted")
+FIRE_LINEAGE_VALUES = ("ordinary", "retry")
+CHILD_RETENTION_CAP = 20
+MARKER_RETENTION_CAP = 30
+RUNTIME_LOCAL_CAP = 3
+LIVE_OUTCOMES = ("pending", "progress", "in_progress")
+CARRIER_EXIT_OUTCOMES = ("landed", "no-op")
+EXIT_NOTE_DEDUP_AXES = ("exact-note", "key")
+
+
+def retry_origin_token(automation_id, scheduled_at_ms):
+    """The compact origin key carried in permit notes and returned by the
+    lineage witness: ``<automation_id>@<epoch ms>`` (the
+    ``supersedes=`` precedent), never a prompt body."""
+    return "%s@%s" % (automation_id, int(scheduled_at_ms))
+
+
+def parse_retry_origin_token(token):
+    """Parse ``<automation_id>@<epoch ms>`` or None; any other shape is
+    malformed and never guesses."""
+    if not isinstance(token, str) or "@" not in token:
+        return None
+    automation_id, _, ms_text = token.rpartition("@")
+    if not automation_id or not ms_text.isdigit():
+        return None
+    return (automation_id, int(ms_text))
+
+
+def permit_note_text(claim_runtime, claim_session, claim_started_at, phase,
+                     expected_fire_at, fire_lineage, retry_origin=None):
+    """The optional ``children[].note`` permit token string:
+    ``child-create-in-progress|claim_runtime=|claim_session=|"
+    ``claim_started_at=|phase=|expected_fire_at=|fire_lineage=`` plus
+    ``retry_origin=`` only for a retry. ``retry_origin`` is required for
+    and forbidden to ordinary lineage; unknown phase or lineage values are
+    construction errors, never notes."""
+    if phase not in PERMIT_PHASES:
+        raise ValueError("phase must be one of %s" % (PERMIT_PHASES,))
+    if fire_lineage not in FIRE_LINEAGE_VALUES:
+        raise ValueError(
+            "fire_lineage must be one of %s" % (FIRE_LINEAGE_VALUES,))
+    if fire_lineage == "retry":
+        if parse_retry_origin_token(retry_origin or "") is None:
+            raise ValueError("a retry permit requires a parseable retry_origin")
+    elif retry_origin:
+        raise ValueError("an ordinary permit never carries a retry_origin")
+    parts = [
+        PERMIT_NOTE_PREFIX.rstrip("|"),
+        "claim_runtime=%s" % claim_runtime,
+        "claim_session=%s" % claim_session,
+        "claim_started_at=%s" % claim_started_at,
+        "phase=%s" % phase,
+        "expected_fire_at=%s" % expected_fire_at,
+        "fire_lineage=%s" % fire_lineage,
+    ]
+    if fire_lineage == "retry":
+        parts.append("retry_origin=%s" % retry_origin)
+    return "|".join(parts)
+
+
+_NOTE_TOKEN_RE = re.compile(
+    r"(?:^|[|\s])(?P<key>fire_lineage|retry_origin)=(?P<value>[^\s|]+)")
+
+
+def _scan_note_tokens(text, names):
+    """Scan a note or prompt for the named ``key=value`` lineage tokens,
+    keeping every occurrence so duplicate tokens are detectable
+    downstream. The scan works over pipe-delimited note grammars and over
+    free text alike."""
+    values = {}
+    if not isinstance(text, str):
+        return values
+    for match in _NOTE_TOKEN_RE.finditer(text):
+        key = match.group("key")
+        if key in names:
+            values.setdefault(key, []).append(match.group("value"))
+    return values
+
+
+def parse_permit_note(note_text):
+    """Parse a permit note or None. Every required token must appear
+    exactly once with a valid phase and lineage value; ``retry_origin``
+    must parse and rides only a retry permit."""
+    if not isinstance(note_text, str) or \
+            not note_text.startswith(PERMIT_NOTE_PREFIX):
+        return None
+    required = ("claim_runtime", "claim_session", "claim_started_at",
+                "phase", "expected_fire_at", "fire_lineage")
+    fields = {}
+    for chunk in note_text.split("|"):
+        if not chunk or "=" not in chunk:
+            continue
+        key, _, value = chunk.partition("=")
+        if key in fields and (key in required or key == "retry_origin"):
+            return None  # a duplicate token is malformed, never guessed
+        fields[key] = value
+    if any(not fields.get(key) for key in required):
+        return None
+    if fields["phase"] not in PERMIT_PHASES:
+        return None
+    if fields["fire_lineage"] not in FIRE_LINEAGE_VALUES:
+        return None
+    permit = {key: fields[key] for key in required}
+    permit["retry_origin"] = None
+    if "retry_origin" in fields:
+        if fields["fire_lineage"] != "retry" or \
+                parse_retry_origin_token(fields["retry_origin"]) is None:
+            return None
+        permit["retry_origin"] = fields["retry_origin"]
+    return permit
+
+
+def retry_marker_text(automation_id, scheduled_at_ms, disposition,
+                      carrier=None, carrier_scheduled_at=None,
+                      payload_path=None):
+    """The ``carrier-retry-arm|`` arming marker text. Null members render
+    as ``null``, a None ``scheduled_at`` included, so a
+    missing origin stays visibly invalid to the retention guard."""
+    if disposition not in ("armed", "parked"):
+        raise ValueError("disposition must be armed or parked")
+    parts = [
+        CARRIER_RETRY_ARM_PREFIX.rstrip("|"),
+        "automation_id=%s" % automation_id,
+        "scheduled_at=%s" % (int(scheduled_at_ms) if scheduled_at_ms is not None
+                             else "null"),
+        "disposition=%s" % disposition,
+        "carrier=%s" % (carrier if carrier else "null"),
+        "carrier_scheduled_at=%s" % (int(carrier_scheduled_at)
+                                     if carrier_scheduled_at is not None
+                                     else "null"),
+        "payload_path=%s" % (payload_path if payload_path else "null"),
+    ]
+    return "|".join(parts)
+
+
+def parse_retry_marker(note_text):
+    """Parse a ``carrier-retry-arm|`` marker or None. ``null`` members
+    parse as None; an invalid ``scheduled_at`` parses as None so the
+    retention guard reads the marker as protected, never as prunable."""
+    if not isinstance(note_text, str) or \
+            not note_text.startswith(CARRIER_RETRY_ARM_PREFIX):
+        return None
+    fields = {}
+    for chunk in note_text.split("|"):
+        if not chunk or "=" not in chunk:
+            continue
+        key, _, value = chunk.partition("=")
+        fields[key] = value
+    if not fields.get("automation_id") or not fields.get("disposition"):
+        return None
+    if fields["disposition"] not in ("armed", "parked"):
+        return None
+    carrier = fields.get("carrier")
+    carrier = carrier if carrier not in (None, "", "null") else None
+    carrier_raw = fields.get("carrier_scheduled_at")
+    carrier_sched = None
+    if carrier_raw not in (None, "", "null"):
+        try:
+            carrier_sched = int(carrier_raw)
+        except (TypeError, ValueError):
+            carrier_sched = None
+    payload = fields.get("payload_path")
+    payload = payload if payload not in (None, "", "null") else None
+    return {
+        "automation_id": fields["automation_id"],
+        "scheduled_at": _parse_ts_ms(fields.get("scheduled_at")),
+        "disposition": fields["disposition"],
+        "carrier": carrier,
+        "carrier_scheduled_at": carrier_sched,
+        "payload_path": payload,
+    }
+
+
+def carrier_exit_note_text(automation_id, scheduled_at_ms, outcome, detail):
+    """The ``carrier-exit|`` note text; ``scheduled_at`` is epoch ms or the
+    literal ``null`` for an unscheduled session."""
+    if outcome not in CARRIER_EXIT_OUTCOMES:
+        raise ValueError("outcome must be one of %s" % (CARRIER_EXIT_OUTCOMES,))
+    parts = [
+        CARRIER_EXIT_PREFIX.rstrip("|"),
+        "automation_id=%s" % (automation_id if automation_id is not None
+                              else "null"),
+        "scheduled_at=%s" % (int(scheduled_at_ms)
+                             if scheduled_at_ms is not None else "null"),
+        "outcome=%s" % outcome,
+        "detail=%s" % detail,
+    ]
+    return "|".join(parts)
+
+
+def parse_carrier_exit_note(note_text):
+    """Parse a ``carrier-exit|`` note or None; the key members must be
+    present for the note to be the keyed record."""
+    if not isinstance(note_text, str) or \
+            not note_text.startswith(CARRIER_EXIT_PREFIX):
+        return None
+    fields = {}
+    for chunk in note_text.split("|"):
+        if not chunk or "=" not in chunk:
+            continue
+        key, _, value = chunk.partition("=")
+        fields[key] = value
+    if not fields.get("automation_id") or not fields.get("scheduled_at") \
+            or not fields.get("outcome"):
+        return None
+    return fields
+
+
+def carrier_exit_note_key(note_text):
+    fields = parse_carrier_exit_note(note_text)
+    if fields is None:
+        return None
+    return (fields["automation_id"], fields["scheduled_at"])
+
+
+def _identity_token(value):
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _entry_base_target(target):
+    """The target a children[] entry or park names, stripped of the
+    ``(idle)`` and ``(in-session)`` record markers (the legacy
+    ``(authoring, in-session)`` spelling included)."""
+    text = (target or "").strip()
+    for marker in (" (in-session)", " (idle)", " (authoring, in-session)"):
+        if text.endswith(marker):
+            text = text[: -len(marker)].strip()
+    return text
+
+
+def unresolved_permit_for_target(children, target):
+    """The unresolved permit row (phase before-create or create-submitted)
+    naming the target, or None. The permit row is the sole source of that
+    target's in-flight owner and phase."""
+    for entry in children or []:
+        if not isinstance(entry, dict):
+            continue
+        if _entry_base_target(entry.get("target") or "") != target:
+            continue
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        if permit and permit.get("phase") in PERMIT_PHASES:
+            return entry
+    return None
+
+
+def lineage_tokens(text):
+    """Read the fire-time lineage tokens from any note or prompt text.
+    Returns ``{"state": "absent"}`` when neither token appears,
+    ``{"state": "malformed", "reason": ...}`` on duplicate or invalid
+    tokens, and ``{"state": "ok", "fire_lineage": ..., "retry_origin":
+    (id, ms)|None}`` otherwise. A bare ``retry_origin`` reads as retry
+    lineage; an ``ordinary`` snapshot carrying an origin is malformed."""
+    values = _scan_note_tokens(text, ("fire_lineage", "retry_origin"))
+    fire_lineage = values.get("fire_lineage", [])
+    retry_origin = values.get("retry_origin", [])
+    if not fire_lineage and not retry_origin:
+        return {"state": "absent"}
+    if len(fire_lineage) > 1 or len(retry_origin) > 1:
+        return {"state": "malformed", "reason": "duplicate-lineage-token"}
+    origin = None
+    if retry_origin:
+        origin = parse_retry_origin_token(retry_origin[0])
+        if origin is None:
+            return {"state": "malformed", "reason": "malformed-retry-origin"}
+    if fire_lineage and fire_lineage[0] not in FIRE_LINEAGE_VALUES:
+        return {"state": "malformed", "reason": "invalid-fire-lineage"}
+    if fire_lineage and fire_lineage[0] == "ordinary":
+        if origin is not None:
+            return {"state": "malformed",
+                    "reason": "ordinary-with-retry-origin"}
+        return {"state": "ok", "fire_lineage": "ordinary", "retry_origin": None}
+    return {"state": "ok", "fire_lineage": "retry", "retry_origin": origin}
+
+
+def lineage_from_children(children, automation_id, scheduled_at_ms):
+    """Join the fire-ledger key to the unique scheduler-state child entry
+    by ``(automation_id, fire_at)`` and read its immutable fire-time
+    note snapshot. Missing or duplicate child proof, a missing note, and
+    malformed, duplicate, or stale tokens are unknown and never guess."""
+    matches = []
+    for entry in children or []:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("automation_id") != automation_id:
+            continue
+        fire_ms = _parse_ts_ms(entry.get("fire_at"))
+        if fire_ms is None or int(fire_ms) != int(scheduled_at_ms):
+            continue
+        matches.append(entry)
+    if not matches:
+        return {"state": "unknown", "reason": "missing-child-proof"}
+    if len(matches) > 1:
+        return {"state": "unknown", "reason": "duplicate-child-proof"}
+    note = matches[0].get("note")
+    if not isinstance(note, str) or not note.strip():
+        return {"state": "unknown", "reason": "missing-lineage-snapshot"}
+    tokens = lineage_tokens(note)
+    if tokens["state"] == "absent":
+        return {"state": "unknown", "reason": "missing-lineage-snapshot"}
+    if tokens["state"] == "malformed":
+        return {"state": "unknown", "reason": tokens["reason"]}
+    origin = tokens.get("retry_origin")
+    if tokens["fire_lineage"] == "retry":
+        if origin is not None:
+            span = int(scheduled_at_ms) - int(origin[1])
+            if origin[1] > int(scheduled_at_ms) or span > DEFAULT_WINDOW_MS:
+                return {"state": "unknown", "reason": "stale-origin",
+                        "fire_lineage": "retry",
+                        "retry_origin": {"automation_id": origin[0],
+                                         "scheduled_at": origin[1]}}
+            return {"state": "keyed", "reason": "ok", "fire_lineage": "retry",
+                    "retry_origin": {"automation_id": origin[0],
+                                     "scheduled_at": origin[1]}}
+        return {"state": "unknown", "reason": "missing-retry-origin"}
+    return {"state": "ordinary", "reason": "ok", "fire_lineage": "ordinary",
+            "retry_origin": None}
+
+
+def prompt_lineage_agreement(prompt, fire_lineage, retry_origin=None,
+                             strict=False):
+    """Compare an available current prompt with the immutable child-note
+    fire-time snapshot. Returns ``("unavailable", ...)`` for a missing or
+    empty prompt, ``("conflict", reason)`` when any lineage token
+    disagrees, and ``("agree", reason)`` otherwise. Under ``strict``
+    (the repair path) a retry snapshot additionally requires the exact
+    origin key in the prompt; the witness path treats the snapshot as
+    governing when the prompt carries no lineage tokens."""
+    if not isinstance(prompt, str) or not prompt.strip():
+        return ("unavailable", "prompt-unavailable")
+    tokens = lineage_tokens(prompt)
+    if tokens["state"] == "absent":
+        if strict and fire_lineage == "retry":
+            return ("conflict", "prompt-missing-retry-origin")
+        return ("agree", "no-lineage-tokens")
+    if tokens["state"] == "malformed":
+        return ("conflict", tokens.get("reason", "prompt-malformed"))
+    prompt_lineage = tokens.get("fire_lineage")
+    prompt_origin = tokens.get("retry_origin")
+    if prompt_lineage is not None and prompt_lineage != fire_lineage:
+        return ("conflict", "prompt-lineage-mismatch")
+    if fire_lineage == "retry":
+        if strict and prompt_origin is None:
+            return ("conflict", "prompt-missing-retry-origin")
+        if prompt_origin is not None and retry_origin is not None \
+                and tuple(prompt_origin) != tuple(retry_origin):
+            return ("conflict", "prompt-retry-origin-mismatch")
+    elif prompt_origin is not None:
+        return ("conflict", "prompt-carries-retry-origin")
+    return ("agree", "prompt-lineage-agrees")
+
+
+def _read_automation_prompt(db_path, workspace_key, automation_id):
+    """The current automation prompt, or None when the record is absent,
+    the schema lacks the column, or the read fails; None is an absent
+    field, never an empty agreement."""
+    try:
+        conn = _connect_ro(db_path)
+    except (FileNotFoundError, sqlite3.Error):
+        return None
+    try:
+        try:
+            columns = _table_columns(conn, _AUTOMATIONS_TABLE)
+            if columns is None or \
+                    not REQUIRED_AUTOMATION_COLUMNS.issubset(columns):
+                return None
+            row = conn.execute(
+                "SELECT prompt FROM %s WHERE automation_id = ?"
+                " AND workspace_key = ?" % _AUTOMATIONS_TABLE,
+                (automation_id, workspace_key)).fetchone()
+        except sqlite3.Error:
+            return None
+    finally:
+        conn.close()
+    if not row or not isinstance(row[0], str) or not row[0].strip():
+        return None
+    return row[0]
+
+
+def classify_fire_lineage(db_path, state_path, automation_id, scheduled_at_ms,
+                          workspace_key, session_db=None):
+    """The census lineage witness: join the terminal fire-ledger row to the
+    unique scheduler-state child entry by ``(automation_id, scheduled_at)``
+    and classify ``ordinary``, ``keyed`` (with its parsed ``retry_origin``),
+    or unknown. The child note is the fire-time snapshot; a current prompt,
+    when available, is only a consistency check and a conflicting prompt
+    demotes. The returned payload carries structured members only and never
+    a prompt body. Duplicate run rows for the key, a nonterminal row, and
+    every session-store demotion pass through as the row read's unknown."""
+    row = read_fire_outcome(db_path, automation_id, scheduled_at_ms,
+                            workspace_key, session_db=session_db)
+    if row.get("status") != "terminal":
+        return row
+    try:
+        _, state = _load_state(state_path)
+    except (OSError, ValueError):
+        return _unknown("state-unreadable", automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    children = state.get("children") if isinstance(state, dict) else None
+    snapshot = lineage_from_children(
+        children if isinstance(children, list) else [],
+        automation_id, scheduled_at_ms)
+    if snapshot["state"] == "unknown":
+        return _unknown(snapshot["reason"], automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    prompt = _read_automation_prompt(db_path, workspace_key, automation_id)
+    agree, _reason = prompt_lineage_agreement(
+        prompt, snapshot["fire_lineage"], snapshot.get("retry_origin"))
+    if agree == "conflict":
+        return _unknown("prompt-conflict", automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    return {
+        "status": "terminal",
+        "reason": "ok",
+        "lineage": snapshot["state"],
+        "retry_origin": snapshot.get("retry_origin"),
+        "automation_id": automation_id,
+        "scheduled_at": int(scheduled_at_ms),
+        "workspace_key": workspace_key,
+        "run_id": row.get("run_id"),
+        "outcome": row.get("outcome"),
+        "session_id": row.get("session_id"),
+        "prompt_consistent": True if agree == "agree" else None,
+    }
+
+
+def _member_lineage_fields(state_children, automation_id, scheduled_at_ms,
+                           prompt=None, record_present=False):
+    """The per-member lineage lens the census verdict reports beside each
+    member: report-only classification from the unique child-note snapshot,
+    with the prompt used only as a consistency check and never returned."""
+    snapshot = lineage_from_children(state_children, automation_id,
+                                     scheduled_at_ms)
+    fields = {
+        "lineage": UNKNOWN,
+        "lineage_reason": snapshot.get("reason"),
+        "lineage_retry_origin": None,
+        "prompt_consistent": None,
+    }
+    if snapshot["state"] == "keyed":
+        fields["lineage"] = "keyed"
+        origin = snapshot.get("retry_origin") or {}
+        fields["lineage_retry_origin"] = retry_origin_token(
+            origin.get("automation_id"), origin.get("scheduled_at"))
+    elif snapshot["state"] == "ordinary":
+        fields["lineage"] = "ordinary"
+    if snapshot["state"] in ("ordinary", "keyed") and record_present:
+        agree, _reason = prompt_lineage_agreement(
+            prompt, snapshot["fire_lineage"], snapshot.get("retry_origin"))
+        fields["prompt_consistent"] = True if agree == "agree" else (
+            False if agree == "conflict" else None)
+    return fields
+
+
+def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state"):
+    """The targeted-edit worker for Task 1's keyed state writes: acquire
+    the shared state-write lock, read, let ``mutate(state)`` decide and
+    mutate in place, re-read immediately before replace, and retry once on
+    drift. ``mutate`` returns an outcome dict; a truthy ``no_write`` key
+    records a decision-only outcome (a failed recheck, idempotent reuse)
+    and performs no write. Lock timeout and unresolved drift report
+    unknown without writing."""
+    try:
+        with scheduler_state_write_lock(state_path, operation=operation):
+            for _attempt in (0, 1):
+                raw, state = _load_state(state_path)
+                decision = mutate(state)
+                if decision.get("no_write"):
+                    return decision
+                fresh_raw, _ = _load_state(state_path)
+                if fresh_raw != raw:
+                    continue  # retry against fresh bytes while still locked
+                payload = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
+                _atomic_write(state_path, payload.encode("utf-8"))
+                return decision
+    except StateWriteLockTimeout as exc:
+        return {
+            "status": UNKNOWN,
+            "reason": "state-write-lock-timeout",
+            "wait_seconds": exc.timeout,
+            "last_recorded_lock_metadata": exc.owner,
+        }
+    return {
+        "status": UNKNOWN,
+        "reason": "state-drift-unresolved",
+        "note": "second drift recorded as a loss; no write performed",
+    }
+
+
+def _child_entry_protected(entry, now_ms=None):
+    """A children[] entry every appender and trim path must preserve: an
+    unresolved permit row, a row still needed by lane or liveness rules
+    (a non-terminal outcome), or a terminal row whose parseable
+    ``fire_at`` sits inside its own 24-hour own-slot window (the
+    ``carrier-retry-arm|`` marker paragraph's slot protection mirrored for
+    the fire-time lineage snapshot). Terminal rows whose fire time is
+    outside their own slot or unparseable are the only proven-safe
+    release candidates."""
+    if not isinstance(entry, dict):
+        return True
+    note = entry.get("note")
+    if isinstance(note, str):
+        permit = parse_permit_note(note)
+        if permit and permit.get("phase") in PERMIT_PHASES:
+            return True
+    if entry.get("outcome") in LIVE_OUTCOMES:
+        return True
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+    fire_ms = _parse_ts_ms(entry.get("fire_at"))
+    if fire_ms is None:
+        return False
+    return within_own_slot(fire_ms, current_ms)
+
+
+def _plan_children_trim(children, cap=CHILD_RETENTION_CAP, now_ms=None):
+    """Plan the keep-last-20 trim for one append without mutating: the
+    oldest proven-safe pre-existing victims the append must evict, and
+    whether enough of them exist (False when protected entries keep the
+    list over the cap, so the append and its create defer). The plan reads
+    the pre-append list, so the appended entry never counts as its own
+    trim victim."""
+    needed = len(children) + 1 - cap
+    if needed <= 0:
+        return [], True
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+    safe = [index for index, entry in enumerate(children)
+            if not _child_entry_protected(entry, current_ms)]
+    if len(safe) < needed:
+        return safe, False
+    return safe[:needed], True
+
+
+def append_child_row(state_path, entry, cap=CHILD_RETENTION_CAP,
+                     now_ms=None):
+    """Append one children[] entry through the shared protected trim: the
+    unresolved permits, the lane/liveness rows, and the in-slot fire-time
+    snapshots are never pruned; when no proven-safe victim exists the
+    append defers with ``child-permit-retention-saturated`` and preserves
+    existing state."""
+    def mutate(state):
+        children = state.get("children")
+        if not isinstance(children, list):
+            children = []
+            state["children"] = children
+        victim_indices, complete = _plan_children_trim(children, cap=cap,
+                                                       now_ms=now_ms)
+        if not complete:
+            return {"status": "deferred",
+                    "reason": "child-permit-retention-saturated",
+                    "cap": cap, "no_write": True}
+        children.append(entry)
+        pruned = []
+        for index in sorted(victim_indices, reverse=True):
+            pruned.append(children.pop(index).get("target"))
+        return {"status": "appended", "reason": "child-row-recorded",
+                "target": entry.get("target"), "pruned_targets": pruned}
+    return _targeted_state_edit(state_path, mutate, operation="child-append")
+
+
+def runtime_local_capacity(children, live_worker_rows, deciding_runtime,
+                           cap=RUNTIME_LOCAL_CAP):
+    """The deciding runtime's live-worker count plus every unresolved
+    same-runtime permit, each counted once. Active workers come from the
+    runtime listing rows and the live pending children[] rows (permit rows
+    excluded, they count through their own permit); a fully identified
+    (runtime_id, session_id) pair deduplicates across both sources and lets
+    a permit represented by its matching live row count once inside that
+    row's slot. A permit is excluded from the local count only when its
+    ``claim_runtime`` and ``claim_session`` exactly match a row's identity;
+    missing, null, malformed, or conflicting identity stays unknown/shared
+    and counts conservatively against the deciding runtime."""
+    slots = 0
+    unknown_identities = 0
+    represented = set()
+
+    def worker_identity(row):
+        if not isinstance(row, dict):
+            return (None, None)
+        return (_identity_token(row.get("runtime_id")),
+                _identity_token(row.get("session_id")))
+
+    for row in live_worker_rows or []:
+        rid, sid = worker_identity(row)
+        if rid is None or sid is None:
+            slots += 1
+            unknown_identities += 1
+            continue
+        if (rid, sid) in represented:
+            continue
+        represented.add((rid, sid))
+        if rid == deciding_runtime:
+            slots += 1
+    for entry in children or []:
+        if not isinstance(entry, dict):
+            continue
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        if permit and permit.get("phase") in PERMIT_PHASES:
+            continue  # a permit counts through its own claim below
+        if entry.get("outcome") not in LIVE_OUTCOMES:
+            continue  # terminal rows occupy no live capacity slot
+        rid, sid = worker_identity(entry)
+        if rid is None or sid is None:
+            slots += 1
+            unknown_identities += 1
+            continue
+        if (rid, sid) in represented:
+            continue
+        represented.add((rid, sid))
+        if rid == deciding_runtime:
+            slots += 1
+    permits_local = 0
+    for entry in children or []:
+        if not isinstance(entry, dict):
+            continue
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        if not permit or permit.get("phase") not in PERMIT_PHASES:
+            continue
+        claim_rid = _identity_token(permit.get("claim_runtime"))
+        claim_sid = _identity_token(permit.get("claim_session"))
+        if claim_rid is not None and claim_sid is not None \
+                and (claim_rid, claim_sid) in represented:
+            if claim_rid == deciding_runtime:
+                permits_local += 1
+            continue  # already represented by its matching live row: once
+        if claim_rid == deciding_runtime:
+            slots += 1
+            permits_local += 1
+        else:
+            # another-runtime tag without exact corroborating row identity
+            # is unknown/shared and counts conservatively
+            slots += 1
+            permits_local += 1
+    return {
+        "status": "ok",
+        "count": slots,
+        "cap": cap,
+        "admits": slots < cap,
+        "unresolved_permits_considered": permits_local,
+        "unknown_identities": unknown_identities,
+    }
+
+
+def _new_permit_child_entry(target, kind, note, stamp,
+                            dispatch_plan_sha=None):
+    return {
+        "automation_id": None,
+        "kind": kind,
+        "target": target,
+        "created_at": stamp,
+        "requested_at": None,
+        "fire_at": None,
+        "quota_status": "ok",
+        "outcome": "pending",
+        "outcome_checked_at": None,
+        "progress_mark": None,
+        "resume_count": 0,
+        "outcome_reason": None,
+        "dispatch_plan_sha": dispatch_plan_sha,
+        "quota_signal": None,
+        "worktree": None,
+        "note": note,
+    }
+
+
+def acquire_child_create_permit(state_path, target, kind, claim_runtime,
+                                claim_session, expected_fire_at, fire_lineage,
+                                retry_origin=None, now_iso=None,
+                                live_worker_rows=None, cap=RUNTIME_LOCAL_CAP,
+                                same_target_park="preserve",
+                                dispatch_plan_sha=None, now_ms=None):
+    """One per-target child-create permit acquisition under
+    ``scheduler_state_write_lock``: recheck target collisions, the
+    same-target park, retry-origin state, the absence of an unresolved
+    permit for the target, and the active runtime's cap of three (each
+    same-runtime unresolved permit counting once, other-runtime permits
+    excluded only on exact corroborated identity), then append the
+    standard child row with ``outcome=pending`` and the permit note while
+    ``fire_at`` and the automation id stay null. Distinct eligible targets
+    proceed under their own permits. ``same_target_park="prevent"`` is the
+    initial retry claim's reading (an active same-target park prevents the
+    claim); ``"preserve"`` is ordinary Step 5 dispatch reading an existing
+    retained park. Unverifiable identity creates nothing."""
+    if fire_lineage not in FIRE_LINEAGE_VALUES:
+        return _unknown("invalid-fire-lineage", target=target)
+    if fire_lineage == "retry" and \
+            parse_retry_origin_token(retry_origin or "") is None:
+        return _unknown("retry-origin-required", target=target)
+    if fire_lineage == "ordinary" and retry_origin:
+        return _unknown("ordinary-forbids-retry-origin", target=target)
+    if not _identity_token(claim_runtime) or not _identity_token(claim_session):
+        return _unknown("identity-unavailable", target=target)
+    stamp = now_iso or iso_from_epoch_ms(_now_ms())
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+    note = permit_note_text(claim_runtime, claim_session, stamp,
+                            "before-create", expected_fire_at, fire_lineage,
+                            retry_origin=retry_origin)
+    origin_key = parse_retry_origin_token(retry_origin) \
+        if fire_lineage == "retry" else None
+
+    def mutate(state):
+        children = state.get("children")
+        if not isinstance(children, list):
+            children = []
+            state["children"] = children
+        park = state.get("pending_dispatch")
+        park_names_target = isinstance(park, dict) and \
+            _entry_base_target(park.get("target") or "") == target
+        # target collisions: an active same-target child (the target's own
+        # unresolved permit row is not a collision with itself)
+        for entry in children:
+            if not isinstance(entry, dict) or \
+                    _entry_base_target(entry.get("target") or "") != target \
+                    or entry.get("outcome") not in LIVE_OUTCOMES:
+                continue
+            entry_note = entry.get("note")
+            entry_permit = parse_permit_note(entry_note) \
+                if isinstance(entry_note, str) else None
+            if entry_permit and entry_permit.get("phase") in PERMIT_PHASES:
+                continue
+            return {"status": UNKNOWN,
+                    "reason": "same-target-child-in-flight",
+                    "target": target, "no_write": True}
+        # a same-target park
+        if park_names_target and same_target_park == "prevent":
+            return {"status": UNKNOWN, "reason": "same-target-park-prevents-claim",
+                    "target": target, "no_write": True}
+        # retry-origin state: a permit reserving the key or a decided marker
+        if origin_key is not None:
+            for entry in children:
+                entry_note = entry.get("note")
+                permit = parse_permit_note(entry_note) \
+                    if isinstance(entry_note, str) else None
+                if permit and permit.get("phase") in PERMIT_PHASES and \
+                        parse_retry_origin_token(
+                            permit.get("retry_origin") or "") == origin_key:
+                    return {"status": UNKNOWN,
+                            "reason": "retry-key-reserved-by-permit",
+                            "target": target, "no_write": True}
+            for existing in state.get("notes") or []:
+                marker = parse_retry_marker(
+                    existing.get("note") if isinstance(existing, dict) else None)
+                if marker and (marker.get("automation_id"),
+                               marker.get("scheduled_at")) == origin_key:
+                    return {"status": UNKNOWN,
+                            "reason": "retry-key-already-decided",
+                            "target": target, "no_write": True}
+            block = marker_retention_block(state.get("notes") or [],
+                                           current_ms)
+            if block is not None:
+                return {"status": "held", "reason": "marker-retention-saturated",
+                        "target": target, "no_write": True}
+        # absence of an unresolved permit for the target
+        if unresolved_permit_for_target(children, target) is not None:
+            return {"status": UNKNOWN, "reason": "same-target-permit-unresolved",
+                    "target": target, "no_write": True}
+        # the active runtime's cap of three under the permit lock
+        capacity = runtime_local_capacity(children, live_worker_rows,
+                                          claim_runtime, cap=cap)
+        if not capacity["admits"]:
+            return {"status": UNKNOWN, "reason": "runtime-local-capacity-full",
+                    "target": target, "capacity": capacity, "no_write": True}
+        victim_indices, complete = _plan_children_trim(children,
+                                                       now_ms=current_ms)
+        if not complete:
+            return {"status": "deferred",
+                    "reason": "child-permit-retention-saturated",
+                    "target": target, "no_write": True}
+        entry = _new_permit_child_entry(target, kind, note, stamp,
+                                        dispatch_plan_sha=dispatch_plan_sha)
+        children.append(entry)
+        for index in sorted(victim_indices, reverse=True):
+            children.pop(index)
+        return {"status": "recorded", "reason": "permit-recorded",
+                "target": target, "expected_fire_at": expected_fire_at,
+                "note": note}
+    return _targeted_state_edit(state_path, mutate,
+                                operation="child-create-permit")
+
+
+def _replace_note_token(note_text, key, value):
+    chunks = [
+        "%s=%s" % (key, value)
+        if "=" in chunk and chunk.partition("=")[0] == key else chunk
+        for chunk in note_text.split("|")
+    ]
+    return "|".join(chunks)
+
+
+def _strip_note_token(note_text, key):
+    return "|".join(
+        chunk for chunk in note_text.split("|")
+        if not ("=" in chunk and chunk.partition("=")[0] == key))
+
+
+def mark_permit_submitted(state_path, target):
+    """Atomically move the target's permit ``phase=before-create`` to
+    ``phase=create-submitted`` under the lock, preserving every other
+    token. This runs immediately before the external create call, which
+    itself stays outside the lock. A permit already submitted is refused
+    (its submission is uncertain; a second create is never issued)."""
+    def mutate(state):
+        children = state.get("children") or []
+        entry = unresolved_permit_for_target(children, target)
+        if entry is None:
+            return {"status": UNKNOWN, "reason": "permit-absent",
+                    "target": target, "no_write": True}
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        if permit is None:
+            return {"status": UNKNOWN, "reason": "permit-note-unparseable",
+                    "target": target, "no_write": True}
+        if permit["phase"] == "create-submitted":
+            return {"status": UNKNOWN, "reason": "permit-already-submitted",
+                    "target": target, "no_write": True}
+        entry["note"] = _replace_note_token(note, "phase", "create-submitted")
+        return {"status": "recorded", "reason": "phase-create-submitted",
+                "target": target}
+    return _targeted_state_edit(state_path, mutate,
+                                operation="permit-submitted")
+
+
+def _find_origin_marker(state, origin_token):
+    """The first notes[] entry carrying a ``carrier-retry-arm|`` marker for
+    the origin key, or None."""
+    origin = parse_retry_origin_token(origin_token)
+    if origin is None:
+        return None
+    for entry in state.get("notes") or []:
+        marker = parse_retry_marker(
+            entry.get("note") if isinstance(entry, dict) else None)
+        if marker and (marker.get("automation_id"),
+                       marker.get("scheduled_at")) == origin:
+            return entry
+    return None
+
+
+def _finalize_marker_for_origin(state, origin_token, carrier_id,
+                                carrier_scheduled_at_ms, stamp=None,
+                                now_ms=None):
+    """Create-or-update the origin key's ``carrier-retry-arm|`` marker to
+    the finalized ``armed`` record: an existing null-carrier marker is
+    updated in place, a missing marker is appended with the origin key
+    preserved and the payload path consumed. The caller owns the
+    retention-saturation hold for the append; the append itself prunes to
+    the newest 30 through the shared prefix retention, its victims already
+    proven safe by that hold, so a success finalize cannot land over-cap
+    marker state the verifier would flag."""
+    origin = parse_retry_origin_token(origin_token)
+    if origin is None:
+        return
+    existing = _find_origin_marker(state, origin_token)
+    if existing is not None:
+        marker = parse_retry_marker(existing.get("note"))
+        if marker is not None and marker.get("carrier") is None:
+            existing["note"] = retry_marker_text(
+                origin[0], origin[1], "armed", carrier=carrier_id,
+                carrier_scheduled_at=int(carrier_scheduled_at_ms),
+                payload_path=None)
+        return
+    notes = state.get("notes")
+    if not isinstance(notes, list):
+        notes = []
+        state["notes"] = notes
+    notes.append({"at": stamp or iso_from_epoch_ms(_now_ms()),
+                  "note": retry_marker_text(
+                      origin[0], origin[1], "armed", carrier=carrier_id,
+                      carrier_scheduled_at=int(carrier_scheduled_at_ms),
+                      payload_path=None)})
+    prune_ms = _now_ms() if now_ms is None else int(now_ms)
+    _apply_prefix_retention(
+        notes, CARRIER_RETRY_ARM_PREFIX, cap=MARKER_RETENTION_CAP,
+        stamp_of=_marker_stamp,
+        protect=lambda entry: _marker_protected(_entry_note(entry), prune_ms))
+
+
+def finalize_child_success(state_path, target, automation_id, scheduled_at_ms,
+                           fire_at_iso, now_iso=None, mutation_session=None,
+                           now_ms=None):
+    """Verified success: update the permit row with the returned automation
+    id and the exact schedule, drop the phase token (the row stops being an
+    unresolved permit), write mutation attribution beside the preserved
+    fire-lineage tokens, create-or-update the origin key's retry marker to
+    the finalized ``armed`` record (carrier and exact verified schedule
+    recorded, payload path consumed), and clear ``pending_dispatch`` only
+    when it still names the dispatched target. A marker retention hold
+    stops the whole edit before any write. The caller consumes any paired
+    payload copy only after this edit survives."""
+    stamp = now_iso or iso_from_epoch_ms(_now_ms())
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+
+    def mutate(state):
+        children = state.get("children") or []
+        entry = unresolved_permit_for_target(children, target)
+        if entry is None:
+            return {"status": UNKNOWN, "reason": "permit-absent",
+                    "target": target, "no_write": True}
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        if permit is None:
+            return {"status": UNKNOWN, "reason": "permit-note-unparseable",
+                    "target": target, "no_write": True}
+        if permit.get("retry_origin") and \
+                _find_origin_marker(state, permit["retry_origin"]) is None:
+            candidate_origin = parse_retry_origin_token(
+                permit["retry_origin"])
+            block = marker_retention_block(
+                state.get("notes") or [], current_ms,
+                candidate_stamp=candidate_origin[1]
+                if candidate_origin is not None else None)
+            if block is not None:
+                return {"status": "held",
+                        "reason": "marker-retention-saturated",
+                        "victims": block.get("victims"),
+                        "target": target, "no_write": True}
+        entry["automation_id"] = automation_id
+        entry["fire_at"] = fire_at_iso
+        new_note = _strip_note_token(note, "phase")
+        if mutation_session:
+            new_note = _replace_note_token(new_note, "mutation_session",
+                                           mutation_session) \
+                if "mutation_session=" in new_note \
+                else (new_note + "|mutation_session=%s" % mutation_session
+                      if new_note else "mutation_session=%s" % mutation_session)
+        if new_note:
+            entry["note"] = new_note
+        else:
+            entry.pop("note", None)
+        if permit.get("retry_origin"):
+            _finalize_marker_for_origin(state, permit["retry_origin"],
+                                        automation_id, scheduled_at_ms,
+                                        stamp=stamp, now_ms=current_ms)
+        park = state.get("pending_dispatch")
+        if isinstance(park, dict) and \
+                _entry_base_target(park.get("target") or "") == target:
+            state["pending_dispatch"] = None
+        return {"status": "finalized", "reason": "child-success-recorded",
+                "target": target, "automation_id": automation_id,
+                "scheduled_at": int(scheduled_at_ms)}
+    return _targeted_state_edit(state_path, mutate,
+                                operation="child-success")
+
+
+def _record_lane_reason(state, kind, reason):
+    decisions = state.get("decision_reason")
+    if not isinstance(decisions, dict):
+        decisions = {"execution": "", "authoring": ""}
+    lane = "execution" if kind == "execute" else "authoring"
+    decisions[lane] = reason
+    state["decision_reason"] = decisions
+
+
+def finalize_child_refusal(state_path, target, kind, reason, now_iso=None,
+                           fire_lineage=None, retry_origin=None,
+                           paired_payload_path=None, popped_from_queue=False,
+                           now_ms=None):
+    """A confirmed refusal: remove the permit and apply the park rules.
+    For a refused retry, write ``disposition=parked`` with the exact
+    retry-origin payload in the origin-keyed pair, and touch
+    ``pending_dispatch`` only when the singleton field is empty or already
+    names the target, never replacing an unrelated park. For a fresh
+    ordinary target, park only when ``pending_dispatch`` is empty; a
+    foreign park is preserved byte-for-byte, a popped execution target
+    returns to ``execution_queue``, an authoring target stays in the
+    backlog, and the refusal records the exact ``decision_reason``. For an
+    existing ``pending_dispatch`` target the exact park and payload are
+    retained. The marker-saturation guard holds before the park write and
+    reports ``marker-retention-saturated`` for re-evaluation next survey."""
+    stamp = now_iso or iso_from_epoch_ms(_now_ms())
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+    origin = parse_retry_origin_token(retry_origin or "") \
+        if fire_lineage == "retry" else None
+    if fire_lineage == "retry" and origin is None:
+        return _unknown("retry-origin-required", target=target)
+
+    def mutate(state):
+        children = state.get("children") or []
+        entry = unresolved_permit_for_target(children, target)
+        if entry is not None:
+            children.remove(entry)
+        park = state.get("pending_dispatch")
+        park_names_target = isinstance(park, dict) and \
+            _entry_base_target(park.get("target") or "") == target
+        if fire_lineage == "retry":
+            block = marker_retention_block(state.get("notes") or [],
+                                           current_ms,
+                                           candidate_stamp=origin[1])
+            if block is not None:
+                _record_lane_reason(state, kind, reason)
+                return {"status": "held",
+                        "reason": "marker-retention-saturated",
+                        "victims": block.get("victims"), "target": target,
+                        "permit_removed": True}
+            marker_text = retry_marker_text(
+                origin[0], origin[1], "parked", carrier=None,
+                carrier_scheduled_at=None, payload_path=paired_payload_path)
+            replaced = False
+            for existing in state.get("notes") or []:
+                marker = parse_retry_marker(
+                    existing.get("note") if isinstance(existing, dict) else None)
+                if marker and origin is not None and \
+                        (marker.get("automation_id"),
+                         marker.get("scheduled_at")) == origin:
+                    existing["note"] = marker_text
+                    replaced = True
+            if not replaced:
+                notes = state.get("notes")
+                if not isinstance(notes, list):
+                    notes = []
+                    state["notes"] = notes
+                notes.append({"at": stamp, "note": marker_text})
+                _apply_prefix_retention(
+                    notes, CARRIER_RETRY_ARM_PREFIX,
+                    cap=MARKER_RETENTION_CAP, stamp_of=_marker_stamp,
+                    protect=lambda entry: _marker_protected(
+                        _entry_note(entry), current_ms))
+            if park is None:
+                state["pending_dispatch"] = {
+                    "kind": kind, "target": target,
+                    "payload_slug": "execute", "decided_at": stamp}
+            _record_lane_reason(state, kind, reason)
+            return {"status": "parked", "reason": "retry-parked",
+                    "target": target, "payload_path": paired_payload_path}
+        # ordinary park rules
+        if park_names_target:
+            _record_lane_reason(state, kind, reason)
+            return {"status": "park-retained",
+                    "reason": "existing-park-retained", "target": target}
+        if park is None:
+            state["pending_dispatch"] = {
+                "kind": kind, "target": target, "payload_slug": "execute",
+                "decided_at": stamp}
+            _record_lane_reason(state, kind, reason)
+            return {"status": "parked", "reason": "target-parked",
+                    "target": target}
+        if popped_from_queue and kind == "execute":
+            queue = state.get("execution_queue")
+            if not isinstance(queue, list):
+                queue = []
+            if target not in queue:
+                queue.insert(0, target)
+            state["execution_queue"] = queue
+        _record_lane_reason(state, kind, reason)
+        return {"status": "queued", "reason": "foreign-park-preserved",
+                "target": target}
+    return _targeted_state_edit(state_path, mutate,
+                                operation="child-refusal")
+
+
+def _entry_note(entry):
+    """The note text of a notes[] entry (an object or a legacy plain
+    string); None for any other shape."""
+    if isinstance(entry, dict):
+        return entry.get("note")
+    if isinstance(entry, str):
+        return entry
+    return None
+
+
+def _marker_stamp(entry):
+    marker = parse_retry_marker(_entry_note(entry))
+    if marker is None:
+        return None
+    return marker.get("scheduled_at")
+
+
+def _marker_protected(note_text, now_ms):
+    """The newest-30 protection predicate for a ``carrier-retry-arm|``
+    victim: a missing or invalid origin ``scheduled_at``, an origin fire
+    still inside its 24-hour slot, a non-null ``carrier`` whose
+    ``carrier_scheduled_at`` is missing, invalid, or in-slot, or a parked
+    retry payload still required for discharge. An unparseable same-prefix
+    note is conservative and protected."""
+    marker = parse_retry_marker(note_text)
+    if marker is None:
+        return True
+    scheduled = marker.get("scheduled_at")
+    if scheduled is None:
+        return True
+    if now_ms - int(scheduled) <= DEFAULT_WINDOW_MS:
+        return True
+    if marker.get("carrier") is not None:
+        carrier_sched = marker.get("carrier_scheduled_at")
+        if carrier_sched is None or \
+                now_ms - int(carrier_sched) <= DEFAULT_WINDOW_MS:
+            return True
+    if marker.get("disposition") == "parked" and marker.get("payload_path"):
+        return True
+    return False
+
+
+def _exit_note_stamp(entry):
+    """The retention stamp for a ``carrier-exit|`` note: its
+    ``scheduled_at=<epoch-ms-or-null>`` member; a null-scheduled note
+    orders by its entry ``at`` member (the write timestamp, ISO or epoch
+    ms) so accumulated unscheduled exits prune by age instead of freezing
+    the cap. None only when neither member parses: a genuinely unparseable
+    stamp stays protected, never pruned."""
+    fields = parse_carrier_exit_note(_entry_note(entry))
+    if fields is None:
+        return None
+    raw = fields.get("scheduled_at")
+    if raw is not None and raw != "null":
+        try:
+            return int(raw)
+        except (TypeError, ValueError):
+            pass
+    at = entry.get("at") if isinstance(entry, dict) else None
+    if isinstance(at, str):
+        return _parse_ts_ms(at)
+    if isinstance(at, int):
+        return at
+    return None
+
+
+def _prefix_order_key(stamp_of):
+    """The shared same-prefix prune ordering: newest stamp first, a
+    stampless entry at the kept head. One ordering source serves the
+    executor's prune and every hold's plan built from it, so a plan
+    mirrors the prune it predicts exactly."""
+    def order_key(item):
+        stamp = stamp_of(item[1]) if stamp_of is not None else None
+        if stamp is None:
+            return float("-inf")
+        return -int(stamp)
+    return order_key
+
+
+def _prefix_entries(notes, prefix):
+    """The (index, entry) pairs whose note text carries the prefix."""
+    entries = []
+    for index, entry in enumerate(notes):
+        text = _entry_note(entry)
+        if isinstance(text, str) and text.startswith(prefix):
+            entries.append((index, entry))
+    return entries
+
+
+def _apply_prefix_retention(notes, prefix, cap=MARKER_RETENTION_CAP,
+                            stamp_of=None, protect=None):
+    """Keep at most the newest ``cap`` same-prefix notes, pruning only the
+    proven-safe older victims (``protect``) and never touching unrelated
+    notes. Returns the pruned note texts. ``stamp_of`` and ``protect``
+    receive the notes[] entry (an object or a legacy plain string), never
+    just the text, so an entry-level member such as ``at`` can stamp a
+    record whose keyed member is null. An unstamped entry sorts to the
+    kept head and survives only while ``protect`` holds it there."""
+    entries = _prefix_entries(notes, prefix)
+    if len(entries) <= cap:
+        return []
+    ordered = sorted(entries, key=_prefix_order_key(stamp_of))
+    pruned = []
+    drop_indices = set()
+    for index, entry in ordered[cap:]:
+        if protect is not None and protect(entry):
+            continue
+        drop_indices.add(index)
+        pruned.append(_entry_note(entry))
+    if drop_indices:
+        notes[:] = [entry for index, entry in enumerate(notes)
+                    if index not in drop_indices]
+    return pruned
+
+
+def marker_retention_block(notes, now_ms, cap=MARKER_RETENTION_CAP,
+                           candidate_stamp=None):
+    """The pre-write saturation guard: when appending one more
+    ``carrier-retry-arm|`` marker would prune the newest-30 set and any
+    victim is protected, return the hold (``marker-retention-saturated``
+    with the victims) so the caller stops before coverage marking, claim
+    transfer, create, or park; None means the prune is proven safe.
+    ``candidate_stamp`` (the origin stamp of the marker the caller is
+    about to append) makes the hold candidate-aware: the cap+1 prune is
+    planned including that candidate under the executor's own ordering
+    (``_prefix_order_key``), and the hold also fires when the candidate
+    falls into its own prune slice (a stale stamp would land inside it
+    and self-prune the decision marker or leave over-cap state the
+    verifier flags)."""
+    entries = _prefix_entries(notes, CARRIER_RETRY_ARM_PREFIX)
+    if len(entries) + 1 <= cap:
+        return None
+    # victims sort: a stampless marker rides the victim tail
+    # (protected -> hold fires) even though the executor would keep it
+    # at its head; NOT _prefix_order_key
+    ordered = sorted(
+        entries,
+        key=lambda item: -(_marker_stamp(item[1])
+                           if _marker_stamp(item[1]) is not None
+                           else float("-inf")))
+    victim_count = len(entries) + 1 - cap
+    victims = ordered[-victim_count:]
+    protected = [_entry_note(entry) for _index, entry in victims
+                 if _marker_protected(_entry_note(entry), now_ms)]
+    if protected:
+        return {"reason": "marker-retention-saturated",
+                "victims": [_entry_note(entry) for _index, entry in victims]}
+    if candidate_stamp is not None:
+        # the exit-note hold's plan-slice mirror: plan the cap+1 prune
+        # including the candidate under the executor's ordering; the
+        # synthetic candidate rides its index (no real entry carries
+        # len(notes))
+        order = _prefix_order_key(_marker_stamp)
+        candidate_index = len(notes)
+        candidate_key = -int(candidate_stamp)
+
+        def plan_key(item):
+            return candidate_key if item[0] == candidate_index \
+                else order(item)
+
+        planned_slice = sorted(entries + [(candidate_index, None)],
+                               key=plan_key)[cap:]
+        if any(index == candidate_index
+               for index, _entry in planned_slice):
+            return {"reason": "marker-retention-saturated",
+                    "victims": [_entry_note(entry)
+                                for _index, entry in planned_slice
+                                if _index != candidate_index]}
+    return None
+
+
+def evaluate_owner_status(provider_result, claim_session):
+    """The owner-status contract over the existing ``session_status.py``
+    provider response: only an exact echoed id with status ``terminal``
+    reads inactive; ``live`` holds; every other status, a malformed
+    response, and a response-id mismatch read unknown and hold. A missing
+    provider is unknown, never death."""
+    if provider_result is None:
+        return {"owner": "unknown", "reason": "provider-unavailable"}
+    if not isinstance(provider_result, dict):
+        return {"owner": "unknown", "reason": "provider-response-malformed"}
+    echoed = provider_result.get("session_id")
+    status = provider_result.get("status")
+    if echoed != claim_session:
+        return {"owner": "unknown", "reason": "response-id-mismatch"}
+    if status == "terminal":
+        return {"owner": "inactive", "reason": "exact-echo-terminal"}
+    if status == "live":
+        return {"owner": "active", "reason": "owner-live"}
+    return {"owner": "unknown", "reason": "owner-status-%s" % status}
+
+
+def _count_run_rows(db_path, workspace_key, scheduled_at_ms,
+                    automation_id=None):
+    """The census join's row count at one exact ``(automation_id,)
+
+    scheduled_at)`` key (any carrier when ``automation_id`` is None), or
+    None when the store is unavailable. Read-only."""
+    try:
+        conn = _connect_ro(db_path)
+    except (FileNotFoundError, sqlite3.Error):
+        return None
+    try:
+        try:
+            columns = _table_columns(conn, _RUNS_TABLE)
+            if columns is None or not REQUIRED_RUN_COLUMNS.issubset(columns):
+                return None
+            if automation_id is None:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM %s WHERE workspace_key = ?"
+                    " AND scheduled_at = ?" % _RUNS_TABLE,
+                    (workspace_key, int(scheduled_at_ms))).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM %s WHERE workspace_key = ?"
+                    " AND scheduled_at = ? AND automation_id = ?"
+                    % _RUNS_TABLE,
+                    (workspace_key, int(scheduled_at_ms),
+                     automation_id)).fetchone()
+        except sqlite3.Error:
+            return None
+    finally:
+        conn.close()
+    return int(row[0]) if row else None
+
+
+def repair_child_automation_id(state_path, target, expected_fire_at_ms,
+                               listing_rows, db_path=None, workspace_key=None,
+                               require_census=False, now_ms=None):
+    """Lost-finalization recovery: one unique live listing record joining
+    the target, the exact ``expected_fire_at``, and visible prompt
+    agreement with the immutable child-note fire-time lineage repairs the
+    provisional child row (null automation id, the ``phase`` token dropped
+    so the row stops being an unresolved permit) and create-or-updates the
+    origin key's retry marker to the finalized ``armed`` record, without a
+    second create. After the fire the exact census row must join on
+    ``(automation_id, scheduled_at)`` too. A missing, mismatched,
+    unavailable-prompt, ambiguous join, or a marker retention hold stays
+    unknown or held and never edits."""
+    if listing_rows is None:
+        return _unknown("listing-unavailable", target=target)
+    try:
+        _, state = _load_state(state_path)
+    except (OSError, ValueError):
+        return _unknown("state-unreadable", target=target)
+    children = state.get("children") if isinstance(state, dict) else None
+    children = children if isinstance(children, list) else []
+    provisional = None
+    for entry in children:
+        if not isinstance(entry, dict) or entry.get("automation_id") is not None:
+            continue
+        if _entry_base_target(entry.get("target") or "") != target:
+            continue
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        expected = permit.get("expected_fire_at") if permit else None
+        expected_ms = _parse_ts_ms(expected)
+        if expected_ms is None or int(expected_ms) != int(expected_fire_at_ms):
+            continue
+        if provisional is not None:
+            return _unknown("ambiguous-provisional-child", target=target)
+        provisional = entry
+    if provisional is None:
+        return _unknown("no-provisional-child", target=target)
+    note = provisional.get("note")
+    tokens = lineage_tokens(note)
+    snapshot_lineage = tokens.get("fire_lineage") if tokens["state"] == "ok" \
+        else None
+    snapshot_origin = tokens.get("retry_origin") if tokens["state"] == "ok" \
+        else None
+    saw_fire = False
+    saw_target_mismatch = False
+    saw_prompt_unavailable = False
+    saw_prompt_conflict = False
+    matches = []
+    for row in listing_rows:
+        if not isinstance(row, dict):
+            continue
+        scheduled = row.get("scheduled_at")
+        if scheduled is None or int(scheduled) != int(expected_fire_at_ms):
+            continue
+        saw_fire = True
+        if row.get("target") != target:
+            saw_target_mismatch = True
+            continue
+        agree, _reason = prompt_lineage_agreement(
+            row.get("prompt"), snapshot_lineage, snapshot_origin, strict=True)
+        if agree == "unavailable":
+            saw_prompt_unavailable = True
+            continue
+        if agree != "agree":
+            saw_prompt_conflict = True
+            continue
+        matches.append(row)
+    if len(matches) > 1:
+        return _unknown("ambiguous-listing-match", target=target,
+                        matched_ids=sorted(row.get("automation_id") or ""
+                                           for row in matches))
+    if not matches:
+        if not saw_fire:
+            reason = "no-listing-match"
+        elif saw_target_mismatch:
+            reason = "mismatched-target"
+        elif saw_prompt_unavailable:
+            reason = "unavailable-prompt"
+        elif saw_prompt_conflict:
+            reason = "mismatched-prompt"
+        else:
+            reason = "no-listing-match"
+        return _unknown(reason, target=target)
+    matched = matches[0]
+    matched_id = matched.get("automation_id")
+    if not matched_id:
+        return _unknown("listing-row-missing-id", target=target)
+    if require_census:
+        if db_path is None:
+            return _unknown("census-unavailable", target=target)
+        census_count = _count_run_rows(db_path, workspace_key,
+                                       int(expected_fire_at_ms), matched_id)
+        if census_count is None:
+            return _unknown("census-unavailable", target=target)
+        if census_count == 0:
+            return _unknown("census-row-missing", target=target,
+                            automation_id=matched_id)
+        if census_count > 1:
+            return _unknown("census-row-ambiguous", target=target,
+                            automation_id=matched_id)
+    fire_iso = iso_from_epoch_ms(int(expected_fire_at_ms))
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+    origin_token = None
+    if snapshot_origin is not None:
+        origin_token = retry_origin_token(snapshot_origin[0], snapshot_origin[1])
+
+    def mutate(state):
+        children = state.get("children") or []
+        entry = None
+        for candidate in children:
+            if not isinstance(candidate, dict) or \
+                    candidate.get("automation_id") is not None:
+                continue
+            if _entry_base_target(candidate.get("target") or "") != target:
+                continue
+            entry_note = candidate.get("note")
+            permit = parse_permit_note(entry_note) \
+                if isinstance(entry_note, str) else None
+            expected_ms = _parse_ts_ms(permit.get("expected_fire_at")) \
+                if permit else None
+            if expected_ms is not None and \
+                    int(expected_ms) == int(expected_fire_at_ms):
+                entry = candidate
+                break
+        if entry is None:
+            return {"status": UNKNOWN, "reason": "no-provisional-child",
+                    "target": target, "no_write": True}
+        entry["automation_id"] = matched_id
+        if not entry.get("fire_at"):
+            entry["fire_at"] = fire_iso
+        note = entry.get("note")
+        if isinstance(note, str):
+            new_note = _strip_note_token(note, "phase")
+            if new_note:
+                entry["note"] = new_note
+            else:
+                entry.pop("note", None)
+        if origin_token is not None:
+            if _find_origin_marker(state, origin_token) is None:
+                block = marker_retention_block(
+                    state.get("notes") or [], current_ms,
+                    candidate_stamp=snapshot_origin[1])
+                if block is not None:
+                    return {"status": "held",
+                            "reason": "marker-retention-saturated",
+                            "target": target, "no_write": True}
+            _finalize_marker_for_origin(state, origin_token, matched_id,
+                                        int(expected_fire_at_ms),
+                                        now_ms=current_ms)
+        return {"status": "repaired",
+                "reason": "listing-join-repaired-row",
+                "target": target, "automation_id": matched_id,
+                "scheduled_at": int(expected_fire_at_ms)}
+    return _targeted_state_edit(state_path, mutate,
+                                operation="repair-child-row")
+
+
+def transfer_before_create_permit(state_path, target, expected_fire_at_ms,
+                                  listing_rows, db_path=None,
+                                  workspace_key=None, provider_available=True,
+                                  provider_result=None, operator_evidence=None,
+                                  new_claim_runtime=None, new_claim_session=None,
+                                  now_iso=None):
+    """Transfer a ``before-create`` permit after a complete healthy no-match
+    listing and census read and the exact owner-status evidence: the
+    configured provider echoing the exact claim-session id with
+    ``terminal``, or, only when no provider is available, explicit operator
+    terminal evidence for that exact session from the runtime session view
+    (recorded in the outcome for ``decision_reason``). A ``create-submitted``
+    permit, any active or unknown owner, and any match or unhealthy read
+    hold the permit and create nothing."""
+    try:
+        _, state = _load_state(state_path)
+    except (OSError, ValueError):
+        return _unknown("state-unreadable", target=target)
+    children = state.get("children") if isinstance(state, dict) else None
+    children = children if isinstance(children, list) else []
+    entry = unresolved_permit_for_target(children, target)
+    if entry is None:
+        return _unknown("permit-absent", target=target)
+    permit = parse_permit_note(entry.get("note")) \
+        if isinstance(entry.get("note"), str) else None
+    if permit is None:
+        return _unknown("permit-note-unparseable", target=target)
+    if permit.get("phase") != "before-create":
+        return _unknown("permit-not-before-create", target=target,
+                        phase=permit.get("phase"))
+    expected_ms = _parse_ts_ms(permit.get("expected_fire_at"))
+    if expected_ms is None or int(expected_ms) != int(expected_fire_at_ms):
+        return _unknown("expected-fire-mismatch", target=target)
+    claim_session = permit.get("claim_session")
+    operator_line = None
+    if provider_available:
+        verdict = evaluate_owner_status(provider_result, claim_session)
+        if verdict["owner"] == "active":
+            return _unknown("owner-active-hold", target=target,
+                            detail=verdict["reason"])
+        if verdict["owner"] != "inactive":
+            return _unknown(verdict["reason"], target=target)
+    else:
+        if not isinstance(operator_evidence, dict) \
+                or operator_evidence.get("status") != "terminal" \
+                or operator_evidence.get("session_id") != claim_session:
+            return _unknown("claim-owner-unknown", target=target,
+                            claim_session=claim_session)
+        operator_line = "operator-evidence session_id=%s status=terminal" \
+            % claim_session
+    if listing_rows is None:
+        return _unknown("listing-unavailable", target=target)
+    for row in listing_rows:
+        if isinstance(row, dict) and row.get("scheduled_at") is not None \
+                and int(row["scheduled_at"]) == int(expected_fire_at_ms):
+            return _unknown("listing-match-present", target=target)
+    if db_path is None:
+        return _unknown("census-unavailable", target=target)
+    census_count = _count_run_rows(db_path, workspace_key,
+                                   int(expected_fire_at_ms))
+    if census_count is None:
+        return _unknown("census-unavailable", target=target)
+    if census_count:
+        return _unknown("census-match-present", target=target)
+    if not _identity_token(new_claim_runtime) or \
+            not _identity_token(new_claim_session):
+        return _unknown("identity-unavailable", target=target)
+    stamp = now_iso or iso_from_epoch_ms(_now_ms())
+
+    def mutate(state):
+        children = state.get("children") or []
+        entry = unresolved_permit_for_target(children, target)
+        if entry is None:
+            return {"status": UNKNOWN, "reason": "permit-absent",
+                    "target": target, "no_write": True}
+        note = entry.get("note")
+        permit = parse_permit_note(note) if isinstance(note, str) else None
+        if permit is None or permit.get("phase") != "before-create":
+            return {"status": UNKNOWN, "reason": "permit-not-before-create",
+                    "target": target, "no_write": True}
+        # the claim-identity CAS: the evidence above was gathered against
+        # the pre-lock claim identity; a concurrent transfer that changed
+        # it before this locked mutate makes this transfer's evidence stale
+        if permit.get("claim_session") != claim_session:
+            return {"status": UNKNOWN, "reason": "claim-identity-changed",
+                    "target": target, "no_write": True}
+        note = _replace_note_token(note, "claim_runtime", new_claim_runtime)
+        note = _replace_note_token(note, "claim_session", new_claim_session)
+        note = _replace_note_token(note, "claim_started_at", stamp)
+        entry["note"] = note
+        return {"status": "transferred",
+                "reason": "before-create-permit-transferred",
+                "target": target, "operator_evidence": operator_line}
+    return _targeted_state_edit(state_path, mutate, operation="claim-transfer")
+
+
+def within_own_slot(scheduled_at_ms, now_ms, window_ms=DEFAULT_WINDOW_MS):
+    """The own-slot predicate: the fire's ``scheduled_at`` within the last
+    24 hours of the observing turn (an unparseable time never sits in
+    slot)."""
+    try:
+        scheduled = int(scheduled_at_ms)
+        observed = int(now_ms)
+    except (TypeError, ValueError):
+        return False
+    return 0 <= observed - scheduled <= window_ms
+
+
+def derive_retry_candidates(state, members, now_ms, member_targets=None):
+    """The survey-side mechanical core of Step 1's arming leg: given the
+    census members and the freshly read state, nominate at most one retry
+    candidate per turn, oldest scheduled fire first. Only a terminal failed
+    member inside its own 24-hour slot with ``ordinary`` fire-time lineage,
+    no existing keyed marker, and no permit reserving the key nominates;
+    keyed, unknown, and snapshot-less rows never nominate. An arm that
+    already fired or parked for the key is the already-decided record and
+    is reported and skipped; a failed row whose carrier id matches a
+    marker's successor id, or whose lineage is ``keyed`` with a
+    ``retry_origin``, is the generational stop and parks the lineage for
+    the operator instead of arming a second generation."""
+    children = state.get("children") if isinstance(state, dict) else None
+    children = children if isinstance(children, list) else []
+    notes = state.get("notes") if isinstance(state, dict) else None
+    notes = notes if isinstance(notes, list) else []
+    markers = []
+    for entry in notes:
+        marker = parse_retry_marker(
+            entry.get("note") if isinstance(entry, dict) else None)
+        if marker:
+            markers.append(marker)
+    stopped_carriers = {marker.get("carrier") for marker in markers
+                        if marker.get("carrier")}
+    member_targets = member_targets or {}
+    reports = []
+    selected = None
+    ordered = sorted(
+        members,
+        key=lambda member: (member.get("scheduled_at")
+                            if member.get("scheduled_at") is not None else -1,
+                            member.get("automation_id") or ""))
+    for member in ordered:
+        base = {"automation_id": member.get("automation_id"),
+                "scheduled_at": member.get("scheduled_at")}
+        if member.get("outcome") != "failed" or not member.get("eligible"):
+            reports.append(dict(base, decision="not-arming",
+                                reason="not-terminal-failed-or-unknown"))
+            continue
+        if not within_own_slot(member.get("scheduled_at"), now_ms):
+            reports.append(dict(base, decision="not-arming",
+                                reason="outside-own-slot"))
+            continue
+        if member.get("automation_id") in stopped_carriers:
+            reports.append(dict(base, decision="generation-stop",
+                                reason="successor-failure-recorded",
+                                decision_reason="generation-stop:"
+                                                "successor-failed"))
+            continue
+        snapshot = lineage_from_children(children, member.get("automation_id"),
+                                         member.get("scheduled_at"))
+        if snapshot["state"] == "keyed":
+            reports.append(dict(base, decision="generation-stop",
+                                reason="keyed-lineage-no-second-generation",
+                                retry_origin=snapshot.get("retry_origin"),
+                                decision_reason="generation-stop:keyed-lineage"))
+            continue
+        if snapshot["state"] != "ordinary":
+            reports.append(dict(base, decision="not-arming",
+                                reason=snapshot["reason"],
+                                decision_reason="unknown-lineage-no-write"))
+            continue
+        existing = [marker for marker in markers
+                    if marker.get("automation_id") == member.get("automation_id")
+                    and marker.get("scheduled_at") == member.get("scheduled_at")]
+        if existing:
+            reports.append(dict(base, decision="already-decided",
+                                reason="marker-%s" % existing[0].get("disposition")))
+            continue
+        reserved = False
+        origin_key = (member.get("automation_id"), member.get("scheduled_at"))
+        for entry in children:
+            note = entry.get("note")
+            permit = parse_permit_note(note) if isinstance(note, str) else None
+            if permit and permit.get("phase") in PERMIT_PHASES and \
+                    parse_retry_origin_token(
+                        permit.get("retry_origin") or "") == origin_key:
+                reserved = True
+                break
+        if reserved:
+            reports.append(dict(base, decision="reserved-by-permit",
+                                reason="retry-key-reserved"))
+            continue
+        target = member_targets.get(member.get("automation_id"))
+        if target is not None:
+            held_reason = None
+            for entry in children:
+                if not isinstance(entry, dict) or \
+                        _entry_base_target(entry.get("target") or "") != target \
+                        or entry.get("outcome") not in LIVE_OUTCOMES:
+                    continue
+                entry_note = entry.get("note")
+                entry_permit = parse_permit_note(entry_note) \
+                    if isinstance(entry_note, str) else None
+                if entry_permit and entry_permit.get("phase") in PERMIT_PHASES:
+                    continue
+                held_reason = "same-target-child-in-flight"
+                break
+            park = state.get("pending_dispatch")
+            if held_reason is None and isinstance(park, dict) and \
+                    _entry_base_target(park.get("target") or "") == target:
+                held_reason = "same-target-park-prevents-claim"
+            if held_reason is not None:
+                reports.append(dict(base, decision="held", reason=held_reason))
+                continue
+        if selected is None:
+            selected = dict(base, decision="candidate",
+                            reason="oldest-eligible")
+            reports.append(dict(base, decision="candidate",
+                                reason="oldest-eligible"))
+        else:
+            reports.append(dict(base, decision="report-only",
+                                reason="one-retry-action-per-turn"))
+    return {"selected": selected, "reports": reports}
+
+
+def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
+                                 deciding_runtime, deciding_session,
+                                 target=None, live_worker_rows=None,
+                                 cap=RUNTIME_LOCAL_CAP, now_iso=None,
+                                 payload_root=None):
+    """The parked-retry in-session discharge claim: verify the exact paired
+    payload, then inside one locked targeted edit reread runtime-local live
+    workers and unresolved permits (unknown identities conservative),
+    reverify the parked marker and the same-target collision state, append
+    the ``(in-session)`` children[] entry only when a slot remains, update
+    the keyed marker to ``disposition=armed`` with null carrier, schedule
+    time, and payload path, and clear ``pending_dispatch`` only when it
+    still names the discharged target. The paired copy is removed only
+    after the edit survives. A full cap, a changed marker, or a collision
+    retains the marker and payload unchanged; parked discharge never calls
+    clocked create."""
+    if not _identity_token(deciding_runtime) or \
+            not _identity_token(deciding_session):
+        return _unknown("identity-unavailable")
+    key = (automation_id, int(scheduled_at_ms))
+    stamp = now_iso or iso_from_epoch_ms(_now_ms())
+
+    def _find_marker(state):
+        found = None
+        for entry in state.get("notes") or []:
+            marker = parse_retry_marker(
+                entry.get("note") if isinstance(entry, dict) else None)
+            if marker and (marker.get("automation_id"),
+                           marker.get("scheduled_at")) == key:
+                if found is not None:
+                    return None, None, "duplicate-retry-marker"
+                found = (entry, marker)
+        if found is None:
+            return None, None, "parked-marker-absent"
+        return found[0], found[1], None
+
+    try:
+        _, state = _load_state(state_path)
+    except (OSError, ValueError):
+        return _unknown("state-unreadable")
+    _entry, marker, error = _find_marker(state)
+    if error is not None:
+        return _unknown(error, automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    if marker.get("disposition") != "parked":
+        return {"status": "held", "reason": "marker-not-parked",
+                "automation_id": automation_id,
+                "scheduled_at": int(scheduled_at_ms)}
+    payload_path = marker.get("payload_path")
+    if not payload_path:
+        return _unknown("payload-pair-missing", automation_id=automation_id)
+    payload_file = None
+    if payload_root is not None:
+        payload_file = Path(payload_root) / payload_path
+        if not payload_file.is_file():
+            return _unknown("payload-pair-missing",
+                            payload_path=payload_path)
+
+    def mutate(state):
+        children = state.get("children")
+        if not isinstance(children, list):
+            children = []
+            state["children"] = children
+        marker_entry, marker, error = _find_marker(state)
+        if error is not None:
+            return {"status": UNKNOWN, "reason": error, "no_write": True}
+        if marker.get("disposition") != "parked":
+            return {"status": "held", "reason": "marker-not-parked",
+                    "no_write": True}
+        if marker.get("payload_path") != payload_path:
+            return {"status": "held", "reason": "payload-pair-changed",
+                    "no_write": True}
+        if target is not None:
+            if unresolved_permit_for_target(children, target) is not None:
+                return {"status": "held",
+                        "reason": "same-target-permit-unresolved",
+                        "no_write": True}
+            for entry in children:
+                if not isinstance(entry, dict) or \
+                        _entry_base_target(entry.get("target") or "") != target \
+                        or entry.get("outcome") not in LIVE_OUTCOMES:
+                    continue
+                entry_note = entry.get("note")
+                entry_permit = parse_permit_note(entry_note) \
+                    if isinstance(entry_note, str) else None
+                if entry_permit and entry_permit.get("phase") in PERMIT_PHASES:
+                    continue
+                return {"status": "held",
+                        "reason": "same-target-child-in-flight",
+                        "no_write": True}
+        capacity = runtime_local_capacity(children, live_worker_rows,
+                                          deciding_runtime, cap=cap)
+        if not capacity["admits"]:
+            return {"status": "held", "reason": "runtime-local-capacity-full",
+                    "capacity": capacity, "no_write": True}
+        victim_indices, complete = _plan_children_trim(
+            children, now_ms=_parse_ts_ms(stamp))
+        if not complete:
+            return {"status": "deferred",
+                    "reason": "child-permit-retention-saturated",
+                    "no_write": True}
+        entry = {
+            "automation_id": None,
+            "kind": "execute",
+            "target": "%s (in-session)" % target
+            if target is not None else "(in-session)",
+            "created_at": stamp,
+            "requested_at": None,
+            "fire_at": None,
+            "quota_status": "ok",
+            "outcome": "pending",
+            "outcome_checked_at": None,
+            "progress_mark": None,
+            "resume_count": 0,
+            "outcome_reason": None,
+            "dispatch_plan_sha": None,
+            "quota_signal": None,
+            "worktree": None,
+            "runtime_id": deciding_runtime,
+            "session_id": deciding_session,
+        }
+        children.append(entry)
+        for index in sorted(victim_indices, reverse=True):
+            children.pop(index)
+        marker_entry["note"] = retry_marker_text(
+            automation_id, int(scheduled_at_ms), "armed", carrier=None,
+            carrier_scheduled_at=None, payload_path=None)
+        park = state.get("pending_dispatch")
+        if target is not None and isinstance(park, dict) and \
+                _entry_base_target(park.get("target") or "") == target:
+            state["pending_dispatch"] = None
+        return {"status": "claimed", "reason": "in-session-claim-recorded",
+                "target": target, "payload_path": payload_path}
+    outcome = _targeted_state_edit(state_path, mutate,
+                                   operation="parked-retry-discharge")
+    if outcome.get("status") == "claimed" and payload_file is not None:
+        # consume-after-survival: the paired copy is removed only after the
+        # state edit has survived
+        try:
+            payload_file.unlink()
+        except OSError:
+            outcome["payload_removal"] = "failed"
+    return outcome
+
+
+def _session_message_count(session_db_path, session_id):
+    """The linked session's content-bearing record count from the session
+    store, or None when the store is missing, divergent, or unreadable
+    (None is unknown, never zero)."""
+    try:
+        conn = _connect_ro(session_db_path)
+    except (FileNotFoundError, sqlite3.Error):
+        return None
+    try:
+        try:
+            columns = _table_columns(conn, _MESSAGES_TABLE)
+            if columns is None or \
+                    not REQUIRED_MESSAGE_TABLE_COLUMNS.issubset(columns):
+                return None
+            row = conn.execute(
+                "SELECT COUNT(*) FROM %s WHERE session_id = ?"
+                % _MESSAGES_TABLE, (session_id,)).fetchone()
+        except sqlite3.Error:
+            return None
+    finally:
+        conn.close()
+    return int(row[0]) if row else None
+
+
+def record_carrier_exit_note(state_path, automation_id, scheduled_at_ms,
+                             outcome, detail, now_iso, dedup="exact-note"):
+    """Record one ``carrier-exit|`` note in the existing notes[] array
+    under the dedup axis its writer class owns. The closing report's axis
+    (the default ``exact-note``) reuses only a byte-identical note, so a
+    repeat of the same close (a drift-retry resubmission or a re-run
+    writing the same close) never duplicates it while any distinct close
+    (other key members, outcome, or detail) records and accumulates its
+    own note; the survey observer's axis (``key``) reuses any existing
+    note with the same ``(automation_id, scheduled_at)`` key (its own
+    earlier note or a matching closeout note), so a repeated survey never
+    duplicates one. A null key member renders ``null``. Retention keeps
+    the newest 30 same-prefix notes, pruning only same-prefix victims and
+    preserving unrelated notes; a hold-before-write guard plans the
+    cap+1 prune first, and when the new note would fall into its own
+    prune slice (a saturated stampless legacy head) the close is held as
+    ``exit-note-retention-saturated`` with no write instead of being
+    appended and silently self-pruned."""
+    if dedup not in EXIT_NOTE_DEDUP_AXES:
+        raise ValueError("dedup must be one of %s" % (EXIT_NOTE_DEDUP_AXES,))
+    note_text = carrier_exit_note_text(automation_id, scheduled_at_ms,
+                                       outcome, detail)
+    key = (str(automation_id) if automation_id is not None else "null",
+           str(int(scheduled_at_ms)) if scheduled_at_ms is not None else "null")
+
+    def mutate(state):
+        notes = state.get("notes")
+        if not isinstance(notes, list):
+            notes = []
+            state["notes"] = notes
+        for existing in notes:
+            text = _entry_note(existing)
+            if not isinstance(text, str):
+                continue
+            hit = (carrier_exit_note_key(text) == key if dedup == "key"
+                   else text == note_text)
+            if hit:
+                return {"status": "unchanged", "reason": "exit-note-reused",
+                        "note": text, "no_write": True}
+        # hold-before-write: plan the cap+1 prune including this note;
+        # when the plan would slice the just-appended note itself, hold
+        # the close for re-evaluation (the marker class's saturation guard
+        # mirrored for the exit-note writer); the plan shares the
+        # executor's own ordering source
+        entries = _prefix_entries(notes, CARRIER_EXIT_PREFIX)
+        if len(entries) + 1 > MARKER_RETENTION_CAP:
+            candidate = {"at": now_iso, "note": note_text}
+            ordered = sorted(entries + [(len(notes), candidate)],
+                             key=_prefix_order_key(_exit_note_stamp))
+            if any(index == len(notes)
+                   for index, _entry in ordered[MARKER_RETENTION_CAP:]):
+                return {"status": "held",
+                        "reason": "exit-note-retention-saturated",
+                        "no_write": True}
+        notes.append({"at": now_iso, "note": note_text})
+        pruned = _apply_prefix_retention(
+            notes, CARRIER_EXIT_PREFIX, cap=MARKER_RETENTION_CAP,
+            stamp_of=_exit_note_stamp,
+            protect=lambda entry: _exit_note_stamp(entry) is None)
+        reason = "exit-note-recorded"
+        if pruned:
+            reason = "exit-note-recorded-with-retention-prune"
+        return {"status": "recorded", "reason": reason, "note": note_text,
+                "pruned": pruned}
+    return _targeted_state_edit(state_path, mutate,
+                                operation="carrier-exit-note")
+
+
+def observe_zero_turn_exit(db_path, session_db, state_path, automation_id,
+                           scheduled_at_ms, workspace_key, now_iso=None):
+    """The zero-turn exit observer: a terminal zero-turn failure (the
+    linked session's content-bearing record count is exactly zero) with no
+    matching ``carrier-exit|`` note writes one keyed no-op note; an
+    existing note with the same ``(automation_id, scheduled_at)`` key (the
+    observer's own earlier note or a matching closeout note) is reused
+    unchanged, so a repeated survey never duplicates one. The zero-turn
+    carve-out: a corroboration demotion whose observed ledger outcome is
+    ``failed`` and whose payload message count is exactly zero (the
+    canonical silent-death shape, the store's ``last_outcome`` token never
+    written) is the observer's positive zero-turn evidence. An unreadable
+    store, a missing session, nonzero records, and a non-terminal-failed
+    row are unknown or classified no-op-adjacent and write nothing."""
+    row = read_fire_outcome(db_path, automation_id, scheduled_at_ms,
+                            workspace_key, session_db=session_db)
+    demoted_zero_turn = (
+        row.get("reason") == "session-store-contradiction"
+        and row.get("observed_outcome") == "failed"
+        and row.get("message_count") == 0
+        and row.get("store_last_outcome") in (None, ""))
+    if (row.get("status") != "terminal" or row.get("outcome") != "failed") \
+            and not demoted_zero_turn:
+        return _unknown("not-terminal-failed",
+                        observed=row.get("outcome") or row.get("reason"),
+                        automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    session_id = row.get("session_id")
+    if not session_id or session_id == UNKNOWN:
+        return _unknown("session-store-missing-session",
+                        automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    count = 0 if demoted_zero_turn else \
+        _session_message_count(resolve_session_db_path(session_db),
+                               session_id)
+    if count is None:
+        return _unknown("session-store-unavailable",
+                        automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    if count > 0:
+        return {"status": "not-zero-turn",
+                "reason": "content-bearing-records-present",
+                "message_count": count,
+                "automation_id": automation_id,
+                "scheduled_at": int(scheduled_at_ms)}
+    stamp = now_iso or iso_from_epoch_ms(_now_ms())
+    return record_carrier_exit_note(
+        state_path, automation_id, int(scheduled_at_ms), "no-op",
+        "zero-turn carrier death observed by survey", stamp, dedup="key")
 
 
 # ---------------------------------------------------------------------------

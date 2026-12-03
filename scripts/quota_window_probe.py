@@ -62,6 +62,10 @@ DEFAULT_PERCENT_THRESHOLD = 90
 # budget_pause_min_protocol_minutes; a floor under the 20-minute line, not
 # a second pause line at normal range.
 DEFAULT_PROTOCOL_MINUTES_THRESHOLD = 10
+# Primary-window start floor (10 percent of the 300-minute window): usage-only
+# or projected-cost candidates do not stop work while at least 30 minutes remain
+# on a live, non-exhausted primary window (work-to-wall).
+START_FLOOR_MINUTES = 30
 
 # Provider-reported resets beyond this horizon are clamped (review r1 F2):
 # the widest legitimate window observed is the monthly-scale secondary reset
@@ -383,7 +387,7 @@ def evaluate_pause(limits: Sequence[Mapping], binding: Optional[str],
                    percent_threshold: float = DEFAULT_PERCENT_THRESHOLD,
                    protocol_minutes_threshold: int = DEFAULT_PROTOCOL_MINUTES_THRESHOLD,
                    plan_cost_percent: Optional[float] = None) -> tuple[str, list[str]]:
-    """Usage gate first; wait-for-reset is the in-session ride-through.
+    """Usage gate first; the start floor outranks the imminence checks.
 
     A pause candidate only when the binding window's usage is at or above
     the max-percent threshold, or the next wave's ``plan_cost_percent``
@@ -391,14 +395,24 @@ def evaluate_pause(limits: Sequence[Mapping], binding: Optional[str],
     inert). Clock proximity with low usage is continue, always (the
     witnessed misfire: a lane must never idle across a reset minutes away).
 
-    For a pause candidate, an imminent reset (``minutes_remaining``
-    strictly below the minutes-before threshold) or a remainder below the
-    protocol margin resolves ``wait-for-reset`` with
-    ``wait_minutes = minutes_remaining + 2`` (the floor's sub-minute
+    For a pause candidate, the start floor is checked before the
+    imminence tests: a binding primary window with ``used_percent < 100.0``
+    and at least ``START_FLOOR_MINUTES`` (30) remaining resolves
+    ``continue`` (work-to-wall) even when the caller raised
+    ``minutes-before`` or ``min-protocol-minutes`` above the floor - those
+    thresholds only widen the wait-for-reset net, they never idle a
+    primary lane with room left. A horizon-clamped primary binding (the
+    ``reset_clamped`` marker) remains admitted on the start floor the
+    same way, with the engaged clamp preserved as its own reason on the
+    report. Below the start floor, an imminent reset
+    (``minutes_remaining`` strictly below the minutes-before threshold)
+    or a remainder below the protocol margin resolves ``wait-for-reset``
+    with ``wait_minutes = minutes_remaining + 2`` (the floor's sub-minute
     remainder means the re-probe lands at least one whole minute past the
     flip): the gate stalls in-session, then re-probes on the fresh window.
     Wait-for-reset writes no guard flag and no pause record.
-    A non-imminent candidate with the protocol margin intact resolves
+    Below the start floor, at an actual 100-percent provider wall, or on
+    a report-only secondary binding a non-imminent candidate resolves
     ``pause`` - the only flag-arming and only exit-0 decision. Everything
     else continues.
     """
@@ -426,6 +440,18 @@ def evaluate_pause(limits: Sequence[Mapping], binding: Optional[str],
     if not reasons:
         # Usage gate first: clock proximity with low usage never pauses.
         return "continue", []
+    if binding == "primary" and used_percent < 100.0 and minutes_remaining >= START_FLOOR_MINUTES:
+        # The start floor outranks the imminence checks (review r1 F3):
+        # caller-raised --minutes-before / --min-protocol-minutes widen the
+        # wait-for-reset net but never idle a primary lane with
+        # work-to-wall room past the 30-minute floor.
+        reasons.append(
+            "start floor met: minutes_remaining {} at or above {} (work-to-wall)".format(
+                minutes_remaining,
+                START_FLOOR_MINUTES,
+            )
+        )
+        return "continue", reasons
     if minutes_remaining < minutes_threshold or minutes_remaining < protocol_minutes_threshold:
         reasons.append(
             "wait-for-reset ride-through: minutes_remaining {} below the "

@@ -28,8 +28,10 @@ is no `--domain-keywords` flag). The same skill runs in any repo.
 - You are re-running after a prior run's review list was curated (promotions,
   merges, ambiguous refs resolved) and you want a clean re-run.
 
-Do NOT use for routine `learn` captures (use the `learn` skill). This is a
-manual, one-time-per-repo tool.
+Do NOT use for routine `learn` captures (use `learn`). This manual,
+one-time-per-repo engine reads the pre-shard single-file project layout and is
+dormant for family-sharded corpora (use `scripts/lessons_shard.py` and the
+`lessons_corpus` loader for family sharding).
 
 ## How It Works
 

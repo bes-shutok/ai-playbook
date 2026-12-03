@@ -74,8 +74,8 @@ python3 "$BUDGET_PROBE" --minutes-before <N> --max-percent <P> [--runtime <id>] 
   It is also a candidate when the next round cannot fit the remaining quota.
   Clock proximity with low usage is a continue.
 - When the notes name a comparable earlier round panel's observed window cost, pass it as --plan-cost <percent>.
-  Then follow the report's wave_recommendation: full, split with wave_size, or pause.
-  On pause, run the pause protocol instead of launching the round.
+  Then follow the report's wave_recommendation: full, split with wave_size, or pause (advisory).
+  A wave pause never triggers the pause protocol on its own: with `pause_decision: continue` (primary start floor met, work-to-wall) the round launches.
   A pause decision always outranks any wave_recommendation.
   On `pause_decision: pause`, run the pause protocol instead of launching.
   Without a recorded comparable cost, omit the flag.

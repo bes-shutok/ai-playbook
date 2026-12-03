@@ -1037,9 +1037,26 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "--suite-timeout", "5", "--cleanup-grace", "0.1", "--timeout-context", "strict", timeout=8,
         )
         self.assertNotEqual(result.returncode, 0)
-        suite = self.read_report()["suites"][0]
+        report = self.read_report()
+        suite = report["suites"][0]
         self.assertEqual(suite["outcome"], "timeout", suite)
         self.assertTrue(suite["report_complete"])
+        self.assertIn("duration_evidence", report)
+        self.assertEqual(len(report["duration_evidence"]), 1)
+        evidence = report["duration_evidence"][0]
+        self.assertEqual(evidence["source_suite"], "scripts/test_timeout.py")
+        self.assertEqual(evidence["outcome"], "timeout")
+        self.assertEqual(evidence["observed_duration"], suite["duration"])
+        self.assertEqual(evidence["fixed_cap"], 1.0)
+        self.assertEqual(evidence["ratio"], round(suite["duration"] / 1.0, 2))
+        self.assertEqual(len(evidence["shards"]), 1)
+        timed_shard = suite["shards"][0]
+        self.assertEqual(timed_shard["outcome"], "timeout")
+        self.assertGreater(timed_shard["duration"], 0.0)
+        self.assertEqual(evidence["shards"][0]["outcome"], "timeout")
+        self.assertEqual(evidence["shards"][0]["observed_duration"], timed_shard["duration"])
+        self.assertEqual(evidence["shards"][0]["fixed_cap"], 1.0)
+        self.assertEqual(evidence["shards"][0]["ratio"], round(timed_shard["duration"] / 1.0, 2))
         self.assertTrue(pidfile.exists())
         process_identity = json.loads(pidfile.read_text())
         pid = process_identity["pid"]
@@ -1866,6 +1883,604 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.assertEqual(fields[0], str(identity["pid"]), row.stdout)
         self.assertFalse(
             fields[3].startswith("Z"), f"unregistered grandchild must stay live: {row.stdout}",
+        )
+
+    def test_report_includes_warning_only_duration_evidence_for_executed_scripts(self):
+        import run_required_test_suite as runner_module
+
+        self.write_suite("test_alpha.py", "# fabricated alpha\n")
+        self.write_suite("test_beta.py", "# fabricated beta\n")
+        self.write_suite("test_gamma.py", "# fabricated gamma\n")
+        self.write_suite("test_unstarted.py", "# fabricated unstarted\n")
+        before_files = sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("*") if p.is_file())
+        runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+
+        fabricated = {
+            "scripts/test_alpha.py": {
+                "source_suite": "scripts/test_alpha.py",
+                "started_at": 10.0,
+                "ended_at": 25.0,
+                "duration": 15.0,
+                "collected": 2,
+                "executed": 2,
+                "failures": 0,
+                "errors": 0,
+                "skipped": 0,
+                "outcome": "passed",
+                "report_complete": True,
+                "shards": [
+                    {
+                        "shard_id": "test_alpha.CaseA",
+                        "started_at": 10.0,
+                        "ended_at": 17.0,
+                        "duration": 7.0,
+                        "outcome": "passed",
+                    },
+                    {
+                        "shard_id": "test_alpha.CaseB",
+                        "started_at": 14.0,
+                        "ended_at": 25.0,
+                        "duration": 11.0,
+                        "outcome": "passed",
+                    },
+                    {"shard_id": "test_alpha.CaseX", "started_at": None, "ended_at": 17.0, "duration": 0.0, "outcome": "cancelled"},
+                ],
+            },
+            "scripts/test_gamma.py": {
+                "source_suite": "scripts/test_gamma.py", "started_at": 10.0, "ended_at": 70.5,
+                "duration": 60.5, "collected": 3, "executed": 0, "failures": 0, "errors": 0,
+                "skipped": 0, "outcome": "timeout", "report_complete": True, "shards": [],
+            },
+            "scripts/test_beta.py": {
+                "source_suite": "scripts/test_beta.py",
+                "started_at": 10.0,
+                "ended_at": 82.345,
+                "duration": 72.345,
+                "collected": 1,
+                "executed": 1,
+                "failures": 0,
+                "errors": 0,
+                "skipped": 0,
+                "outcome": "passed",
+                "report_complete": True,
+                "shards": [
+                    {
+                        "shard_id": "test_beta.CaseA",
+                        "started_at": 10.0,
+                        "ended_at": 82.345,
+                        "duration": 72.345,
+                        "outcome": "passed",
+                    },
+                ],
+            },
+            "scripts/test_unstarted.py": {
+                "source_suite": "scripts/test_unstarted.py",
+                "started_at": None,
+                "ended_at": 10.0,
+                "duration": 0.0,
+                "collected": 0,
+                "executed": 0,
+                "failures": 0,
+                "errors": 0,
+                "skipped": 0,
+                "outcome": "cancelled",
+                "report_complete": True,
+                "shards": [],
+            },
+        }
+
+        async def fake_run_suite(path, queued_at, metadata=None):
+            rel = path.relative_to(runner.root).as_posix()
+            return dict(fabricated[rel])
+
+        with patch.object(runner, "_run_suite", side_effect=fake_run_suite):
+            report = runner.run()
+
+        self.assertIn("duration_evidence", report)
+        evidence_list = report["duration_evidence"]
+        self.assertEqual(len(evidence_list), 3)
+        by_suite = {entry["source_suite"]: entry for entry in evidence_list}
+        self.assertEqual(set(by_suite), {"scripts/test_alpha.py", "scripts/test_beta.py", "scripts/test_gamma.py"})
+
+        # Multi-shard script entry uses the suite record duration (15.0),
+        # not the sum (18.0) or maximum (11.0) of shard durations.
+        alpha = by_suite["scripts/test_alpha.py"]
+        self.assertEqual(alpha["outcome"], "passed")
+        self.assertEqual(alpha["observed_duration"], 15.0)
+        self.assertEqual(alpha["fixed_cap"], runner_module.DEFAULT_PER_SCRIPT_TIMEOUT)
+        self.assertEqual(alpha["ratio"], 0.25)
+        self.assertEqual(len(alpha["shards"]), 2)
+        gamma = by_suite["scripts/test_gamma.py"]
+        self.assertEqual(gamma["outcome"], "timeout")
+        self.assertEqual(gamma["observed_duration"], 60.5)
+        self.assertEqual(gamma["shards"], [])
+        self.assertEqual(alpha["shards"][0]["observed_duration"], 7.0)
+        self.assertEqual(alpha["shards"][0]["ratio"], round(7.0 / 60.0, 2))
+        self.assertEqual(alpha["shards"][1]["observed_duration"], 11.0)
+        self.assertEqual(alpha["shards"][1]["ratio"], round(11.0 / 60.0, 2))
+
+        # Ratio above 1.0 is reported to two decimals without altering outcome.
+        beta = by_suite["scripts/test_beta.py"]
+        self.assertEqual(beta["outcome"], "passed")
+        self.assertEqual(beta["observed_duration"], 72.345)
+        self.assertEqual(beta["fixed_cap"], 60.0)
+        self.assertEqual(beta["ratio"], 1.21)
+        suite_by_name = {suite["source_suite"]: suite for suite in report["suites"]}
+        self.assertEqual(suite_by_name["scripts/test_beta.py"]["outcome"], "passed")
+
+        # Report-embedded only: no evidence cache file created in the repo.
+        after_files = sorted(p.relative_to(self.repo).as_posix() for p in self.repo.rglob("*") if p.is_file())
+        self.assertEqual(after_files, before_files)
+
+    def test_zero_cap_constructor_reports_zero_ratios_without_error(self):
+        import run_required_test_suite as runner_module
+
+        self.write_suite("test_zero_cap.py", "# zero cap\n")
+        runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1, per_script_timeout=0)
+        fabricated = {"scripts/test_zero_cap.py": {
+            "source_suite": "scripts/test_zero_cap.py", "started_at": 10.0, "ended_at": 15.0, "duration": 5.0,
+            "collected": 1, "executed": 1, "failures": 0, "errors": 0, "skipped": 0,
+            "outcome": "passed", "report_complete": True, "shards": []}}
+
+        async def fake_run_suite(path, queued_at, metadata=None):
+            return dict(fabricated[path.relative_to(runner.root).as_posix()])
+
+        with patch.object(runner, "_run_suite", side_effect=fake_run_suite):
+            report = runner.run()
+
+        entry = report["duration_evidence"][0]
+        self.assertEqual(entry["fixed_cap"], 0)
+        self.assertEqual(entry["ratio"], 0.0)
+
+    def test_timeout_shard_record_and_evidence_entry_carry_duration_evidence(self):
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        passing_source = self.write_suite("test_passing_duration.py", "# passing\n")
+        timeout_source = self.write_suite("test_timeout_duration.py", "# timeout\n")
+        runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+
+        passing_shard_spec = {"shard_id": "test_passing_duration.Case", "test_ids": ["t1"]}
+        timeout_shard_spec = {"shard_id": "test_timeout_duration.Case", "test_ids": ["t1"]}
+        passing_proc = SimpleNamespace(
+            outcome="completed", returncode=0, stdout="", stderr="",
+            started_at=10.0, ended_at=14.25,
+        )
+        timeout_proc = SimpleNamespace(
+            outcome="timeout", returncode=-9, stdout="", stderr="timed out\n",
+            started_at=10.0, ended_at=71.25,
+        )
+        passing_worker = {
+            "ok": True, "collected_ids": ["t1"], "executed_ids": ["t1"],
+            "collected": 1, "executed": 1, "failures": 0, "errors": 0, "skipped": 0,
+        }
+        passing_shard = runner._shard_record(
+            passing_source.resolve(), passing_shard_spec, "read-only", {}, 9.5, passing_proc, passing_worker,
+        )
+        timeout_shard = runner._shard_record(
+            timeout_source.resolve(), timeout_shard_spec, "read-only", {}, 9.5, timeout_proc, None,
+        )
+
+        # Timed-out shard record carries the exact same duration fields as a passing shard.
+        self.assertEqual(set(timeout_shard.keys()), set(passing_shard.keys()))
+        self.assertEqual(passing_shard["outcome"], "passed")
+        self.assertEqual(passing_shard["duration"], 4.25)
+        self.assertEqual(timeout_shard["outcome"], "timeout")
+        self.assertEqual(timeout_shard["duration"], 61.25)
+
+        fabricated = {
+            "scripts/test_passing_duration.py": {
+                "source_suite": "scripts/test_passing_duration.py",
+                "started_at": 10.0,
+                "ended_at": 14.5,
+                "duration": 4.5,
+                "collected": 1,
+                "executed": 1,
+                "failures": 0,
+                "errors": 0,
+                "skipped": 0,
+                "outcome": "passed",
+                "report_complete": True,
+                "shards": [passing_shard],
+            },
+            "scripts/test_timeout_duration.py": {
+                "source_suite": "scripts/test_timeout_duration.py",
+                "started_at": 10.0,
+                "ended_at": 71.8,
+                "duration": 61.8,
+                "collected": 0,
+                "executed": 0,
+                "failures": 0,
+                "errors": 0,
+                "skipped": 0,
+                "outcome": "timeout",
+                "report_complete": True,
+                "shards": [timeout_shard],
+            },
+        }
+
+        async def fake_run_suite(path, queued_at, metadata=None):
+            rel = path.relative_to(runner.root).as_posix()
+            return dict(fabricated[rel])
+
+        with patch.object(runner, "_run_suite", side_effect=fake_run_suite):
+            report = runner.run()
+
+        self.assertEqual(report["status"], "failed")
+        self.assertIn("duration_evidence", report)
+        by_suite = {entry["source_suite"]: entry for entry in report["duration_evidence"]}
+        self.assertEqual(
+            set(by_suite),
+            {"scripts/test_passing_duration.py", "scripts/test_timeout_duration.py"},
+        )
+        passing_entry = by_suite["scripts/test_passing_duration.py"]
+        timeout_entry = by_suite["scripts/test_timeout_duration.py"]
+        self.assertEqual(set(timeout_entry.keys()), set(passing_entry.keys()))
+        self.assertEqual(timeout_entry["outcome"], "timeout")
+        self.assertEqual(timeout_entry["observed_duration"], 61.8)
+        self.assertEqual(timeout_entry["fixed_cap"], 60.0)
+        self.assertEqual(timeout_entry["ratio"], 1.03)
+        self.assertEqual(len(timeout_entry["shards"]), 1)
+        self.assertEqual(
+            set(timeout_entry["shards"][0].keys()),
+            set(passing_entry["shards"][0].keys()),
+        )
+        self.assertEqual(timeout_entry["shards"][0]["shard_id"], "test_timeout_duration.Case")
+        self.assertEqual(timeout_entry["shards"][0]["outcome"], "timeout")
+        self.assertEqual(timeout_entry["shards"][0]["observed_duration"], 61.25)
+        self.assertEqual(timeout_entry["shards"][0]["fixed_cap"], 60.0)
+        self.assertEqual(timeout_entry["shards"][0]["ratio"], 1.02)
+
+    def test_outcome_classification_is_byte_identical_with_and_without_the_evidence_block(self):
+        # Warning-only boundary pin: no classification path may consume the
+        # evidence block to change an outcome, deadline, retry, or refusal.
+        # Each classification layer runs over fabricated results whose only
+        # difference is the block's presence; outcomes must stay byte-identical.
+        import contextlib
+        import copy
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        self.write_suite("test_alpha.py", "# fabricated alpha\n")
+        self.write_suite("test_beta.py", "# fabricated beta\n")
+        runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+        evidence_block = [{
+            "source_suite": "scripts/test_alpha.py", "outcome": "passed",
+            "observed_duration": 72.345, "fixed_cap": 60.0, "ratio": 1.21, "shards": [],
+        }]
+
+        # Shard classification over a fabricated process result.
+        source = (self.repo / "scripts" / "test_alpha.py").resolve()
+        shard_spec = {"shard_id": "test_alpha.Case", "test_ids": ["t1"]}
+        completed = SimpleNamespace(
+            outcome="completed", returncode=0, stdout="", stderr="",
+            started_at=10.0, ended_at=14.25,
+        )
+        timed_out = SimpleNamespace(
+            outcome="timeout", returncode=-9, stdout="", stderr="timed out\n",
+            started_at=10.0, ended_at=71.25,
+        )
+        exact_worker = {
+            "ok": True, "collected_ids": ["t1"], "executed_ids": ["t1"],
+            "collected": 1, "executed": 1, "failures": 0, "errors": 0, "skipped": 0,
+        }
+        flaky_worker = dict(exact_worker, failures=1)
+        shard_cases = [
+            ("passed", completed, exact_worker),
+            ("failed", completed, flaky_worker),
+            ("accounting_error", completed, None),
+            ("timeout", timed_out, None),
+        ]
+        for expected_outcome, process, worker in shard_cases:
+            with self.subTest(shard_outcome=expected_outcome):
+                plain = runner._shard_record(
+                    source, dict(shard_spec), "read-only", {}, 9.5, process, worker,
+                )
+                decorated_spec = dict(shard_spec, duration_evidence=evidence_block)
+                decorated = runner._shard_record(
+                    source, decorated_spec, "read-only", {}, 9.5, process, worker,
+                )
+                self.assertEqual(plain["outcome"], expected_outcome)
+                self.assertEqual(decorated, plain)
+                self.assertEqual(
+                    json.dumps(decorated, sort_keys=True), json.dumps(plain, sort_keys=True),
+                )
+
+        # Retry-gate classification over a fabricated record.
+        flap_cases = [
+            ("timeout", True, True),
+            ("accounting_error", True, True),
+            ("accounting_error", False, False),
+            ("failed", False, False),
+            ("passed", False, False),
+        ]
+        for outcome, counts_exact, expected_verdict in flap_cases:
+            with self.subTest(flap_outcome=outcome, counts_exact=counts_exact):
+                record = {
+                    "failures": 0, "errors": 0, "outcome": outcome,
+                    "collection_exact": True, "execution_exact": True,
+                    "counts_exact": counts_exact,
+                }
+                self.assertEqual(runner._is_zero_failure_flap(record), expected_verdict)
+                self.assertEqual(
+                    runner._is_zero_failure_flap(dict(record, duration_evidence=evidence_block)),
+                    expected_verdict,
+                )
+
+        # Run-level classification over fabricated suite results.
+        suite_template = {
+            "collected": 2, "executed": 2, "failures": 0, "errors": 0, "skipped": 0,
+            "report_complete": True,
+            "shards": [{"shard_id": "case", "started_at": 10.0, "ended_at": 17.0,
+                        "duration": 7.0, "outcome": "passed"}],
+        }
+        scenarios = {
+            "all-passed": ("passed", [
+                dict(suite_template, source_suite="scripts/test_alpha.py",
+                     outcome="passed", started_at=10.0, ended_at=25.0, duration=15.0),
+                dict(suite_template, source_suite="scripts/test_beta.py",
+                     outcome="passed", started_at=10.0, ended_at=20.0, duration=10.0),
+            ]),
+            "mixed-with-timeout": ("failed", [
+                dict(suite_template, source_suite="scripts/test_alpha.py",
+                     outcome="passed", started_at=10.0, ended_at=25.0, duration=15.0),
+                dict(suite_template, source_suite="scripts/test_beta.py",
+                     outcome="timeout", started_at=10.0, ended_at=70.5, duration=60.5),
+            ]),
+            # Every suite passes but the real record duration sits over the
+            # default 60.0 cap, so the real builder emits a ratio above 1.0
+            # into the report-level evidence. The run must stay green: a
+            # status promotion or per-suite reclassification keyed on that
+            # over-cap ratio must break the with/without equality below.
+            "over-cap-all-passed": ("passed", [
+                dict(suite_template, source_suite="scripts/test_alpha.py",
+                     outcome="passed", started_at=10.0, ended_at=80.0, duration=70.0),
+                dict(suite_template, source_suite="scripts/test_beta.py",
+                     outcome="passed", started_at=10.0, ended_at=20.0, duration=10.0),
+            ]),
+        }
+        projections = {}
+        for scenario, (expected_status, suites) in scenarios.items():
+            variants = {}
+            for decoration in (False, True):
+                run_runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+                prepared = [copy.deepcopy(suite) for suite in suites]
+                if decoration:
+                    for suite in prepared:
+                        suite["duration_evidence"] = evidence_block
+                self.assertEqual(
+                    any("duration_evidence" in suite for suite in prepared), decoration,
+                    "the two variants must differ exactly in the evidence block's presence",
+                )
+                by_source = {suite["source_suite"]: suite for suite in prepared}
+
+                async def fake_run_suite(path, queued_at, metadata=None):
+                    return copy.deepcopy(by_source[path.relative_to(run_runner.root).as_posix()])
+
+                with patch.object(run_runner, "_run_suite", side_effect=fake_run_suite):
+                    report = run_runner.run()
+                self.assertEqual(report["status"], expected_status, (scenario, decoration))
+                variants[decoration] = json.dumps({
+                    "status": report["status"],
+                    "outcomes": [suite["outcome"] for suite in report["suites"]],
+                    "duration_evidence": report["duration_evidence"],
+                }, sort_keys=True)
+            projections[scenario] = variants
+        for scenario, variants in projections.items():
+            with self.subTest(run_scenario=scenario):
+                self.assertEqual(variants[True], variants[False])
+
+        # Report-level producer variation over the same fabricated results.
+        # The "with" variant lets the real builder emit populated evidence
+        # (an over-cap ratio in the over-cap-all-passed scenario); the
+        # "without" variant strips the producer to [] and additionally
+        # carries synthetic suite-level evidence keys, so every input a
+        # classification path could consume differs between the variants.
+        # Outcome projections excluding the evidence block itself must stay
+        # byte-identical.
+        producer_projections = {}
+        for scenario, (expected_status, suites) in scenarios.items():
+            outcome_variants = {}
+            for strip_producer in (False, True):
+                run_runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+                prepared = [copy.deepcopy(suite) for suite in suites]
+                if strip_producer:
+                    for suite in prepared:
+                        suite["duration_evidence"] = evidence_block
+                by_source = {suite["source_suite"]: suite for suite in prepared}
+
+                async def fake_run_suite(path, queued_at, metadata=None):
+                    return copy.deepcopy(by_source[path.relative_to(run_runner.root).as_posix()])
+
+                with contextlib.ExitStack() as stack:
+                    stack.enter_context(
+                        patch.object(run_runner, "_run_suite", side_effect=fake_run_suite),
+                    )
+                    if strip_producer:
+                        stack.enter_context(patch.object(
+                            run_runner, "_build_script_cap_evidence", return_value=[],
+                        ))
+                    report = run_runner.run()
+                self.assertEqual(report["status"], expected_status, (scenario, strip_producer))
+                if strip_producer:
+                    self.assertEqual(
+                        report["duration_evidence"], [],
+                        (scenario, "stripped producer must leave the block empty"),
+                    )
+                elif scenario == "over-cap-all-passed":
+                    over_cap_entries = {
+                        entry["source_suite"]: entry for entry in report["duration_evidence"]
+                    }
+                    self.assertEqual(
+                        over_cap_entries["scripts/test_alpha.py"]["fixed_cap"], 60.0,
+                        (scenario, "real producer must use the default cap"),
+                    )
+                    self.assertGreater(
+                        over_cap_entries["scripts/test_alpha.py"]["ratio"], 1.0,
+                        "the real producer must emit the over-cap ratio for this pin to bind",
+                    )
+                outcome_variants[strip_producer] = json.dumps({
+                    "status": report["status"],
+                    "suites": [{
+                        "source_suite": suite["source_suite"],
+                        "outcome": suite["outcome"],
+                        "collected": suite["collected"], "executed": suite["executed"],
+                        "failures": suite["failures"], "errors": suite["errors"],
+                        "skipped": suite["skipped"],
+                    } for suite in report["suites"]],
+                }, sort_keys=True)
+            producer_projections[scenario] = outcome_variants
+        for scenario, outcome_variants in producer_projections.items():
+            with self.subTest(run_producer_scenario=scenario):
+                self.assertEqual(outcome_variants[True], outcome_variants[False])
+
+    def test_campaign_resource_check_compares_duration_against_cap_ignoring_the_evidence_block(self):
+        # Warning-only boundary pin: campaign mode's resource check keeps its
+        # own rule. It must keep comparing suite duration against the
+        # configured per-script cap whether or not the report or a suite
+        # record carries the evidence block, so a flattering block can never
+        # rescue an over-cap run.
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        self.write_suite("test_alpha.py", "def test_one():\n    assert True\n")
+        probe = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+        inventory_digest = probe._inventory()[1]
+        real_runner = runner_module.RequiredTestSuiteRunner
+        # Each decorated round wears evidence engineered against every
+        # evidence-derived rule at once. The over-cap round (duration 11.0)
+        # wears a flattering block whose fields would pass any rule that
+        # reads them: fixed_cap 20.0 swallows 11.0, observed_duration 5.0 is
+        # under every cap, ratio 0.25 is under 1.0. The under-cap round
+        # (duration 5.0) wears a condemning block whose fields would fail
+        # any rule that reads them: fixed_cap 2.0 condemns 5.0,
+        # observed_duration 15.0 is over, ratio 7.5 is far above 1.0, and
+        # the outcome says timeout. A check that consumes any block field
+        # flips at least one of the two verdict projections; the real rule
+        # compares the record duration against the configured cap alone.
+        flattering_block = [{
+            "source_suite": "scripts/test_alpha.py", "outcome": "passed",
+            "observed_duration": 5.0, "fixed_cap": 20.0, "ratio": 0.25, "shards": [],
+        }]
+        condemning_block = [{
+            "source_suite": "scripts/test_alpha.py", "outcome": "timeout",
+            "observed_duration": 15.0, "fixed_cap": 2.0, "ratio": 7.5, "shards": [],
+        }]
+        decoration_for_duration = {5.0: condemning_block, 11.0: flattering_block}
+
+        def fabricated_report(duration, with_evidence):
+            suite = {
+                "source_suite": "scripts/test_alpha.py",
+                "source_sha256": "fabricated",
+                "scheduling_class": "read-only",
+                "queue_wait": 0.0,
+                "duration": duration,
+                "collected_ids": ["test_alpha.py::test_one"],
+                "executed_ids": ["test_alpha.py::test_one"],
+                "outcome": "passed",
+                "accounting_exact": True,
+                "shards": [],
+            }
+            report = {
+                "status": "passed",
+                "duration": duration,
+                "max_active_children": 1,
+                "inventory_digest": inventory_digest,
+                "suites": [suite],
+                "process_context": {
+                    "samples": [{"snapshot_error": False}],
+                    "unassigned_test_controllers": [],
+                },
+            }
+            if with_evidence:
+                block = decoration_for_duration[duration]
+                suite["duration_evidence"] = block
+                report["duration_evidence"] = block
+            return report
+
+        current_report = {"value": None}
+        constructions = {"count": 0, "per_script_timeouts": []}
+
+        class StubRoundRunner:
+            def __init__(self, report, **constructor_kwargs):
+                self._report = report
+                self._constructor_kwargs = constructor_kwargs
+
+            def run(self):
+                return self._report
+
+        def construct(*args, **kwargs):
+            constructions["count"] += 1
+            constructions["per_script_timeouts"].append(kwargs.get("per_script_timeout"))
+            if constructions["count"] == 1:
+                return real_runner(*args, **kwargs)
+            return StubRoundRunner(current_report["value"], **kwargs)
+
+        def run_campaign(duration, with_evidence):
+            current_report["value"] = fabricated_report(duration, with_evidence)
+            constructions["count"] = 0
+            args = SimpleNamespace(
+                repo_root=str(self.repo), suite=["test_alpha.py"],
+                per_script_timeout=10.0, suite_timeout=30, cleanup_grace=1,
+                campaign_timeout=30, profile_witness=[], json_report="-",
+            )
+            with patch.object(runner_module, "RequiredTestSuiteRunner", side_effect=construct):
+                return runner_module._run_matched_campaign(
+                    args, {"scripts/test_alpha.py": ["test_alpha.py::test_one"]},
+                )
+
+        def verdict_projection(result):
+            return json.dumps({
+                "status": result["status"],
+                "rounds": [{
+                    key: round_record[key]
+                    for key in (
+                        "round", "workers", "status", "wall_seconds",
+                        "max_active_children", "active_child_bound_passed",
+                        "suite_accounting_passed", "process_attribution_passed",
+                        "resource_check_passed",
+                    )
+                } for round_record in result["rounds"]],
+                "qualification": result["qualification"],
+            }, sort_keys=True)
+
+        under_cap_plain = run_campaign(5.0, with_evidence=False)
+        under_cap_decorated = run_campaign(5.0, with_evidence=True)
+        over_cap_plain = run_campaign(11.0, with_evidence=False)
+        over_cap_decorated = run_campaign(11.0, with_evidence=True)
+
+        # The stub served every round: fabricated reports fed the check.
+        self.assertEqual(len(under_cap_plain["rounds"]), 9)
+        self.assertEqual(len(under_cap_decorated["rounds"]), 9)
+        self.assertEqual(len(over_cap_plain["rounds"]), 1)
+        self.assertEqual(len(over_cap_decorated["rounds"]), 1)
+        self.assertTrue(all(r["wall_seconds"] == 5.0 for r in under_cap_plain["rounds"]))
+        self.assertTrue(all(r["wall_seconds"] == 11.0 for r in over_cap_plain["rounds"]))
+
+        # Verdicts are byte-identical with and without the evidence block.
+        self.assertEqual(verdict_projection(under_cap_plain), verdict_projection(under_cap_decorated))
+        self.assertEqual(verdict_projection(over_cap_plain), verdict_projection(over_cap_decorated))
+
+        # The check still compares duration against the cap by its own rule.
+        for result, label in ((under_cap_plain, "under-cap plain"),
+                              (under_cap_decorated, "under-cap decorated")):
+            self.assertTrue(all(r["resource_check_passed"] for r in result["rounds"]), label)
+            self.assertEqual(result["status"], "pass", label)
+        for result, label in ((over_cap_plain, "over-cap plain"),
+                              (over_cap_decorated, "over-cap decorated")):
+            self.assertFalse(any(r["suite_accounting_passed"] for r in result["rounds"]), label)
+            self.assertFalse(any(r["resource_check_passed"] for r in result["rounds"]), label)
+            self.assertEqual(result["status"], "incomplete", label)
+            self.assertEqual(result["selected_workers"], 1, label)
+
+        # Cap threading: every round-level runner construction receives the
+        # configured per-script timeout unchanged, whatever the evidence
+        # block carries — a cap relaxed or dropped in the per-round
+        # construction must fail here.
+        self.assertTrue(constructions["per_script_timeouts"])
+        self.assertEqual(
+            set(constructions["per_script_timeouts"]), {10.0},
+            "every runner construction must thread args.per_script_timeout through unchanged",
         )
 
 

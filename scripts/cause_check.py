@@ -60,7 +60,7 @@ README = QUESTIONS_DIR + "/README.md"
 SCAN_DIRS = ("docs/history/backlog", "docs/history/plans")
 ARCHIVE_DIRS = ("completed", "deferred", "rejected")
 PLACEHOLDERS = {"", "~", "null", "none", "tbd", "todo", "n/a"}
-SECTIONS = ["Options", "What happened", "Why it matters", "What I tried", "Examples", "Words used"]
+SECTIONS = ["Words used", "Options", "What happened", "Why it matters", "What I tried", "Examples"]
 MAX_QUESTION_WORDS = 25
 LABELS = {0: "pass", 1: "fail", 3: "tool_error"}
 IDENTIFIER_RE = re.compile(r"\b[A-Z]{1,3}[0-9]+\b")
@@ -440,12 +440,19 @@ def _lint_question(text: str) -> tuple[list[str], list[str]]:
             warnings.append("leading Recommended: line must precede Why: before options")
     labels = _labels(by_name.get("Words used", []))
     scan_lines, fenced = [], False
+    in_words = False
     for ln in body.splitlines():
         if ln.startswith("```"):
             fenced = not fenced
-        elif ln.strip() == "## Words used":
-            break
-        elif not fenced:
+        if not fenced and ln.strip() == "## Words used":
+            in_words = True
+            continue
+        if in_words:
+            if not fenced and ln.startswith("## "):
+                in_words = False
+            else:
+                continue
+        if not fenced:
             scan_lines.append(ln)
     scan = "\n".join(scan_lines)
     for term in sorted(set(re.findall(r"`([^`\n]+)`", scan)) | set(IDENTIFIER_RE.findall(scan))):

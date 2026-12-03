@@ -374,12 +374,18 @@ re-implemented here).
 
 Cursor cannot silently inject context on every prompt the way Claude
 UserPromptSubmit does; it fires a `sessionStart` hook ONCE per session. So
-`cursor.sh` is a best-effort one-shot that emits a COMPACT FAMILY INDEX built
-directly from the corpus (lowest-numbered lesson per present family) at session
-start, rather than per-prompt recall. The selection happens inline in the
-adapter (no shared helper). The existing
-`grep -nE '^\*\*Principle:\*\* Family' <corpus>` recall command (documented in
-user AGENTS.md) still covers on-demand recall.
+`cursor.sh` is a best-effort one-shot that emits a COMPACT FAMILY INDEX
+(lowest-numbered lesson per present family) at session start, rather than
+per-prompt recall. For the project corpus, `cursor.sh` reads through the
+`lessons_corpus.read_index` loader (using the slim index file on sharded
+corpora and falling back to the single-file corpus before sharding); the
+user-level corpus arm keeps its existing `lessons_corpus.iter_lessons` read.
+Benign absence of an optional corpus (`LessonsCorpusNotFoundError`) is skipped
+silently, while corpus corruption logs `keying=error` to `hooks.log` without
+blocking session start. On-demand recall reads family shards under
+`docs/maintenance/lessons/` on sharded project corpora (or runs
+`grep -nE '^\*\*Principle:\*\* Family' <corpus>` on the user-level or legacy
+single-file corpus, documented in user AGENTS.md).
 
 ## Build-time verifications (outcomes)
 

@@ -1031,3 +1031,36 @@ When a test verifies that a wrapper context manager's `__exit__` delegates clean
 
 **Why:** witnessed 2026-12-02 (review fold on a no-arg repo-anchor test): an empirical probe showed `GIT_CEILING_DIRECTORIES=str(tmp_path)` with `cwd=str(tmp_path)` still exited 0 and escaped into a parent repo, while `cwd=str(tmp_path / "non-repo")` with `ceiling=tmp_path.resolve()` failed closed (exit 128) both when `tmp_path` was a repo root and when it sat inside one.
 
+## 50. Probe a Module's CLI Entry Before Treating Its Exit 0 as a Pass
+
+**Principle:** Family H (verify the real thing, not the abstraction: an exit code certifies only the code path that ran; a module without a `__main__` dispatch has no code path at all, so plain `python3 scripts/<mod>.py <args>` imports the module, runs nothing, and exits 0).
+
+**Rule:** before reading a check module's exit status as a verdict, confirm the invocation actually dispatches: `python3 scripts/<mod>.py` without `if __name__ == "__main__":` exits 0 having done nothing, and a library module whose CLI moved into a hub (subcommand dispatch like `hub.py <subcommand>`) keeps that behavior forever after. Treat "exit 0 but no output" over a validation command as a setup error, not a pass, and re-derive the documented entry form (hub dispatch, explicit `main()` call, or `python3 -m pkg.mod` where the package wires it) before re-running.
+
+**Why:** witnessed 2026-12-03 (playbook repo, plan-authoring baseline check): a plan's gate baseline read `python3 scripts/lessons_index.py <corpus>` as green; the module had no main dispatch (its CLI moved into the `lessons.py` hub), so the command imported and exited 0 while the real hub form `python3 scripts/lessons.py index <corpus>` measured 125 violations (exit 1). The hub selftest order lacked the corpus module too, so `selftest --all` could not cover the gap. The plan's criterion was rewritten from gate-green to violation-set equivalence, and the baseline re-recorded through the hub form.
+
+## 51. Route a Test Helper's Verdict Through the Suite's Failure Accumulator
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+**Rule:** an assertion helper inside a hand-rolled selftest must record pass/fail through the same accumulator the direct checks use (the wrapper that folds each verdict into the run's all-ok state), never by calling the underlying recorder and discarding its boolean return. A helper that computes-and-discards turns its covered assertions into no-ops: the covered regressions can print FAIL lines while the suite still exits 0. When introducing or refactoring such a helper, prove the wiring with a mutation: break one helper-covered code path on a scratch copy and require the suite to exit non-zero before trusting a green run.
+
+**Why:** witnessed 2026-12-03 (playbook repo, loader-module selftest review): a new `expect_error` helper called the raw PASS/FAIL recorder and dropped its return value, so four legacy loud-failure checks could fail while `selftest --all` still exited 0; replacing the three raw calls with the accumulator wrapper closed it, confirmed by a scratch-copy mutation (a silent-return mutant then failed the suite, exit 1).
+
+## 52. Pair a Presence-Based Layout Selector With a Loud Content Guard
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+**Rule:** a reader that picks its layout from a marker's mere presence (a directory exists, a sidecar file exists) must pair the selector with a content-consistency guard: when the content contradicts the selected layout (old-format records under the new-layout selector, or new-format records without the marker), raise a named error instead of parsing the wrong grammar into a silently empty result. The dangerous states are operational, not theoretical: interrupted writes and recovery recipes that remove a directory's contents but keep the directory produce exactly this mismatch. Cover the guard with fixtures for each mismatch arm (empty marker, marker plus old-layout content, old content plus partial new content).
+
+**Why:** witnessed 2026-12-03 (playbook repo, anchor design review on a corpus loader): sharded mode was selected by the lessons directory existing, so an empty directory over a populated single-file corpus made the index read return an empty dict and the full read an empty list; next-number derivation would restart at 1 and gates would report zero violations over 592 real lessons. The fix raises a named error on any old-format heading in the corpus file while the directory exists, pinned by fixtures for the empty-directory and mid-write arms.
+
+## 53. Pin an Output-Shape Check to Exact Lines Derived From the Artifact on Disk
+
+**Principle:** Family H (verify the real thing, not the abstraction; see `coding_guidelines.md` #25).
+
+**Rule:** a selftest that pins a formatted report (measured record, verdict rows, per-file lines) must assert the exact expected lines, with counts and sizes derived independently from the artifact on disk rather than quoted from the code's own dataclasses, and never via bare substring probes: `"OK" in report` stays green when every per-file verdict field is deleted, and one loose fragment matching a header line stays green when every shard row hardcodes the wrong verdict. Derive each expected line from what you can read back (file byte sizes, loader-parsed lesson counts), require whole-line containment, and close the loop with a mutation: hardcode one verdict in a scratch copy and require the suite to fail.
+
+**Why:** witnessed 2026-12-03 (playbook repo, migration-runner selftest review, round-1 blocking): the report checks matched `"OK"` anywhere and a bare `"OVER"` that also occurs in the Before header, so deleting the per-file verdict fields or hardcoding them left the suite green; the fix derives every expected line from on-disk sizes plus loader counts, and a verdict-hardcoding mutation then fails the oversized-lesson check.
+
+

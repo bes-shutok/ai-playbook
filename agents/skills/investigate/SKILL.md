@@ -11,7 +11,7 @@ description: "Pre-authoring investigation for a backlog item or a small set of r
 
 **Boundary:** runs autonomously with no user interview, stops at the prompt entry, and never produces a plan file: plan-worthy entries route to `docs/history/prompts/plan/` (consumed by plans Phase 1) and ad-hoc-able to `docs/history/prompts/exec/` (ad-hoc runs). An explicit current-session request anchors only on eligible backlog rows captured or substantively updated from that session by `learn`; if none exist, report no eligible session item and finish without routing anything.
 
-Run the four stages in order; the skill ends when Stage 4's write is committed on the run's own task branch in the placement root the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`) resolves (its own worktree under the worktrees resolution, the primary checkout under the primary resolution). The entry lands with `land_squash.sh` (the done skill's Step 3); under the worktrees resolution the skill never commits in the primary checkout.
+Run the four stages in order; the skill ends when Stage 4's write is committed on the run's own task branch in the placement root the Project worktree policy (`agents/skills/execute-plan/worktree-first.md`) resolves (its own worktree under the worktrees resolution, the primary checkout under the primary resolution). Closeout follows that policy (the done skill's Step 3). Under the worktrees resolution the entry lands with `land_squash.sh` and the skill never commits in the primary checkout. Under the primary resolution the run ends at the task-branch commit, keeping the branch checked out and reporting it.
 
 ## Configuration (from facts document)
 

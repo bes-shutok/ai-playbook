@@ -49,6 +49,8 @@ PLAN_REL = "docs/history/plans/2026-01-01-fixture-plan.md"
 PLAN_DATE = "2026-01-01"
 SLUG = "fixture-plan"
 REVIEW_MD_NAME = f"{PLAN_DATE}-plan-review-{SLUG}-r1.md"
+LATER_REVIEW_MD_NAME = "2026-01-05-plan-review-fixture-plan-r2.md"
+TOKENED_REVIEW_MD_NAME = "2026-01-03-plan-review-fixture-plan-p0ebfe44f-r3.md"
 FOREIGN_REVIEW_MD_NAME = "2026-01-02-plan-review-foreign-plan-r1.md"
 SERIES_GLOB = f".ai-playbook/reviews/{PLAN_DATE}-plan-review-{SLUG}-r*.md"
 
@@ -112,6 +114,16 @@ python3 scripts/plan_readiness.py docs/history/plans/2026-01-01-fixture-plan.md
 """
 
 # Plain markdown review record: the readiness gate reads only the verdict.
+# The r1 record reads ready=no so the end-to-end gate leg discriminates
+# rounds: when the transfer drops the later certifying rounds, the gate
+# reads only r1 and fails, reproducing the incident's verdict asymmetry.
+FIXTURE_REVIEW_NOT_READY = """# Plan Review: Fixture plan for the worktree bootstrap smoke check
+
+## Summary
+
+Verdict: ready=no
+"""
+
 FIXTURE_REVIEW = """# Plan Review: Fixture plan for the worktree bootstrap smoke check
 
 ## Summary
@@ -190,7 +202,9 @@ def build_fixture_repo(primary: Path) -> None:
 
     reviews_dir = primary / ".ai-playbook" / "reviews"
     reviews_dir.mkdir(parents=True)
-    (reviews_dir / REVIEW_MD_NAME).write_text(FIXTURE_REVIEW, encoding="utf-8")
+    (reviews_dir / REVIEW_MD_NAME).write_text(FIXTURE_REVIEW_NOT_READY, encoding="utf-8")
+    (reviews_dir / LATER_REVIEW_MD_NAME).write_text(FIXTURE_REVIEW, encoding="utf-8")
+    (reviews_dir / TOKENED_REVIEW_MD_NAME).write_text(FIXTURE_REVIEW, encoding="utf-8")
     (reviews_dir / FOREIGN_REVIEW_MD_NAME).write_text(FIXTURE_REVIEW, encoding="utf-8")
 
     _git(primary, "add", ".gitignore", PLAN_REL)
@@ -316,29 +330,32 @@ class WorktreeBootstrapTest(unittest.TestCase):
             f"{proc.stdout}\n{proc.stderr}",
         )
 
-        # Documented series step: copy exactly the files the fixture plan's
-        # header series glob names from the primary reviews home.
-        for series_file in sorted(
-            (primary / ".ai-playbook" / "reviews").glob(
-                f"{PLAN_DATE}-plan-review-{SLUG}-r*.md"
-            )
-        ):
-            shutil.copyfile(
-                series_file, worktree / ".ai-playbook" / "reviews" / series_file.name
-            )
+        # Documented series step: copy the primary reviews home's records for
+        # the plan's series, matched by slug and round suffix with no date
+        # pin, so the later-dated certifying round and the legacy tokened
+        # round both copy.
+        for pattern in (f"*plan-review-{SLUG}-r*.md", f"*plan-review-{SLUG}-p*-r*.md"):
+            for series_file in sorted(
+                (primary / ".ai-playbook" / "reviews").glob(pattern)
+            ):
+                shutil.copyfile(
+                    series_file,
+                    worktree / ".ai-playbook" / "reviews" / series_file.name,
+                )
 
         # The facts file is present and not clobbered.
         self.assertEqual(
             facts_path.read_text(encoding="utf-8"), FACTS_BODY, "facts file clobbered"
         )
 
-        # The worktree reviews home holds exactly the series record and not
-        # the foreign-slug record.
+        # The worktree reviews home holds exactly the series records,
+        # including the later-dated and legacy tokened rounds, and not the
+        # foreign-slug record.
         reviews_home = worktree / ".ai-playbook" / "reviews"
         self.assertTrue(reviews_home.is_dir(), "worktree reviews home missing")
         self.assertEqual(
             sorted(p.name for p in reviews_home.iterdir()),
-            [REVIEW_MD_NAME],
+            sorted([REVIEW_MD_NAME, LATER_REVIEW_MD_NAME, TOKENED_REVIEW_MD_NAME]),
             "worktree reviews home is not exactly the plan's review series",
         )
 

@@ -167,7 +167,7 @@ the rule.
 ### Review staging and panel (`agents/skills/review-staging/`, `review-agents/`, consumers)
 - `review-staging`: gold source for grouped severity output, worker/lens launch accounting, descendant declarations, blocking-aware findings, overflow, and compatible sidecars.
 - `review-agents`: shared lens catalogs bundled into the recommended five workers. `review-panel-selection.md` owns full/focused panels, escalation, conditional risk lenses, and tiered ownership; `severity-calibration.md` owns tangible consequence tiers and finding budgets.
-- Consumers: `doing-code-review`, `review-plan`, `review-loop`, `receiving-code-review`, `rfc-design`, `review-confluence-doc`, `execute-plan` Phase 3, `done` (the landing sweep's review-staging gate). Staging docs are gitignored on consumer repos; sync to orphan `docs` branch via `docs-branch`.
+- Consumers: `doing-code-review`, `review-plan`, `review-loop`, `receiving-review`, `rfc-design`, `review-confluence-doc`, `execute-plan` Phase 3, `done` (the landing sweep's review-staging gate). Staging docs are gitignored on consumer repos; sync to orphan `docs` branch via `docs-branch`.
 
 ### Claude Code
 - Runtime source: `~/.claude/skills` (symlink → `~/.agents/skills`)

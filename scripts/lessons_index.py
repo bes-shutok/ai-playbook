@@ -100,13 +100,54 @@ def validate(text: str) -> tuple[list[str], dict[str, int], int]:
     return violations, counts, total
 
 
-def run(corpus_path: str) -> int:
-    """Validate the user-level corpus at ``corpus_path`` (read-only).
-
-    Returns the process exit code (0 = clean, 1 = violations).
-    """
+def _read_validation_stream(corpus_path: str) -> str | None:
+    """Resolve ``corpus_path`` (file or sharded corpus root) into the text
+    stream for ``validate``. Prints a loud error to stderr and returns ``None``
+    on setup/layout errors (exit 2 at the caller)."""
     path = Path(corpus_path)
-    text = path.read_text(encoding="utf-8")
+    if path.is_dir():
+        if not lessons_corpus.is_sharded(path):
+            sys.stderr.write(
+                f"lessons_index: lessons directory not found under corpus root "
+                f"{path} (expected {lessons_corpus.lessons_dir(path)}); "
+                "refusing root-form validation before sharding\n"
+            )
+            return None
+        try:
+            return lessons_corpus.load_shard_stream(path)
+        except lessons_corpus.LessonsCorpusError as exc:
+            sys.stderr.write(f"lessons_index: {exc}\n")
+            return None
+
+    if path.is_file():
+        if (
+            path.name == lessons_corpus.CORPUS_FILENAME
+            and lessons_corpus.is_sharded(path.parent)
+        ):
+            try:
+                return lessons_corpus.load_shard_stream(path.parent)
+            except lessons_corpus.LessonsCorpusError as exc:
+                sys.stderr.write(f"lessons_index: {exc}\n")
+                return None
+        return path.read_text(encoding="utf-8")
+
+    sys.stderr.write(f"lessons_index: path not found: {path}\n")
+    return None
+
+
+def run(corpus_path: str) -> int:
+    """Validate a lessons corpus at ``corpus_path`` (file or sharded root; read-only).
+
+    Directory argument: requires ``lessons/`` under the root (refuses loud with
+    exit 2 when absent) and validates the concatenated shard stream.
+    Corpus-file argument: resolves to its parent root when ``lessons/`` exists
+    beside it; otherwise validates the single file directly.
+
+    Returns the process exit code (0 = clean, 1 = violations, 2 = setup error).
+    """
+    text = _read_validation_stream(corpus_path)
+    if text is None:
+        return 2
     violations, counts, total = validate(text)
 
     if violations:
@@ -354,6 +395,130 @@ def selftest() -> int:
           violations == ["UL#1: invalid-family"] and not leaked,
           "; ".join(violations))
 
+    # --- Sharded root & file-to-root resolution fixtures (temp dir) ---
+    import io
+    import tempfile
+    from contextlib import redirect_stderr, redirect_stdout
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td) / "docs" / "maintenance"
+        ldir = root / lessons_corpus.LESSONS_DIR_NAME
+        ldir.mkdir(parents=True)
+        corpus_file = root / lessons_corpus.CORPUS_FILENAME
+        corpus_file.write_text(
+            "# Index\n\n"
+            "#1: Alpha (family-a.md)\n"
+            "#2: Beta (family-b.md)\n"
+            "#3: Proc (family-excluded.md)\n",
+            encoding="utf-8",
+        )
+        (ldir / "family-a.md").write_text(
+            "## 1. Alpha\n**Principle:** Family A (r)\nbody A\n", encoding="utf-8"
+        )
+        (ldir / "family-b.md").write_text(
+            "## 2. Beta\n**Principle:** Family B (r)\nbody B\n", encoding="utf-8"
+        )
+        (ldir / "family-excluded.md").write_text(
+            "## 3. Proc\n**Principle:** Family excluded (r)\nbody C\n", encoding="utf-8"
+        )
+        expected_ok_lines = [
+            "OK: 3 lessons validated",
+            "Family A: 1",
+            "Family B: 1",
+            "excluded: 1",
+            "unclassified: 0",
+        ]
+        out_root = io.StringIO()
+        with redirect_stdout(out_root):
+            rc_root = run(str(root))
+        check(
+            "sharded root clean: exit 0 and exact summary lines",
+            rc_root == 0 and out_root.getvalue().splitlines() == expected_ok_lines,
+            repr(out_root.getvalue()),
+        )
+        out_file = io.StringIO()
+        with redirect_stdout(out_file):
+            rc_file = run(str(corpus_file))
+        check(
+            "sharded file-to-root: corpus file resolves to root with byte-identical output",
+            rc_file == 0 and out_file.getvalue() == out_root.getvalue(),
+            repr(out_file.getvalue()),
+        )
+
+        # Violations across shards: duplicate across shards, untagged, invalid-family, multiple-tags.
+        (ldir / "family-b.md").write_text(
+            "## 1. Dup across shards\n**Principle:** Family B (dup)\n"
+            "## 4. Multi\n**Principle:** Family A (r)\n**Principle:** Family B (r)\n",
+            encoding="utf-8",
+        )
+        (ldir / "family-unclassified.md").write_text(
+            "## 5. No tag\nplain body\n"
+            "## 6. Bad tag\n**Principle:** Family Z (SECRET-never-echo)\n",
+            encoding="utf-8",
+        )
+        out_viol_root = io.StringIO()
+        with redirect_stdout(out_viol_root):
+            rc_viol_root = run(str(root))
+        out_viol_file = io.StringIO()
+        with redirect_stdout(out_viol_file):
+            rc_viol_file = run(str(corpus_file))
+        expected_viols = [
+            "UL#1: duplicate",
+            "UL#4: multiple-tags",
+            "UL#5: untagged",
+            "UL#6: invalid-family",
+        ]
+        check(
+            "sharded violations: exit 1 with exact byte-identical failure lines",
+            rc_viol_root == 1 and out_viol_root.getvalue().splitlines() == expected_viols,
+            repr(out_viol_root.getvalue()),
+        )
+        check(
+            "sharded violations: file arg matches root output byte-identically",
+            rc_viol_file == 1 and out_viol_file.getvalue() == out_viol_root.getvalue(),
+            repr(out_viol_file.getvalue()),
+        )
+
+        # Mixed-layout guard: legacy ## N. heading in corpus file beside lessons/ refuses loud.
+        corpus_file.write_text(
+            "## 1. Legacy heading\n**Principle:** Family A (r)\n", encoding="utf-8"
+        )
+        err_mixed = io.StringIO()
+        with redirect_stderr(err_mixed):
+            rc_mixed = run(str(root))
+        check(
+            "sharded mixed-layout: refuses loud (exit 2) naming legacy heading",
+            rc_mixed == 2 and "legacy lesson heading" in err_mixed.getvalue(),
+            f"rc={rc_mixed} err={err_mixed.getvalue()!r}",
+        )
+
+    # Pre-flip root form: directory without lessons/ refuses loud (setup error, never pass).
+    with tempfile.TemporaryDirectory() as td:
+        legacy_root = Path(td) / "docs" / "maintenance"
+        legacy_root.mkdir(parents=True)
+        legacy_file = legacy_root / lessons_corpus.CORPUS_FILENAME
+        legacy_file.write_text(
+            "## 1. Legacy ok\n**Principle:** Family A (r)\nbody\n", encoding="utf-8"
+        )
+        err_pre = io.StringIO()
+        with redirect_stderr(err_pre):
+            rc_pre_root = run(str(legacy_root))
+        check(
+            "pre-flip root form: refuses loud (exit 2) when lessons/ is absent",
+            rc_pre_root == 2 and "lessons directory not found" in err_pre.getvalue(),
+            f"rc={rc_pre_root} err={err_pre.getvalue()!r}",
+        )
+        out_leg_file = io.StringIO()
+        with redirect_stdout(out_leg_file):
+            rc_leg_file = run(str(legacy_file))
+        check(
+            "pre-flip file form: validates legacy single file cleanly (exit 0)",
+            rc_leg_file == 0
+            and out_leg_file.getvalue().splitlines()
+            == ["OK: 1 lessons validated", "Family A: 1", "unclassified: 0"],
+            repr(out_leg_file.getvalue()),
+        )
+
     # --- Summary line ---
     if all_ok:
         print("selftest OK")
@@ -369,13 +534,12 @@ def main(argv: list[str] | None = None) -> int:
         return selftest()
 
     if len(args) == 1 and not args[0].startswith("-"):
-        # Single path arg = user corpus (read-only). Project files are NOT gated.
         return run(args[0])
 
     sys.stderr.write(
-        "usage: lessons_index.py <user_corpus> | --selftest\n"
-        "  <user_corpus>  validate the user-level lessons corpus (read-only)\n"
-        "  --selftest     run in-memory fixtures\n"
+        "usage: lessons_index.py <corpus_path_or_root> | --selftest\n"
+        "  <corpus_path_or_root>  validate a lessons corpus file or sharded root (read-only)\n"
+        "  --selftest             run fixtures\n"
     )
     return 2
 

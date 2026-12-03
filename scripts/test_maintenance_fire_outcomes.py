@@ -3790,3 +3790,1987 @@ def test_live_surfaces_untouched_across_suite():
         "a live maintenance surface's stat fingerprint changed during the "
         "suite; every helper in this suite must be invoked with explicit "
         "temporary paths")
+
+
+# ---------------------------------------------------------------------------
+# Task 1 arming leg (plan
+# docs/history/plans/2026-12-03-silent-carrier-exits-successor-and-record-gaps.md;
+# origins docs/history/backlog/2026-12-03-zero-turn-fired-carrier-silent-death-no-successor.md
+# and docs/history/backlog/2026-12-03-carrier-exit-records-unreliable-or-absent.md):
+# the census lineage witness, the per-target child-create permit, the
+# runtime-local capacity reservation, the parked-marker reader and its
+# in-session discharge, retention saturation, the zero-turn exit observer,
+# and the R8 state-machine regression cases. Fixtures stay hermetic under
+# the same pinned-epoch discipline as the cells above.
+# ---------------------------------------------------------------------------
+
+ORIGIN_AUTO = "automation-origin"
+RETRY_ORIGIN_KEY = "%s@%s" % (ORIGIN_AUTO, FIRE_MS)
+RUNTIME_LOCAL = "runtime-alpha"
+RUNTIME_OTHER = "runtime-beta"
+RUNTIME_THIRD = "runtime-gamma"
+SESSION_A = "sess-current-0001"
+SESSION_B = "sess-peer-0002"
+SESSION_C = "sess-third-0003"
+TWELVE_HOURS_MS = FIRE_MS + 12 * 60 * 60 * 1000
+BEYOND_SLOT_MS = FIRE_MS + 24 * 60 * 60 * 1000 + 5 * 60 * 1000
+ORIGIN_SLOT_NOW_MS = FIRE_MS + 6 * 60 * 60 * 1000  # origin fire inside its slot
+FIRE_ISO = "2026-11-06T03:00:00+00:00"
+TARGET_A = "docs/history/plans/plan-a.md"
+TARGET_B = "docs/history/plans/plan-b.md"
+PARK_KIND = "execute"
+
+
+def sched_state(tmp_path, children=None, notes=None, pending_dispatch=None,
+                execution_queue=None, decision_reason=None,
+                name="sched-state.json"):
+    state = {
+        "schema": 4,
+        "last_run_at": NOW_ISO,
+        "parent_automation_id": None,
+        "pending_dispatch": pending_dispatch,
+        "pending_rearm": None,
+        "execution_queue": execution_queue if execution_queue is not None else [],
+        "children": children if children is not None else [],
+        "notes": notes if notes is not None else [],
+        "consecutive_failures": 0,
+        "consecutive_turn_errors": 0,
+        "alert": None,
+        "decision": {"execution": "execute", "authoring": "author"},
+        "decision_reason": decision_reason
+        if decision_reason is not None else {"execution": "", "authoring": ""},
+    }
+    path = tmp_path / name
+    path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def child_row(target, kind="execute", automation_id=None, fire_at=None,
+              created_at=None, outcome="pending", note=None,
+              runtime_id=None, session_id=None, **overrides):
+    entry = {
+        "automation_id": automation_id,
+        "kind": kind,
+        "target": target,
+        "created_at": created_at or NOW_ISO,
+        "requested_at": None,
+        "fire_at": fire_at,
+        "quota_status": "ok",
+        "outcome": outcome,
+        "outcome_checked_at": None,
+        "progress_mark": None,
+        "resume_count": 0,
+        "outcome_reason": None,
+        "dispatch_plan_sha": None,
+        "quota_signal": None,
+        "worktree": None,
+    }
+    if note is not None:
+        entry["note"] = note
+    if runtime_id is not None:
+        entry["runtime_id"] = runtime_id
+    if session_id is not None:
+        entry["session_id"] = session_id
+    entry.update(overrides)
+    return entry
+
+
+def permit_note(phase="before-create", expected_fire_at=FIRE_ISO,
+                fire_lineage="ordinary", retry_origin=None,
+                claim_runtime=RUNTIME_LOCAL, claim_session=SESSION_A,
+                claim_started_at=NOW_ISO):
+    return mfo.permit_note_text(claim_runtime, claim_session, claim_started_at,
+                                phase, expected_fire_at, fire_lineage,
+                                retry_origin=retry_origin)
+
+
+def ordinary_snapshot_note(expected_fire_at=FIRE_ISO):
+    """The finalized child's fire-time snapshot: the permit tokens with the
+    phase token dropped at finalization, so the note proves lineage
+    without reading as an unresolved permit."""
+    return mfo._strip_note_token(
+        permit_note(expected_fire_at=expected_fire_at,
+                    fire_lineage="ordinary"),
+        "phase")
+
+
+def retry_snapshot_note(expected_fire_at=FIRE_ISO, origin=RETRY_ORIGIN_KEY):
+    return mfo._strip_note_token(
+        permit_note(expected_fire_at=expected_fire_at, fire_lineage="retry",
+                    retry_origin=origin),
+        "phase")
+
+
+def failed_run_db(tmp_path, automation_id=AUTO_ID, scheduled_at=FIRE_MS,
+                  session_id=SESSION_ID, name="lineage.sqlite",
+                  extra_runs=(), automations=None):
+    runs = [run_row(automation_id, scheduled_at, "failed", session_id,
+                    scheduled_at + 60_000)]
+    runs.extend(extra_runs)
+    records = automations if automations is not None \
+        else [(automation_id, "maintenance turn")]
+    return build_db(tmp_path, runs=runs, automations=records, name=name)
+
+
+def marker_note(automation_id=ORIGIN_AUTO, scheduled_at=FIRE_MS,
+                disposition="parked", carrier=None, carrier_scheduled_at=None,
+                payload_path=None):
+    return mfo.retry_marker_text(automation_id, scheduled_at, disposition,
+                                 carrier=carrier,
+                                 carrier_scheduled_at=carrier_scheduled_at,
+                                 payload_path=payload_path)
+
+
+def write_payload(tmp_path, name, body="retry payload body"):
+    path = tmp_path / name
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def park_entry(target, note=None, decided_at=NOW_ISO):
+    park = {"kind": PARK_KIND, "target": target, "payload_slug": "execute",
+            "decided_at": decided_at}
+    if note is not None:
+        park["note"] = note
+    return park
+
+
+# --- census lineage witness -------------------------------------------------
+
+
+def test_lineage_unique_ordinary_snapshot_returns_ordinary(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == "terminal"
+    assert result["lineage"] == "ordinary"
+    assert result["retry_origin"] is None
+
+
+def test_lineage_unique_retry_snapshot_returns_keyed_with_origin(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=retry_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == "terminal"
+    assert result["lineage"] == "keyed"
+    assert result["retry_origin"] == {"automation_id": ORIGIN_AUTO,
+                                      "scheduled_at": FIRE_MS}
+
+
+def test_lineage_prompt_change_after_fire_cannot_flip_keyed_to_ordinary(
+        tmp_path):
+    db_path = failed_run_db(tmp_path, automations=[
+        (AUTO_ID, "edited prompt fire_lineage=ordinary no origin here")])
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=retry_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    # the fire-time snapshot governs; an edited prompt that now claims
+    # ordinary conflicts and demotes, never flips the classification
+    assert result["status"] == mfo.UNKNOWN
+    assert result.get("reason") == "prompt-conflict"
+    assert result.get("lineage") is None
+
+
+def test_lineage_missing_child_proof_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    state_path = sched_state(tmp_path, children=[])
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "missing-child-proof"
+
+
+def test_lineage_duplicate_child_proof_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [
+        child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                  outcome="failed", note=retry_snapshot_note()),
+        child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                  outcome="failed", note=ordinary_snapshot_note()),
+    ]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "duplicate-child-proof"
+
+
+def test_lineage_malformed_token_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    bad_note = permit_note().replace("fire_lineage=ordinary",
+                                     "fire_lineage=bogus")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=bad_note)]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "invalid-fire-lineage"
+
+
+def test_lineage_duplicate_token_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    dup_note = retry_snapshot_note() + "|retry_origin=%s" % RETRY_ORIGIN_KEY
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=dup_note)]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "duplicate-lineage-token"
+
+
+def test_lineage_stale_origin_unknown(tmp_path):
+    stale_ms = FIRE_MS - 25 * 60 * 60 * 1000
+    stale_key = "%s@%s" % (ORIGIN_AUTO, stale_ms)
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed",
+                          note=retry_snapshot_note(origin=stale_key))]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "stale-origin"
+
+
+def test_lineage_prompt_conflict_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path, automations=[
+        (AUTO_ID, "prompt carrying fire_lineage=retry "
+                  "retry_origin=automation-somewhere@123")])
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "prompt-conflict"
+
+
+def test_lineage_join_mismatch_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    # the child entry names a different fire time, so the evidence does not join
+    children = [child_row(TARGET_A, automation_id=AUTO_ID,
+                          fire_at=mfo.iso_from_epoch_ms(LATE_FIRE_MS),
+                          outcome="failed", note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "missing-child-proof"
+
+
+def test_lineage_conflicting_run_rows_unknown(tmp_path):
+    db_path = failed_run_db(
+        tmp_path,
+        extra_runs=[run_row(AUTO_ID, FIRE_MS, "succeeded", "sess-other",
+                            FIRE_MS + 30_000, run_id="run-second")],
+        name="conflicting-runs.sqlite")
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "ambiguous"
+
+
+def test_lineage_never_returns_prompt_body(tmp_path):
+    prompt = "SECRET-PROMPT-BODY maintenance turn with credentials xyzzy"
+    db_path = failed_run_db(tmp_path, automations=[(AUTO_ID, prompt)])
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    result = mfo.classify_fire_lineage(db_path, state_path, AUTO_ID, FIRE_MS,
+                                       WORKSPACE, session_db=str(session_db))
+    assert result["status"] == "terminal"
+    assert "SECRET-PROMPT-BODY" not in json.dumps(result)
+    assert "xyzzy" not in json.dumps(result)
+
+
+def test_census_members_carry_lineage_snapshot(tmp_path):
+    db_path = failed_run_db(tmp_path)
+    session_db = corroborating_store(tmp_path, ledger_outcome="failed")
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed", note=retry_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    verdict = mfo.census_members(db_path, WORKSPACE, since_ms=FIRE_MS - 1000,
+                                 state_path=str(state_path),
+                                 session_db=str(session_db))
+    assert verdict["status"] == "ok"
+    member = verdict["members"][0]
+    assert member["lineage"] == "keyed"
+    assert member["lineage_retry_origin"] == RETRY_ORIGIN_KEY
+    assert "prompt body" not in json.dumps(verdict)
+
+
+# --- lost-finalization lineage recovery -------------------------------------
+
+
+def listing_row(automation_id, scheduled_at, prompt, target=TARGET_A):
+    return {"automation_id": automation_id, "scheduled_at": scheduled_at,
+            "prompt": prompt, "target": target}
+
+
+def provisional_retry_note():
+    """The live pre-success permit row's note: phase still present (the
+    row is the unresolved permit), fire-time lineage tokens already
+    immutable."""
+    return permit_note(fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY)
+
+
+def test_repair_child_pre_fire_listing_only_repairs_without_second_create(
+        tmp_path):
+    # success finalization was lost: the permit row still has a null
+    # automation id before the fire; one unique live listing record repairs
+    # the row without any census row and without a second create
+    note = provisional_retry_note()
+    children = [child_row(TARGET_A, note=note)]
+    state_path = sched_state(
+        tmp_path, children=children,
+        notes=[{"at": NOW_ISO,
+                "note": marker_note(disposition="armed", payload_path=None)}])
+    listing = [listing_row("automation-new", FIRE_MS,
+                           "retry payload retry_origin=%s fire_lineage=retry"
+                           % RETRY_ORIGIN_KEY)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, listing, require_census=False)
+    assert result["status"] == "repaired"
+    repaired = json.loads(state_path.read_text(encoding="utf-8"))
+    entry = repaired["children"][0]
+    assert entry["automation_id"] == "automation-new"
+    assert entry["fire_at"] == FIRE_ISO
+    # the immutable fire-time lineage tokens survive the repair and the
+    # phase token is dropped, so the row stops being an unresolved permit
+    tokens = mfo.lineage_tokens(entry["note"])
+    assert tokens["state"] == "ok"
+    assert tokens["fire_lineage"] == "retry"
+    assert tokens["retry_origin"] == (ORIGIN_AUTO, FIRE_MS)
+    assert "phase=" not in entry["note"]
+    assert mfo.unresolved_permit_for_target(repaired["children"],
+                                            TARGET_A) is None
+    capacity = mfo.runtime_local_capacity(repaired["children"], [],
+                                          RUNTIME_LOCAL)
+    assert capacity["unresolved_permits_considered"] == 0
+    # the retry marker is finalized with the recovered carrier
+    assert repaired["notes"][0]["note"] == marker_note(
+        disposition="armed", carrier="automation-new",
+        carrier_scheduled_at=FIRE_MS, payload_path=None)
+
+
+def test_repair_creates_missing_marker_and_blocks_renomination(tmp_path):
+    # repair with no pre-existing marker appends the finalized armed marker
+    # (the retention-saturation hold would stop the repair first), so the
+    # origin key is the already-decided record on the next survey
+    origin_child = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                             fire_at=FIRE_ISO, outcome="failed",
+                             note=ordinary_snapshot_note())
+    permit = child_row(TARGET_B, note=permit_note(fire_lineage="retry",
+                                                  retry_origin=RETRY_ORIGIN_KEY))
+    state_path = sched_state(tmp_path, children=[origin_child, permit])
+    listing = [listing_row("automation-new", FIRE_MS,
+                           "retry payload retry_origin=%s fire_lineage=retry"
+                           % RETRY_ORIGIN_KEY, target=TARGET_B)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_B, FIRE_MS, listing, require_census=False)
+    assert result["status"] == "repaired"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert [n["note"] for n in state["notes"]] == [marker_note(
+        disposition="armed", carrier="automation-new",
+        carrier_scheduled_at=FIRE_MS, payload_path=None)]
+    derived = mfo.derive_retry_candidates(
+        state, [failed_member(automation_id=ORIGIN_AUTO)], TWELVE_HOURS_MS)
+    assert derived["selected"] is None
+    assert derived["reports"][0]["decision"] == "already-decided"
+    assert derived["reports"][0]["reason"] == "marker-armed"
+
+
+def test_repair_after_fire_requires_exact_census_row(tmp_path):
+    db_path = failed_run_db(tmp_path, automation_id="automation-new",
+                            name="repair-after.sqlite")
+    children = [child_row(TARGET_A, note=provisional_retry_note())]
+    state_path = sched_state(tmp_path, children=children)
+    listing = [listing_row("automation-new", FIRE_MS,
+                           "retry payload retry_origin=%s fire_lineage=retry"
+                           % RETRY_ORIGIN_KEY)]
+    repaired = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, listing, db_path=db_path,
+        workspace_key=WORKSPACE, require_census=True)
+    assert repaired["status"] == "repaired"
+
+
+def test_repair_after_fire_missing_census_row_stays_unknown(tmp_path):
+    db_path = failed_run_db(tmp_path, name="repair-no-row.sqlite")
+    children = [child_row(TARGET_A, note=provisional_retry_note())]
+    state_path = sched_state(tmp_path, children=children)
+    listing = [listing_row("automation-new", FIRE_MS,
+                           "retry payload retry_origin=%s fire_lineage=retry"
+                           % RETRY_ORIGIN_KEY)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, listing, db_path=db_path,
+        workspace_key=WORKSPACE, require_census=True)
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "census-row-missing"
+    entry = json.loads(state_path.read_text(encoding="utf-8"))["children"][0]
+    assert entry["automation_id"] is None
+
+
+def test_repair_mismatched_evidence_retains_permit(tmp_path):
+    children = [child_row(TARGET_A, note=provisional_retry_note())]
+    state_path = sched_state(tmp_path, children=children)
+    good_prompt = ("retry payload retry_origin=%s fire_lineage=retry"
+                   % RETRY_ORIGIN_KEY)
+    wrong_time = [listing_row("automation-new", LATE_FIRE_MS, good_prompt)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, wrong_time, require_census=False)
+    assert result["status"] == mfo.UNKNOWN
+    wrong_target = [listing_row("automation-new", FIRE_MS, good_prompt,
+                                target=TARGET_B)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, wrong_target, require_census=False)
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "mismatched-target"
+    wrong_prompt = [listing_row("automation-new", FIRE_MS,
+                                "ordinary payload with no origin")]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, wrong_prompt, require_census=False)
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "mismatched-prompt"
+    no_prompt = [listing_row("automation-new", FIRE_MS, None)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, no_prompt, require_census=False)
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "unavailable-prompt"
+    entry = json.loads(state_path.read_text(encoding="utf-8"))["children"][0]
+    assert entry["automation_id"] is None
+
+
+def test_repair_ambiguous_join_stays_unknown(tmp_path):
+    children = [child_row(TARGET_A, note=provisional_retry_note())]
+    state_path = sched_state(tmp_path, children=children)
+    good_prompt = ("retry payload retry_origin=%s fire_lineage=retry"
+                   % RETRY_ORIGIN_KEY)
+    listing = [listing_row("automation-new", FIRE_MS, good_prompt),
+               listing_row("automation-other", FIRE_MS, good_prompt)]
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, listing, require_census=False)
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "ambiguous-listing-match"
+    entry = json.loads(state_path.read_text(encoding="utf-8"))["children"][0]
+    assert entry["automation_id"] is None
+
+
+# --- runtime-local capacity reservation -------------------------------------
+
+
+def test_capacity_two_distinct_targets_one_slot_last_held(tmp_path):
+    # two of the three active-runtime slots are occupied: the first
+    # distinct-target acquisition proceeds and the second is held with no
+    # create (no permit row appended)
+    workers = [child_row(TARGET_A, outcome="pending",
+                         runtime_id=RUNTIME_LOCAL, session_id=SESSION_B),
+               child_row(TARGET_B, outcome="pending",
+                         runtime_id=RUNTIME_LOCAL, session_id=SESSION_C)]
+    state_path = sched_state(tmp_path, children=list(workers))
+    first = mfo.acquire_child_create_permit(
+        state_path, "docs/history/plans/plan-c.md", "execute",
+        RUNTIME_LOCAL, SESSION_A, FIRE_ISO, "ordinary",
+        now_iso=NOW_ISO, live_worker_rows=[])
+    assert first["status"] == "recorded"
+    second = mfo.acquire_child_create_permit(
+        state_path, "docs/history/plans/plan-d.md", "execute",
+        RUNTIME_LOCAL, SESSION_A, FIRE_ISO, "ordinary",
+        now_iso=NOW_ISO, live_worker_rows=[])
+    assert second["status"] == mfo.UNKNOWN
+    assert second["reason"] == "runtime-local-capacity-full"
+    targets = [entry["target"] for entry in
+               json.loads(state_path.read_text(encoding="utf-8"))["children"]]
+    assert "docs/history/plans/plan-d.md" not in targets
+
+
+def test_capacity_three_local_workers_block(tmp_path):
+    workers = [
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_B},
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_C},
+        {"runtime_id": RUNTIME_LOCAL, "session_id": "sess-four"},
+    ]
+    result = mfo.runtime_local_capacity([], workers, RUNTIME_LOCAL)
+    assert result["count"] == 3
+    assert result["admits"] is False
+
+
+def test_capacity_other_runtime_rows_excluded_only_with_exact_identity():
+    # one active session in the deciding runtime plus three pending workers
+    # bound to other runtimes with exact identity leave the local count at
+    # one and permit a dispatch
+    workers = [
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_A},
+        {"runtime_id": RUNTIME_OTHER, "session_id": SESSION_B},
+        {"runtime_id": RUNTIME_THIRD, "session_id": SESSION_C},
+        {"runtime_id": RUNTIME_OTHER, "session_id": "sess-other-2"},
+    ]
+    result = mfo.runtime_local_capacity([], workers, RUNTIME_LOCAL)
+    assert result["count"] == 1
+    assert result["admits"] is True
+    # the same snapshot without exact identity stays conservative and blocks
+    legacy = [
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_A},
+        {"session_id": SESSION_B},
+        {"runtime_id": RUNTIME_THIRD},
+        {},
+    ]
+    result = mfo.runtime_local_capacity([], legacy, RUNTIME_LOCAL)
+    assert result["count"] == 4
+    assert result["admits"] is False
+
+
+def test_capacity_permit_excluded_only_with_exact_row_identity():
+    workers = [{"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_A}]
+    matching_permit = child_row(
+        TARGET_B, note=permit_note(claim_runtime=RUNTIME_OTHER,
+                                   claim_session=SESSION_B))
+    # the other-runtime permit corroborated by its exact row identity is
+    # excluded from the deciding runtime's count
+    corroborating = workers + [child_row(
+        TARGET_B, outcome="pending", runtime_id=RUNTIME_OTHER,
+        session_id=SESSION_B)]
+    result = mfo.runtime_local_capacity([matching_permit], corroborating,
+                                        RUNTIME_LOCAL)
+    assert result["count"] == 1
+    assert result["admits"] is True
+    # without the corroborating row identity the permit counts conservatively
+    result = mfo.runtime_local_capacity([matching_permit], workers,
+                                        RUNTIME_LOCAL)
+    assert result["count"] == 2
+    assert result["admits"] is True
+
+
+def test_capacity_overlapping_permit_counts_once():
+    # two active local workers including one already represented by an
+    # unresolved permit count two, so a distinct third reservation is
+    # admitted while a fourth local worker blocks
+    workers = [
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_A},
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_B},
+    ]
+    permit = child_row(TARGET_A, note=permit_note(claim_session=SESSION_A))
+    result = mfo.runtime_local_capacity([permit], workers, RUNTIME_LOCAL)
+    assert result["count"] == 2
+    assert result["admits"] is True
+    fourth = workers + [{"runtime_id": RUNTIME_LOCAL,
+                         "session_id": "sess-fourth"}]
+    result = mfo.runtime_local_capacity([permit], fourth, RUNTIME_LOCAL)
+    assert result["count"] == 3
+    assert result["admits"] is False
+
+
+def test_capacity_mismatched_claim_session_cannot_transfer_ownership():
+    workers = [
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_A},
+        {"runtime_id": RUNTIME_LOCAL, "session_id": SESSION_B},
+    ]
+    # a permit claiming the first worker's slot under a mismatched session
+    # id cannot transfer that ownership and counts as its own slot
+    mismatched = child_row(TARGET_A, note=permit_note(claim_session="sess-x"))
+    result = mfo.runtime_local_capacity([mismatched], workers, RUNTIME_LOCAL)
+    assert result["count"] == 3
+    assert result["admits"] is False
+    # with the exact matching session id the permit deduplicates into the
+    # represented worker's slot and the third reservation is admitted
+    matched = child_row(TARGET_A, note=permit_note(claim_session=SESSION_A))
+    result = mfo.runtime_local_capacity([matched], workers, RUNTIME_LOCAL)
+    assert result["count"] == 2
+    assert result["admits"] is True
+
+
+# --- R8 state-machine regression cases --------------------------------------
+
+
+def test_r8_case1_refusal_parks_marker_then_turn_two_discovers_and_discharges(
+        tmp_path):
+    # turn one: the retry create is refused while a different target owns
+    # pending_dispatch; the keyed marker and the origin-keyed paired payload
+    # persist without disturbing the existing park
+    unrelated_payload = write_payload(tmp_path, "unrelated-park-payload.md",
+                                      "unrelated park body")
+    unrelated_bytes = unrelated_payload.read_bytes()
+    state_path = sched_state(
+        tmp_path,
+        children=[child_row(TARGET_A, note=permit_note(fire_lineage="retry",
+                                                       retry_origin=RETRY_ORIGIN_KEY))],
+        pending_dispatch=park_entry(TARGET_B))
+    result = mfo.finalize_child_refusal(
+        state_path, TARGET_A, "execute", "quota-refused",
+        now_iso=NOW_ISO, fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY,
+        paired_payload_path="docs/tmp/retry-origin-pair.md")
+    assert result["status"] == "parked"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    # the unrelated park is byte-for-byte unchanged
+    assert state["pending_dispatch"] == park_entry(TARGET_B)
+    assert unrelated_payload.read_bytes() == unrelated_bytes
+    # the keyed marker is parked and points at the origin-keyed pair
+    markers = [n["note"] for n in state["notes"]
+               if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)]
+    assert len(markers) == 1
+    marker = mfo.parse_retry_marker(markers[0])
+    assert marker["disposition"] == "parked"
+    assert marker["payload_path"] == "docs/tmp/retry-origin-pair.md"
+    # the permit is removed
+    assert all(entry.get("note") is None or
+               mfo.parse_permit_note(entry.get("note")) is None
+               for entry in state["children"])
+    # no permit row for the refused target remains pending
+    assert mfo.unresolved_permit_for_target(state["children"], TARGET_A) is None
+
+    # turn two: the parked marker is discovered without relying on
+    # pending_dispatch, passes admission, and discharges exactly that retry
+    payload_copy = tmp_path / "docs" / "tmp" / "retry-origin-pair.md"
+    payload_copy.parent.mkdir(parents=True, exist_ok=True)
+    payload_copy.write_text("origin-keyed retry payload", encoding="utf-8")
+    claimed = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert claimed["status"] == "claimed"
+    state3 = json.loads(state_path.read_text(encoding="utf-8"))
+    # the unrelated park and its payload remain byte-for-byte unchanged
+    assert state3["pending_dispatch"] == park_entry(TARGET_B)
+    assert unrelated_payload.read_bytes() == unrelated_bytes
+    # the marker is armed with null carrier, schedule, and payload path
+    armed = [n["note"] for n in state3["notes"]
+             if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)][0]
+    parsed = mfo.parse_retry_marker(armed)
+    assert parsed["disposition"] == "armed"
+    assert parsed["carrier"] is None
+    assert parsed["carrier_scheduled_at"] is None
+    assert parsed["payload_path"] is None
+    # the in-session child entry is recorded and the paired copy consumed
+    in_session = [entry for entry in state3["children"]
+                  if "(in-session)" in (entry.get("target") or "")]
+    assert len(in_session) == 1
+    assert in_session[0]["target"].startswith(TARGET_A)
+    assert not payload_copy.exists()
+
+
+def test_r8_case2_owner_status_exact_echo_transfers_mismatched_echo_holds(
+        tmp_path):
+    children = [child_row(TARGET_A, note=permit_note(phase="before-create"))]
+    state_path = sched_state(tmp_path, children=children)
+    listing = []
+    # a complete healthy ledger read showing no row at the expected fire
+    db_path = build_db(tmp_path, name="owner-status.sqlite")
+    # the provider receives and echoes the exact claim-session id with
+    # terminal: the permit transfers
+    exact = {"session_id": SESSION_A, "status": "terminal"}
+    transferred = mfo.transfer_before_create_permit(
+        state_path, TARGET_A, FIRE_MS, listing, db_path=db_path,
+        workspace_key=WORKSPACE, provider_available=True,
+        provider_result=exact, new_claim_runtime=RUNTIME_LOCAL,
+        new_claim_session=SESSION_B, now_iso=NOW_ISO)
+    assert transferred["status"] == "transferred"
+    entry = mfo.unresolved_permit_for_target(
+        json.loads(state_path.read_text(encoding="utf-8"))["children"], TARGET_A)
+    permit = mfo.parse_permit_note(entry["note"])
+    assert permit["claim_session"] == SESSION_B
+    assert permit["phase"] == "before-create"
+    # a different echoed id is a response-id mismatch: the permit holds and
+    # no create follows
+    state_path2 = sched_state(
+        tmp_path, name="hold-state.json",
+        children=[child_row(TARGET_A, note=permit_note(phase="before-create"))])
+    mismatched = {"session_id": "sess-someone-else", "status": "terminal"}
+    held = mfo.transfer_before_create_permit(
+        state_path2, TARGET_A, FIRE_MS, listing, db_path=db_path,
+        workspace_key=WORKSPACE, provider_available=True,
+        provider_result=mismatched, new_claim_runtime=RUNTIME_LOCAL,
+        new_claim_session=SESSION_B, now_iso=NOW_ISO)
+    assert held["status"] == mfo.UNKNOWN
+    assert held["reason"] == "response-id-mismatch"
+    entry2 = mfo.unresolved_permit_for_target(
+        json.loads(state_path2.read_text(encoding="utf-8"))["children"], TARGET_A)
+    assert entry2 is not None
+    assert mfo.parse_permit_note(entry2["note"])["claim_session"] == SESSION_A
+
+
+def test_transfer_claim_identity_changed_under_the_lock_holds_no_write(
+        tmp_path):
+    # NF1: a transfer whose evidence was gathered against the pre-lock
+    # claim identity must not steal the permit when a concurrent transfer
+    # changed that identity before the locked mutate; the loser reports
+    # claim-identity-changed with no write and the winner's identity stays
+    # intact; an identical retry against the current identity still
+    # transfers
+    state_path = sched_state(
+        tmp_path, children=[child_row(TARGET_A,
+                                      note=permit_note(phase="before-create"))])
+    listing = []
+    db_path = build_db(tmp_path, name="identity-cas.sqlite")
+    raw_a = state_path.read_bytes()
+    winner = json.loads(raw_a.decode("utf-8"))
+    winner["children"][0]["note"] = permit_note(
+        phase="before-create", claim_runtime=RUNTIME_OTHER,
+        claim_session=SESSION_B)
+    raw_b = json.dumps(winner, indent=2).encode("utf-8") + b"\n"
+    # NF6 (r2): the loser leg consumes exactly two reads (the evidence
+    # read, then one locked read whose identity mismatch ends the edit
+    # with no_write), so the staged list carries exactly those two and the
+    # read count is pinned below
+    staged = [(raw_a, json.loads(raw_a.decode("utf-8"))),
+              (raw_b, json.loads(raw_b.decode("utf-8")))]
+    exact_a = {"session_id": SESSION_A, "status": "terminal"}
+    with mock.patch.object(mfo, "_load_state",
+                           side_effect=staged) as staged_load:
+        loser = mfo.transfer_before_create_permit(
+            state_path, TARGET_A, FIRE_MS, listing, db_path=db_path,
+            workspace_key=WORKSPACE, provider_available=True,
+            provider_result=exact_a, new_claim_runtime=RUNTIME_LOCAL,
+            new_claim_session=SESSION_C, now_iso=NOW_ISO)
+    assert loser["status"] == mfo.UNKNOWN, loser
+    assert loser["reason"] == "claim-identity-changed"
+    assert loser["target"] == TARGET_A
+    assert loser["no_write"] is True
+    # the loser wrote nothing: the disk still carries the pre-race bytes
+    assert state_path.read_bytes() == raw_a
+    assert staged_load.call_count == 2
+    # the concurrent winner's write lands on disk; the loser's evidence
+    # stays stale against it
+    state_path.write_bytes(raw_b)
+    # an identical retry against the current identity still transfers
+    exact_b = {"session_id": SESSION_B, "status": "terminal"}
+    retry = mfo.transfer_before_create_permit(
+        state_path, TARGET_A, FIRE_MS, listing, db_path=db_path,
+        workspace_key=WORKSPACE, provider_available=True,
+        provider_result=exact_b, new_claim_runtime=RUNTIME_LOCAL,
+        new_claim_session=SESSION_C, now_iso=NOW_ISO)
+    assert retry["status"] == "transferred", retry
+    entry = mfo.unresolved_permit_for_target(
+        json.loads(state_path.read_text(encoding="utf-8"))["children"],
+        TARGET_A)
+    assert mfo.parse_permit_note(entry["note"])["claim_session"] == SESSION_C
+
+
+def test_r8_case3_permit_lifecycle_state_transitions(tmp_path):
+    state_path = sched_state(tmp_path)
+    recorded = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert recorded["status"] == "recorded"
+    entry = json.loads(state_path.read_text(encoding="utf-8"))["children"][0]
+    permit = mfo.parse_permit_note(entry["note"])
+    # expected_fire_at equals the final requested schedule; the fire time and
+    # automation id stay null while the permit is provisional
+    assert permit["expected_fire_at"] == FIRE_ISO
+    assert entry["fire_at"] is None
+    assert entry["automation_id"] is None
+    assert entry["outcome"] == "pending"
+    assert permit["phase"] == "before-create"
+    # immediately before the external create the phase flips atomically
+    submitted = mfo.mark_permit_submitted(state_path, TARGET_A)
+    assert submitted["status"] == "recorded"
+    entry = json.loads(state_path.read_text(encoding="utf-8"))["children"][0]
+    assert mfo.parse_permit_note(entry["note"])["phase"] == "create-submitted"
+    # an ambiguous result retains create-submitted and permits no second
+    # create for the same target
+    again = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert again["status"] == mfo.UNKNOWN
+    assert again["reason"] == "same-target-permit-unresolved"
+    # verified success finalizes the row
+    finalized = mfo.finalize_child_success(
+        state_path, TARGET_A, AUTO_ID, FIRE_MS, FIRE_ISO,
+        now_iso=NOW_ISO, mutation_session=SESSION_A)
+    assert finalized["status"] == "finalized"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    entry = state["children"][0]
+    assert entry["automation_id"] == AUTO_ID
+    assert entry["fire_at"] == FIRE_ISO
+    assert "mutation_session=%s" % SESSION_A in entry["note"]
+    assert "fire_lineage=ordinary" in entry["note"]
+    # refusal on a fresh target removes the permit and parks the target
+    state_path3 = sched_state(tmp_path, name="refusal-state.json")
+    recorded3 = mfo.acquire_child_create_permit(
+        state_path3, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert recorded3["status"] == "recorded"
+    refused = mfo.finalize_child_refusal(
+        state_path3, TARGET_B, "execute", "create-refused", now_iso=NOW_ISO,
+        fire_lineage="ordinary")
+    assert refused["status"] == "parked"
+    state3 = json.loads(state_path3.read_text(encoding="utf-8"))
+    assert state3["pending_dispatch"]["target"] == TARGET_B
+    assert state3["decision_reason"]["execution"] == "create-refused"
+    assert all(mfo.parse_permit_note(entry.get("note") or "") is None
+               for entry in state3["children"])
+
+
+def test_r8_case5_ambiguous_permit_holds_a_distinct_b_creates(tmp_path):
+    children = [child_row(TARGET_A, note=permit_note(phase="create-submitted"))]
+    state_path = sched_state(tmp_path, children=children)
+    held = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_B,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert held["status"] == mfo.UNKNOWN
+    assert held["reason"] == "same-target-permit-unresolved"
+    distinct = mfo.acquire_child_create_permit(
+        state_path, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_B,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert distinct["status"] == "recorded"
+    # same-target retry and ordinary Step 5 cannot both create: a second
+    # permit for target B is refused while the first is unresolved
+    second = mfo.acquire_child_create_permit(
+        state_path, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_B,
+        FIRE_ISO, "retry", retry_origin=RETRY_ORIGIN_KEY, now_iso=NOW_ISO)
+    assert second["status"] == mfo.UNKNOWN
+    assert second["reason"] == "same-target-permit-unresolved"
+
+
+def test_r8_case6_trim_paths_preserve_permits_and_defer_without_victim(
+        tmp_path):
+    # 20 ordinary entries fill the cap; the protected permit and every
+    # pending lane row survive an append that prunes the oldest safe victim
+    filler = [child_row("docs/history/plans/filler-%d.md" % index,
+                        outcome="failed")
+              for index in range(19)]
+    permit = child_row(TARGET_A, note=permit_note())
+    pending = child_row(TARGET_B, outcome="pending")
+    state_path = sched_state(tmp_path, children=filler + [permit, pending])
+    assert len(json.loads(state_path.read_text(encoding="utf-8"))["children"]) == 21
+    result = mfo.append_child_row(
+        state_path, child_row("docs/history/plans/extra.md", outcome="failed"))
+    assert result["status"] == "appended"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 20
+    assert mfo.unresolved_permit_for_target(state["children"], TARGET_A) is not None
+    assert any(entry["target"] == TARGET_B and entry["outcome"] == "pending"
+               for entry in state["children"])
+    # all-protection: 20 protected entries leave no safe victim, so the
+    # append and its create are both deferred with the saturation report
+    protected = [child_row("docs/history/plans/held-%d.md" % index,
+                           outcome="pending") for index in range(19)]
+    protected.append(child_row(TARGET_A, note=permit_note()))
+    state_path2 = sched_state(tmp_path, children=protected,
+                              name="saturated-state.json")
+    deferred = mfo.append_child_row(
+        state_path2, child_row("docs/history/plans/extra.md", outcome="failed"))
+    assert deferred["status"] == "deferred"
+    assert deferred["reason"] == "child-permit-retention-saturated"
+    assert len(json.loads(
+        state_path2.read_text(encoding="utf-8"))["children"]) == 20
+
+
+def test_children_trim_protects_in_slot_terminal_snapshot_releases_beyond_slot(
+        tmp_path):
+    # F1: the trim's proven-safe class releases a terminal snapshot row only
+    # when its parseable fire_at sits outside its own 24-hour own-slot
+    # window: an in-slot failed snapshot survives a 20-cap trim, while the
+    # beyond-slot twin releases as the ordinary safe victim
+    beyond_iso = mfo.iso_from_epoch_ms(FIRE_MS - 25 * 60 * 60 * 1000)
+    snapshot = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                         fire_at=FIRE_ISO, outcome="failed",
+                         note=ordinary_snapshot_note())
+    filler = [child_row("docs/history/plans/filler-%d.md" % index,
+                        fire_at=beyond_iso, outcome="failed")
+              for index in range(19)]
+    state_path = sched_state(tmp_path, children=[snapshot] + filler)
+    result = mfo.append_child_row(
+        state_path,
+        child_row("docs/history/plans/extra.md", fire_at=beyond_iso,
+                  outcome="failed"),
+        now_ms=ORIGIN_SLOT_NOW_MS)
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 20
+    surviving = [entry for entry in state["children"]
+                 if entry.get("automation_id") == ORIGIN_AUTO]
+    assert len(surviving) == 1 and surviving[0]["target"] == TARGET_A
+    assert not any(entry.get("target") == "docs/history/plans/filler-0.md"
+                   for entry in state["children"])
+    # the beyond-slot twin releases: same row shape, fire_at outside the slot
+    old_snapshot = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                             fire_at=beyond_iso, outcome="failed",
+                             note=ordinary_snapshot_note(
+                                 expected_fire_at=beyond_iso))
+    state_path2 = sched_state(tmp_path, children=[old_snapshot] + filler,
+                              name="beyond-slot-state.json")
+    result2 = mfo.append_child_row(
+        state_path2,
+        child_row("docs/history/plans/extra.md", fire_at=beyond_iso,
+                  outcome="failed"),
+        now_ms=ORIGIN_SLOT_NOW_MS)
+    assert result2["status"] == "appended", result2
+    assert TARGET_A in result2["pruned_targets"]
+    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
+    assert len(state2["children"]) == 20
+    assert all(entry.get("automation_id") != ORIGIN_AUTO
+               for entry in state2["children"])
+
+
+def test_trim_protection_pinned_at_production_append_sites(tmp_path):
+    # NF4: the protected trim is pinned at the two production append sites,
+    # not only the standalone append helper: through acquire_child_create_permit
+    # and through claim_parked_retry_discharge with children at the
+    # 20-entry boundary, an in-slot snapshot survives, a proven-safe
+    # beyond-slot victim is pruned, and the list stays at the cap; with no
+    # safe victim both sites defer with child-permit-retention-saturated
+    # and an unchanged children list
+    beyond_iso = mfo.iso_from_epoch_ms(FIRE_MS - 25 * 60 * 60 * 1000)
+    snapshot = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                         fire_at=FIRE_ISO, outcome="failed",
+                         note=ordinary_snapshot_note())
+    filler = [child_row("docs/history/plans/filler-%d.md" % index,
+                        fire_at=beyond_iso, outcome="failed")
+              for index in range(19)]
+    state_path = sched_state(tmp_path, children=[snapshot] + filler)
+    acquired = mfo.acquire_child_create_permit(
+        state_path, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO, now_ms=ORIGIN_SLOT_NOW_MS)
+    assert acquired["status"] == "recorded", acquired
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 20
+    assert any(entry.get("automation_id") == ORIGIN_AUTO
+               for entry in state["children"])
+    assert not any(entry.get("target") == "docs/history/plans/filler-0.md"
+                   for entry in state["children"])
+    assert mfo.unresolved_permit_for_target(state["children"],
+                                            TARGET_B) is not None
+    # through the in-session discharge claim site
+    state_path2, payload = parked_state(tmp_path, TARGET_A, "pair-trim.md")
+    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
+    state2["children"] = [snapshot] + filler
+    state_path2.write_text(json.dumps(state2, indent=2) + "\n",
+                           encoding="utf-8")
+    claimed = mfo.claim_parked_retry_discharge(
+        state_path2, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_B, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert claimed["status"] == "claimed", claimed
+    state3 = json.loads(state_path2.read_text(encoding="utf-8"))
+    assert len(state3["children"]) == 20
+    assert any(entry.get("automation_id") == ORIGIN_AUTO
+               for entry in state3["children"])
+    assert not any(entry.get("target") == "docs/history/plans/filler-0.md"
+                   for entry in state3["children"])
+    # saturation: no safe victim (19 live rows plus the in-slot snapshot)
+    # defers both sites with an unchanged children list
+    protected = [child_row("docs/history/plans/held-%d.md" % index,
+                           outcome="pending") for index in range(19)]
+    protected.append(child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                               fire_at=FIRE_ISO, outcome="failed",
+                               note=ordinary_snapshot_note()))
+    state_path3 = sched_state(tmp_path, children=protected,
+                              name="acquire-saturated-state.json")
+    deferred = mfo.acquire_child_create_permit(
+        state_path3, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO, cap=25,
+        now_ms=ORIGIN_SLOT_NOW_MS)
+    assert deferred["status"] == "deferred", deferred
+    assert deferred["reason"] == "child-permit-retention-saturated"
+    assert len(json.loads(
+        state_path3.read_text(encoding="utf-8"))["children"]) == 20
+    state_path4, payload4 = parked_state(tmp_path, TARGET_A, "pair-trim-b.md")
+    state4 = json.loads(state_path4.read_text(encoding="utf-8"))
+    state4["children"] = json.loads(json.dumps(protected))
+    state_path4.write_text(json.dumps(state4, indent=2) + "\n",
+                           encoding="utf-8")
+    deferred2 = mfo.claim_parked_retry_discharge(
+        state_path4, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_B, now_iso=NOW_ISO, payload_root=str(tmp_path),
+        cap=25)
+    assert deferred2["status"] == "deferred", deferred2
+    assert deferred2["reason"] == "child-permit-retention-saturated"
+    assert len(json.loads(
+        state_path4.read_text(encoding="utf-8"))["children"]) == 20
+
+
+def test_r8_case7_guard_trace_then_ordinary_refusal_park_rules(tmp_path):
+    # the ordered fixed-guard/admission trace is recorded before permit
+    # acquisition: derivation reports precede the acquire call
+    member = {"automation_id": ORIGIN_AUTO, "scheduled_at": FIRE_MS,
+              "outcome": "failed", "eligible": True, "class": "eligible"}
+    children = [child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                          fire_at=FIRE_ISO, outcome="failed",
+                          note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")), [member],
+        ORIGIN_SLOT_NOW_MS)
+    assert derived["selected"]["automation_id"] == ORIGIN_AUTO
+    assert [(r["decision"], r["reason"]) for r in derived["reports"]] == [
+        ("candidate", "oldest-eligible")]
+    # fresh ordinary refusal with an empty pending_dispatch parks the target
+    acquired = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert acquired["status"] == "recorded"
+    refused = mfo.finalize_child_refusal(
+        state_path, TARGET_A, "execute", "fresh-ordinary-refused",
+        now_iso=NOW_ISO, fire_lineage="ordinary")
+    assert refused["status"] == "parked"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["pending_dispatch"]["target"] == TARGET_A
+    assert state["decision_reason"]["execution"] == "fresh-ordinary-refused"
+    # with an unrelated occupied park the refusal preserves the foreign park
+    # byte-for-byte, keeps the popped execution target in the queue, and
+    # records the exact refusal reason
+    foreign = park_entry(TARGET_B, note="quota-pause-resume")
+    state_path2 = sched_state(tmp_path, name="foreign-park-state.json",
+                              pending_dispatch=foreign)
+    acquired2 = mfo.acquire_child_create_permit(
+        state_path2, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert acquired2["status"] == "recorded"
+    refused2 = mfo.finalize_child_refusal(
+        state_path2, TARGET_A, "execute", "foreign-park-refused",
+        now_iso=NOW_ISO, fire_lineage="ordinary", popped_from_queue=True)
+    assert refused2["status"] == "queued"
+    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
+    assert state2["pending_dispatch"] == foreign
+    assert state2["execution_queue"] == [TARGET_A]
+    assert state2["decision_reason"]["execution"] == "foreign-park-refused"
+
+
+# --- retention saturation ---------------------------------------------------
+
+
+def _marker_notes(count, now_ms, disposition="armed", payload_path=None,
+                  oldest_offset_ms=25 * 60 * 60 * 1000):
+    """Prunable markers: origin fires beyond the 24-hour slot, null
+    carrier, nothing parked. ``oldest_offset_ms`` is the oldest stamp; the
+    rest are newer in one-minute steps, so the list's LAST marker is the
+    single victim an append would prune."""
+    notes = []
+    for index in range(count):
+        scheduled = now_ms - oldest_offset_ms + index * 60_000
+        notes.append({"at": NOW_ISO, "note": marker_note(
+            automation_id="automation-old-%d" % index,
+            scheduled_at=scheduled, disposition=disposition,
+            payload_path=payload_path)})
+    return notes
+
+
+def test_marker_retention_saturated_when_origin_still_in_slot(tmp_path):
+    # the single would-be victim carries a non-null carrier whose successor
+    # fire is still inside its own 24-hour slot: the append holds before
+    # any side effect
+    notes = _marker_notes(29, ORIGIN_SLOT_NOW_MS)
+    notes.insert(0, {"at": NOW_ISO, "note": marker_note(
+        automation_id="automation-protected",
+        scheduled_at=ORIGIN_SLOT_NOW_MS - 26 * 60 * 60 * 1000,
+        disposition="armed", carrier="automation-successor",
+        carrier_scheduled_at=ORIGIN_SLOT_NOW_MS)})
+    block = mfo.marker_retention_block(notes, ORIGIN_SLOT_NOW_MS)
+    assert block is not None
+    assert block["reason"] == "marker-retention-saturated"
+    assert any("automation-protected" in victim for victim in block["victims"])
+
+
+def test_marker_retention_saturated_for_invalid_or_parked_victims(tmp_path):
+    # a missing origin scheduled_at protects a victim
+    notes = _marker_notes(29, ORIGIN_SLOT_NOW_MS)
+    notes.insert(0, {"at": NOW_ISO,
+                     "note": "carrier-retry-arm|automation_id=automation-bad|"
+                             "scheduled_at=not-a-number|disposition=armed|"
+                             "carrier=null|carrier_scheduled_at=null|"
+                             "payload_path=null"})
+    block = mfo.marker_retention_block(notes, ORIGIN_SLOT_NOW_MS)
+    assert block is not None
+    assert block["reason"] == "marker-retention-saturated"
+    # a parked payload still required for discharge protects too
+    notes = _marker_notes(29, ORIGIN_SLOT_NOW_MS)
+    notes.insert(0, {"at": NOW_ISO, "note": marker_note(
+        automation_id="automation-parked",
+        scheduled_at=ORIGIN_SLOT_NOW_MS - 26 * 60 * 60 * 1000,
+        disposition="parked", payload_path="docs/tmp/pair.md")})
+    block = mfo.marker_retention_block(notes, ORIGIN_SLOT_NOW_MS)
+    assert block is not None
+
+
+def test_marker_retention_proceeds_when_victims_are_safe(tmp_path):
+    # every victim is beyond its own slot, carries no carrier, and parks
+    # nothing, so the newest-30 prune is safe and no hold fires
+    notes = _marker_notes(30, ORIGIN_SLOT_NOW_MS)
+    block = mfo.marker_retention_block(notes, ORIGIN_SLOT_NOW_MS)
+    assert block is None
+
+
+def test_retry_refusal_holds_before_park_when_retention_saturated(tmp_path):
+    notes = _marker_notes(29, ORIGIN_SLOT_NOW_MS)
+    notes.insert(0, {"at": NOW_ISO, "note": marker_note(
+        automation_id="automation-parked",
+        scheduled_at=ORIGIN_SLOT_NOW_MS - 26 * 60 * 60 * 1000,
+        disposition="parked", payload_path="docs/tmp/pair.md")})
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_A, note=permit_note(fire_lineage="retry",
+                                                       retry_origin=RETRY_ORIGIN_KEY))])
+    result = mfo.finalize_child_refusal(
+        state_path, TARGET_A, "execute", "quota-refused", now_iso=NOW_ISO,
+        fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY,
+        paired_payload_path="docs/tmp/pair.md", now_ms=ORIGIN_SLOT_NOW_MS)
+    assert result["status"] == "held"
+    assert result["reason"] == "marker-retention-saturated"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["pending_dispatch"] is None
+    assert len(state["notes"]) == 30  # no marker write, no prune
+
+
+def test_retry_refusal_holds_when_stale_stamp_candidate_lands_in_own_slice(
+        tmp_path):
+    # NF1 (r2): 30 proven-safe markers and a retry origin stamping OLDER
+    # than every retained stamp: the candidate falls into its own prune
+    # slice, so the hold fires before any write and the notes array stays
+    # byte-identical (no over-cap residue, no self-pruned decision marker);
+    # a fresh-stamping candidate on the same fixture still records and
+    # prunes the oldest victim as today
+    stale_now_ms = FIRE_MS + 30 * 60 * 60 * 1000
+    notes = _marker_notes(30, stale_now_ms)
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_A, note=permit_note(fire_lineage="retry",
+                                                       retry_origin=RETRY_ORIGIN_KEY))])
+    result = mfo.finalize_child_refusal(
+        state_path, TARGET_A, "execute", "quota-refused", now_iso=NOW_ISO,
+        fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY,
+        paired_payload_path="docs/tmp/pair.md", now_ms=stale_now_ms)
+    assert result["status"] == "held", result
+    assert result["reason"] == "marker-retention-saturated"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["notes"] == notes  # no append, no prune
+    assert state["pending_dispatch"] is None
+    # a fresh-stamping origin on the same fixture records and prunes the
+    # oldest victim, the appended marker kept (the path stays as today)
+    fresh_origin = "%s@%s" % (ORIGIN_AUTO, stale_now_ms - 60_000)
+    state_path2 = sched_state(
+        tmp_path, name="fresh-candidate-state.json",
+        notes=_marker_notes(30, stale_now_ms),
+        children=[child_row(TARGET_A, note=permit_note(
+            fire_lineage="retry", retry_origin=fresh_origin))])
+    result2 = mfo.finalize_child_refusal(
+        state_path2, TARGET_A, "execute", "quota-refused", now_iso=NOW_ISO,
+        fire_lineage="retry", retry_origin=fresh_origin,
+        paired_payload_path="docs/tmp/pair.md", now_ms=stale_now_ms)
+    assert result2["status"] == "parked", result2
+    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
+    markers = [n["note"] for n in state2["notes"]
+               if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)]
+    assert len(markers) == 30
+    assert any("automation_id=%s|" % ORIGIN_AUTO in text
+               and "scheduled_at=%d|" % (stale_now_ms - 60_000) in text
+               for text in markers), "fresh candidate marker missing"
+    assert not any("automation_id=automation-old-0|" in text
+                   for text in markers), "oldest victim not pruned"
+
+
+def _saturated_marker_notes():
+    """The refusal-site saturation fixture mirrored for the other
+    ``marker_retention_block`` sites: 29 proven-safe markers plus one
+    protected parked payload victim as the oldest entry."""
+    notes = _marker_notes(29, ORIGIN_SLOT_NOW_MS)
+    notes.insert(0, {"at": NOW_ISO, "note": marker_note(
+        automation_id="automation-parked",
+        scheduled_at=ORIGIN_SLOT_NOW_MS - 26 * 60 * 60 * 1000,
+        disposition="parked", payload_path="docs/tmp/pair.md")})
+    return notes
+
+
+def test_acquire_permit_holds_when_marker_retention_saturated(tmp_path):
+    # NF3: the acquire site's retention hold is wired: 29 proven-safe
+    # markers plus one protected victim hold the permit before any write
+    notes = _saturated_marker_notes()
+    state_path = sched_state(tmp_path, notes=notes)
+    before = state_path.read_bytes()
+    result = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "retry", retry_origin=RETRY_ORIGIN_KEY,
+        now_iso=NOW_ISO, now_ms=ORIGIN_SLOT_NOW_MS)
+    assert result["status"] == "held", result
+    assert result["reason"] == "marker-retention-saturated"
+    assert state_path.read_bytes() == before
+
+
+def test_acquire_permit_prevent_reading_refuses_standing_same_target_park(
+        tmp_path):
+    # NF4 (r2): the contract-cited prevent arm (the initial retry claim's
+    # same_target_park="prevent" reading over the successor's standing
+    # park): unknown with the exact refusal reason, no write, and the
+    # state stays byte-identical; the default preserve reading on the same
+    # fixture records the permit (an ordinary create for the parked target
+    # remains its own sanctioned discharge path)
+    state_path = sched_state(tmp_path, pending_dispatch=park_entry(TARGET_A))
+    before = state_path.read_bytes()
+    prevented = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "retry", retry_origin=RETRY_ORIGIN_KEY,
+        now_iso=NOW_ISO, now_ms=ORIGIN_SLOT_NOW_MS,
+        same_target_park="prevent")
+    assert prevented["status"] == mfo.UNKNOWN, prevented
+    assert prevented["reason"] == "same-target-park-prevents-claim"
+    assert prevented["no_write"] is True
+    assert state_path.read_bytes() == before
+    preserved = mfo.acquire_child_create_permit(
+        state_path, TARGET_A, "execute", RUNTIME_LOCAL, SESSION_A,
+        FIRE_ISO, "retry", retry_origin=RETRY_ORIGIN_KEY,
+        now_iso=NOW_ISO, now_ms=ORIGIN_SLOT_NOW_MS)
+    assert preserved["status"] == "recorded", preserved
+
+
+def test_finalize_success_holds_when_marker_retention_saturated(tmp_path):
+    # NF3: the success-finalize site's retention hold is wired with the
+    # same fixture: the whole edit holds before any write
+    notes = _saturated_marker_notes()
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_B, note=permit_note(
+            fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY))])
+    before = state_path.read_bytes()
+    result = mfo.finalize_child_success(
+        state_path, TARGET_B, "automation-new", LATE_FIRE_MS,
+        mfo.iso_from_epoch_ms(LATE_FIRE_MS), now_iso=NOW_ISO,
+        now_ms=ORIGIN_SLOT_NOW_MS)
+    assert result["status"] == "held", result
+    assert result["reason"] == "marker-retention-saturated"
+    assert result["victims"]
+    assert state_path.read_bytes() == before
+
+
+def test_repair_holds_when_marker_retention_saturated(tmp_path):
+    # NF3: the lost-finalization repair site's retention hold is wired
+    # with the same fixture: the repair holds before any write
+    notes = _saturated_marker_notes()
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_A, note=provisional_retry_note())])
+    listing = [listing_row("automation-new", FIRE_MS,
+                           "retry payload retry_origin=%s fire_lineage=retry"
+                           % RETRY_ORIGIN_KEY)]
+    before = state_path.read_bytes()
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, listing, require_census=False,
+        now_ms=ORIGIN_SLOT_NOW_MS)
+    assert result["status"] == "held", result
+    assert result["reason"] == "marker-retention-saturated"
+    assert state_path.read_bytes() == before
+
+
+def test_finalize_success_holds_when_stale_stamp_candidate_lands_in_own_slice(
+        tmp_path):
+    # R3-M1: the success site's candidate_stamp wiring: 30 proven-safe
+    # markers all stamped NEWER than the permit's origin stamp put the
+    # appended finalize marker's stale candidate into its own prune
+    # slice, so the hold fires before any write and the notes array
+    # stays byte-identical (no self-pruned decision marker, no over-cap
+    # residue)
+    stale_now_ms = FIRE_MS + 30 * 60 * 60 * 1000
+    notes = _marker_notes(30, stale_now_ms)
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_B, note=permit_note(
+            fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY))])
+    before = state_path.read_bytes()
+    result = mfo.finalize_child_success(
+        state_path, TARGET_B, "automation-new", LATE_FIRE_MS,
+        mfo.iso_from_epoch_ms(LATE_FIRE_MS), now_iso=NOW_ISO,
+        now_ms=stale_now_ms)
+    assert result["status"] == "held", result
+    assert result["reason"] == "marker-retention-saturated"
+    assert result["no_write"] is True
+    assert result["victims"] == []
+    assert state_path.read_bytes() == before
+
+
+def test_repair_holds_when_stale_stamp_candidate_lands_in_own_slice(tmp_path):
+    # R3-M1: the repair site's candidate_stamp wiring, the same fixture
+    # shape: 30 proven-safe markers all stamped NEWER than the child-note
+    # snapshot's origin stamp hold the repair before any write, the notes
+    # array byte-identical
+    stale_now_ms = FIRE_MS + 30 * 60 * 60 * 1000
+    notes = _marker_notes(30, stale_now_ms)
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_A, note=permit_note(
+            fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY))])
+    listing = [listing_row("automation-new", FIRE_MS,
+                           "retry payload retry_origin=%s fire_lineage=retry"
+                           % RETRY_ORIGIN_KEY)]
+    before = state_path.read_bytes()
+    result = mfo.repair_child_automation_id(
+        state_path, TARGET_A, FIRE_MS, listing, require_census=False,
+        now_ms=stale_now_ms)
+    assert result["status"] == "held", result
+    assert result["reason"] == "marker-retention-saturated"
+    assert result["no_write"] is True
+    assert state_path.read_bytes() == before
+
+
+def test_success_finalize_append_prunes_marker_newest_30(tmp_path):
+    # 30 proven-safe markers plus a success finalize: the append prunes to
+    # the newest 30 exactly like the refusal path, evicting the oldest
+    # marker, so writer-produced state never sits over the cap the
+    # verifier flags
+    notes = _marker_notes(30, BEYOND_SLOT_MS)
+    state_path = sched_state(
+        tmp_path, notes=notes,
+        children=[child_row(TARGET_B, note=permit_note(
+            fire_lineage="retry", retry_origin=RETRY_ORIGIN_KEY))])
+    result = mfo.finalize_child_success(
+        state_path, TARGET_B, "automation-new", LATE_FIRE_MS,
+        mfo.iso_from_epoch_ms(LATE_FIRE_MS), now_iso=NOW_ISO,
+        now_ms=BEYOND_SLOT_MS)
+    assert result["status"] == "finalized"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    armed = [n["note"] for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)]
+    assert len(armed) == 30
+    assert any("automation_id=%s|" % ORIGIN_AUTO in text for text in armed)
+    assert not any("automation_id=automation-old-0|" in text
+                   for text in armed), "oldest marker not evicted"
+    assert any("automation_id=automation-old-29|" in text for text in armed)
+
+
+# --- zero-turn exit observer ------------------------------------------------
+
+
+def test_zero_turn_exit_note_written_once_and_never_duplicated(tmp_path):
+    zero_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, "error")], messages=[],
+        name="zero-store.sqlite")
+    db_path = failed_run_db(tmp_path, name="zero-turn.sqlite")
+    state_path = sched_state(tmp_path)
+    first = mfo.observe_zero_turn_exit(
+        db_path, str(zero_store), state_path, AUTO_ID, FIRE_MS, WORKSPACE,
+        now_iso=NOW_ISO)
+    assert first["status"] == "recorded"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 1
+    fields = mfo.parse_carrier_exit_note(exits[0]["note"])
+    assert fields["automation_id"] == AUTO_ID
+    assert fields["scheduled_at"] == str(FIRE_MS)
+    assert fields["outcome"] == "no-op"
+    # a repeated survey does not duplicate the keyed note
+    repeat = mfo.observe_zero_turn_exit(
+        db_path, str(zero_store), state_path, AUTO_ID, FIRE_MS, WORKSPACE,
+        now_iso=NOW_ISO)
+    assert repeat["status"] == "unchanged"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 1
+
+
+def test_zero_turn_observer_reads_canonical_silent_death_store_shape(tmp_path):
+    # F2: the canonical zero-turn death shape (the session store's
+    # last_outcome never written, zero content-bearing records) demotes
+    # read_fire_outcome's corroboration; the observer treats that demotion
+    # (observed ledger outcome failed, message_count 0) as its positive
+    # zero-turn evidence and the keyed no-op note lands
+    silent_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, None)], messages=[],
+        name="silent-store.sqlite")
+    db_path = failed_run_db(tmp_path, name="silent-death.sqlite")
+    state_path = sched_state(tmp_path)
+    result = mfo.observe_zero_turn_exit(
+        db_path, str(silent_store), state_path, AUTO_ID, FIRE_MS, WORKSPACE,
+        now_iso=NOW_ISO)
+    assert result["status"] == "recorded", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 1
+    fields = mfo.parse_carrier_exit_note(exits[0]["note"])
+    assert fields["automation_id"] == AUTO_ID
+    assert fields["scheduled_at"] == str(FIRE_MS)
+    assert fields["outcome"] == "no-op"
+    # a demotion whose message count is nonzero is not zero-turn evidence:
+    # the observer stays unknown and writes nothing
+    talking_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, None)],
+        messages=[("msg-0", SESSION_ID)], name="talking-store.sqlite")
+    state_path2 = sched_state(tmp_path, name="talking-state.json")
+    result2 = mfo.observe_zero_turn_exit(
+        db_path, str(talking_store), state_path2, AUTO_ID, FIRE_MS,
+        WORKSPACE, now_iso=NOW_ISO)
+    assert result2["status"] == mfo.UNKNOWN, result2
+    assert result2["reason"] == "not-terminal-failed"
+    assert json.loads(
+        state_path2.read_text(encoding="utf-8"))["notes"] == []
+
+
+def test_zero_turn_observer_rejects_written_store_token_with_zero_records(
+        tmp_path):
+    # NF2 (r2): the carve-out's stated predicate is the store's
+    # last_outcome token never written; a demotion carrying a written
+    # non-error token ("completed") with zero message records is a session
+    # that demonstrably reached its close, never silent-death evidence:
+    # the observer reads unknown and writes nothing, while the canonical
+    # None+0 shape keeps landing its keyed note
+    completed_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, "completed")], messages=[],
+        name="completed-zero-store.sqlite")
+    db_path = failed_run_db(tmp_path, name="completed-zero.sqlite")
+    state_path = sched_state(tmp_path)
+    result = mfo.observe_zero_turn_exit(
+        db_path, str(completed_store), state_path, AUTO_ID, FIRE_MS,
+        WORKSPACE, now_iso=NOW_ISO)
+    assert result["status"] == mfo.UNKNOWN, result
+    assert result["reason"] == "not-terminal-failed"
+    assert json.loads(
+        state_path.read_text(encoding="utf-8"))["notes"] == []
+
+
+def test_exit_note_closeout_note_suppresses_observer_and_unscheduled_closes_accumulate(
+        tmp_path):
+    # a closing report's own note for a scheduled fire takes the zero-turn
+    # observer's place for the same exact key (the observer fires only with
+    # no matching closeout note), the observer's own repeat stays
+    # unchanged, and two distinct unscheduled closes accumulate their own
+    # notes (the second is never suppressed by the first one's key); a
+    # verbatim resubmission of one close reuses its note
+    zero_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, "error")], messages=[],
+        name="closeout-suppress-store.sqlite")
+    db_path = failed_run_db(tmp_path, name="closeout-suppress.sqlite")
+    state_path = sched_state(tmp_path)
+    closeout = mfo.record_carrier_exit_note(
+        state_path, AUTO_ID, FIRE_MS, "landed",
+        "landed at recorded tip 1a2b3c4d5e6f", NOW_ISO)
+    assert closeout["status"] == "recorded"
+    observed = mfo.observe_zero_turn_exit(
+        db_path, str(zero_store), state_path, AUTO_ID, FIRE_MS, WORKSPACE,
+        now_iso=NOW_ISO)
+    assert observed["status"] == "unchanged", observed
+    first = mfo.record_carrier_exit_note(
+        state_path, None, None, "no-op", "quota pause before exhaustion",
+        NOW_ISO)
+    assert first["status"] == "recorded", first
+    second = mfo.record_carrier_exit_note(
+        state_path, None, None, "no-op", "empty dispatch queue at close",
+        NOW_ISO)
+    assert second["status"] == "recorded", second
+    repeat = mfo.record_carrier_exit_note(
+        state_path, None, None, "no-op", "quota pause before exhaustion",
+        NOW_ISO)
+    assert repeat["status"] == "unchanged", repeat
+    assert repeat["note"] == first["note"]
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n["note"] for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 3, exits
+    assert sum(1 for text in exits
+               if text.endswith("detail=quota pause before exhaustion")) == 1
+    assert sum(1 for text in exits
+               if text.endswith(
+                   "detail=empty dispatch queue at close")) == 1
+
+
+def test_exit_note_null_key_closes_prune_by_at_stamp(tmp_path):
+    # distinct unscheduled closes accumulate, so the at-axis prune genuinely
+    # fires for the ("null","null") shape: 30 null-key unscheduled closes
+    # with ascending at stamps plus one new unscheduled close prunes the
+    # oldest-by-at close and keeps the newest
+    old_notes = [{"at": "2026-06-01T00:%02d:00+00:00" % index,
+                  "note": mfo.carrier_exit_note_text(
+                      None, None, "no-op", "unscheduled close %d" % index)}
+                 for index in range(30)]
+    state_path = sched_state(tmp_path, notes=old_notes)
+    result = mfo.record_carrier_exit_note(
+        state_path, None, None, "landed",
+        "landed at recorded tip 1a2b3c4d5e6f", NOW_ISO)
+    assert result["status"] == "recorded", result
+    assert result["reason"] == "exit-note-recorded-with-retention-prune"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n["note"] for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 30, exits
+    assert any(text.endswith("detail=unscheduled close 29")
+               for text in exits)
+    assert not any(text.endswith("detail=unscheduled close 0")
+                   for text in exits), "oldest-by-at close not pruned"
+    assert any(text.endswith("detail=landed at recorded tip 1a2b3c4d5e6f")
+               for text in exits)
+
+
+def test_exit_note_retention_keeps_newest_30_and_repeat_survey_unchanged(
+        tmp_path):
+    # 30 older exit notes plus the appended note: retention prunes the
+    # oldest same-prefix note and keeps the just-appended one (newest 30 by
+    # the note's scheduled_at stamp); a note whose stamp is missing or
+    # unparseable is protected, never pruned
+    old_notes = [{"at": NOW_ISO, "note": mfo.carrier_exit_note_text(
+        "automation-old-%d" % index, FIRE_MS - (index + 1) * 60_000,
+        "landed", "old exit")}
+        for index in range(30)]
+    state_path = sched_state(tmp_path, notes=old_notes)
+    first = mfo.record_carrier_exit_note(
+        state_path, AUTO_ID, FIRE_MS, "no-op",
+        "zero-turn carrier death observed by survey", NOW_ISO)
+    assert first["status"] == "recorded"
+    assert first["reason"] == "exit-note-recorded-with-retention-prune"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n["note"] for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 30
+    assert mfo.carrier_exit_note_key(exits[-1]) == (AUTO_ID, str(FIRE_MS))
+    assert mfo.carrier_exit_note_text("automation-old-29",
+                                      FIRE_MS - 30 * 60_000, "landed",
+                                      "old exit") not in exits
+    # a repeated survey after retention still reuses the surviving note
+    zero_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, "error")], messages=[],
+        name="exit-retention-store.sqlite")
+    db_path = failed_run_db(tmp_path, name="exit-retention.sqlite")
+    repeat = mfo.observe_zero_turn_exit(
+        db_path, str(zero_store), state_path, AUTO_ID, FIRE_MS, WORKSPACE,
+        now_iso=NOW_ISO)
+    assert repeat["status"] == "unchanged"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 30
+
+
+def test_exit_note_null_scheduled_prunes_by_at_stamp(tmp_path):
+    # 30 null-scheduled exit notes with ascending at stamps plus one new
+    # stamped note: the new note survives and the oldest-by-at null note
+    # prunes (null-scheduled notes order by their at write timestamp, not
+    # permanent protection); a genuinely unparseable stamp stays protected
+    old_notes = [{"at": "2026-06-01T00:%02d:00+00:00" % index,
+                  "note": mfo.carrier_exit_note_text(
+                      "automation-null-%d" % index, None, "no-op",
+                      "unscheduled exit")}
+                 for index in range(30)]
+    state_path = sched_state(tmp_path, notes=old_notes)
+    first = mfo.record_carrier_exit_note(
+        state_path, AUTO_ID, FIRE_MS, "landed",
+        "landed at recorded tip 1a2b3c4d5e6f", NOW_ISO)
+    assert first["status"] == "recorded"
+    assert first["reason"] == "exit-note-recorded-with-retention-prune"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    exits = [n["note"] for n in state["notes"]
+             if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits) == 30
+    assert any("automation_id=%s|" % AUTO_ID in text for text in exits)
+    assert not any("automation_id=automation-null-0|" in text
+                   for text in exits), "oldest-by-at null note not pruned"
+    assert any("automation_id=automation-null-29|" in text
+               for text in exits)
+    # an unparseable stamp (null scheduled_at, unparseable at member)
+    # stays protected: it survives the prune while parseable null-stamped
+    # peers order by their at stamps
+    mixed = old_notes[:-1] + [
+        {"at": "not-a-timestamp",
+         "note": mfo.carrier_exit_note_text(
+             "automation-unparseable", None, "no-op", "unscheduled exit")},
+        old_notes[-1]]
+    state_path2 = sched_state(tmp_path, notes=mixed,
+                              name="unparseable-state.json")
+    second = mfo.record_carrier_exit_note(
+        state_path2, AUTO_ID, FIRE_MS, "landed",
+        "landed at recorded tip 1a2b3c4d5e6f", NOW_ISO)
+    assert second["status"] == "recorded"
+    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
+    exits2 = [n["note"] for n in state2["notes"]
+              if n["note"].startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits2) == 30
+    assert any("automation_id=automation-unparseable|" in text
+               for text in exits2), "unparseable stamp was pruned"
+    assert not any("automation_id=automation-null-0|" in text
+                   for text in exits2)
+
+
+def test_exit_note_retention_saturated_stampless_head_holds_before_write(
+        tmp_path):
+    # NF2: 30 tolerated stampless legacy closes fill the prefix cap (each
+    # protected by its unparseable stamp); a new close would land into the
+    # prune slice and prune itself, so the writer holds before any write
+    # (exit-note-retention-saturated) and the notes array stays
+    # byte-identical; the normal accumulate path still records and prunes
+    legacy = [mfo.carrier_exit_note_text(
+        "automation-old-%d" % index, None, "no-op",
+        "legacy close %d" % index) for index in range(30)]
+    state_path = sched_state(tmp_path, notes=legacy)
+    result = mfo.record_carrier_exit_note(
+        state_path, AUTO_ID, FIRE_MS, "no-op",
+        "zero-turn carrier death observed by survey", NOW_ISO)
+    assert result["status"] == "held", result
+    assert result["reason"] == "exit-note-retention-saturated"
+    assert result["no_write"] is True
+    assert json.loads(
+        state_path.read_text(encoding="utf-8"))["notes"] == legacy
+    # below the cap the same close records normally
+    state_path2 = sched_state(tmp_path, notes=legacy[:29],
+                              name="below-cap-state.json")
+    result2 = mfo.record_carrier_exit_note(
+        state_path2, AUTO_ID, FIRE_MS, "no-op",
+        "zero-turn carrier death observed by survey", NOW_ISO)
+    assert result2["status"] == "recorded", result2
+    assert result2["reason"] == "exit-note-recorded"
+    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
+    exits2 = [text for text in (n if isinstance(n, str) else n.get("note")
+                                for n in state2["notes"])
+              if isinstance(text, str)
+              and text.startswith(mfo.CARRIER_EXIT_PREFIX)]
+    assert len(exits2) == 30
+    assert mfo.carrier_exit_note_key(exits2[-1]) == (AUTO_ID, str(FIRE_MS))
+
+
+def test_zero_turn_exit_requires_zero_content_records(tmp_path):
+    nonzero_store = build_session_db(
+        tmp_path, sessions=[(SESSION_ID, "error")],
+        messages=[("msg-1", SESSION_ID)], name="nonzero-store.sqlite")
+    db_path = failed_run_db(tmp_path, name="nonzero-turn.sqlite")
+    state_path = sched_state(tmp_path)
+    result = mfo.observe_zero_turn_exit(
+        db_path, str(nonzero_store), state_path, AUTO_ID, FIRE_MS, WORKSPACE,
+        now_iso=NOW_ISO)
+    assert result["status"] == "not-zero-turn"
+    assert result["message_count"] == 1
+    assert json.loads(state_path.read_text(encoding="utf-8"))["notes"] == []
+
+
+# --- own-slot witness --------------------------------------------------------
+
+
+def test_own_slot_twelve_hours_in_beyond_24h_out(tmp_path):
+    member_in = {"automation_id": ORIGIN_AUTO, "scheduled_at": FIRE_MS,
+                 "outcome": "failed", "eligible": True, "class": "eligible"}
+    member_out = {"automation_id": AUTO_ID_OTHER,
+                  "scheduled_at": FIRE_MS - 25 * 60 * 60 * 1000,
+                  "outcome": "failed", "eligible": True, "class": "eligible"}
+    children = [child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                          fire_at=FIRE_ISO, outcome="failed",
+                          note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")),
+        [member_in, member_out], TWELVE_HOURS_MS)
+    decisions = {report["automation_id"]: report
+                 for report in derived["reports"]}
+    assert derived["selected"]["automation_id"] == ORIGIN_AUTO
+    assert decisions[AUTO_ID_OTHER]["decision"] == "not-arming"
+    assert decisions[AUTO_ID_OTHER]["reason"] == "outside-own-slot"
+
+
+def test_own_slot_positive_case_fails_under_six_hour_cutoff():
+    # the witness for the 24-hour bound: the same eligible fire inside the
+    # 12-hour mark would fail under a 6-hour cutoff, so the 24-hour window
+    # is the operative predicate, not the 6-hour post-fire horizon
+    assert mfo.within_own_slot(FIRE_MS, TWELVE_HOURS_MS) is True
+    assert mfo.within_own_slot(
+        FIRE_MS, TWELVE_HOURS_MS, window_ms=6 * 60 * 60 * 1000) is False
+    assert mfo.within_own_slot(FIRE_MS, BEYOND_SLOT_MS) is False
+
+
+# --- evaluation ordering, dedup, generational stop, safety witness ----------
+
+
+def failed_member(automation_id=AUTO_ID, scheduled_at=FIRE_MS):
+    return {"automation_id": automation_id, "scheduled_at": scheduled_at,
+            "outcome": "failed", "eligible": True, "class": "eligible"}
+
+
+def test_census_record_writes_never_suppress_candidate_derivation(tmp_path):
+    # the census's own keyed outcome note and correction for the same key
+    # exist, and the candidate is still derived from the failed row
+    outcome_note = (
+        "one-shot-fire-outcome|automation_id=%s|scheduled_at=%s|"
+        "outcome=failed|session_id=%s|error=unknown|retryable=unknown|"
+        "correction=done" % (ORIGIN_AUTO, FIRE_MS, SESSION_ID))
+    correction = (
+        "fire-outcome-correction|automation_id=%s|scheduled_at=%s|"
+        "outcome=failed|supersedes=%s@%s|session_id=%s|error=unknown|"
+        "retryable=unknown" % (ORIGIN_AUTO, FIRE_MS, ORIGIN_AUTO, FIRE_MS,
+                               SESSION_ID))
+    children = [child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                          fire_at=FIRE_ISO, outcome="failed",
+                          note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children,
+                             notes=[{"at": NOW_ISO, "note": outcome_note},
+                                    {"at": NOW_ISO, "note": correction}])
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")),
+        [failed_member(automation_id=ORIGIN_AUTO)], TWELVE_HOURS_MS)
+    assert derived["selected"] is not None
+    assert derived["selected"]["automation_id"] == ORIGIN_AUTO
+
+
+def test_permit_reserves_key_and_decided_marker_is_skipped(tmp_path):
+    # a provisional permit whose note carries the retry origin reserves the
+    # key: no second create
+    member_key_origin = "%s@%s" % (AUTO_ID, FIRE_MS)
+    children = [
+        child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                  outcome="failed", note=ordinary_snapshot_note()),
+        child_row(TARGET_B, note=permit_note(fire_lineage="retry",
+                                             retry_origin=member_key_origin)),
+    ]
+    state_path = sched_state(tmp_path, children=children)
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")), [failed_member()],
+        TWELVE_HOURS_MS)
+    reserved = derived["reports"][0]
+    assert reserved["decision"] == "reserved-by-permit"
+    assert reserved["reason"] == "retry-key-reserved"
+    # a finalized armed marker is the already-decided record
+    children[1] = child_row(TARGET_B, outcome="failed")
+    state_path = sched_state(tmp_path, children=children)
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["notes"].append({"at": NOW_ISO, "note": marker_note(
+        automation_id=AUTO_ID, scheduled_at=FIRE_MS)})
+    derived = mfo.derive_retry_candidates(state, [failed_member()],
+                                          TWELVE_HOURS_MS)
+    assert derived["reports"][0]["decision"] == "already-decided"
+    assert derived["selected"] is None
+
+
+def test_finalize_success_creates_armed_marker_and_blocks_renomination(tmp_path):
+    # a successful retry create with no pre-existing marker finalizes the
+    # origin's armed marker (the retention-saturation hold would stop the
+    # finalization first), so the decided key never re-nominates
+    origin_child = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                             fire_at=FIRE_ISO, outcome="failed",
+                             note=ordinary_snapshot_note())
+    permit = child_row(TARGET_B, note=permit_note(fire_lineage="retry",
+                                                  retry_origin=RETRY_ORIGIN_KEY))
+    state_path = sched_state(tmp_path, children=[origin_child, permit])
+    result = mfo.finalize_child_success(
+        state_path, TARGET_B, "automation-new", LATE_FIRE_MS,
+        mfo.iso_from_epoch_ms(LATE_FIRE_MS), now_iso=NOW_ISO)
+    assert result["status"] == "finalized"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert [n["note"] for n in state["notes"]] == [marker_note(
+        disposition="armed", carrier="automation-new",
+        carrier_scheduled_at=LATE_FIRE_MS, payload_path=None)]
+    derived = mfo.derive_retry_candidates(
+        state, [failed_member(automation_id=ORIGIN_AUTO)], TWELVE_HOURS_MS)
+    assert derived["selected"] is None
+    assert derived["reports"][0]["decision"] == "already-decided"
+    assert derived["reports"][0]["reason"] == "marker-armed"
+
+
+def test_generational_stop_parks_instead_of_second_generation(tmp_path):
+    # the failed row's carrier id matches an existing marker's successor id
+    children = [child_row(TARGET_A, automation_id=ORIGIN_AUTO,
+                          fire_at=FIRE_ISO, outcome="failed",
+                          note=ordinary_snapshot_note())]
+    state_path = sched_state(tmp_path, children=children)
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["notes"].append({"at": NOW_ISO, "note": marker_note(
+        automation_id="automation-eldersource", scheduled_at=BEYOND_SLOT_MS,
+        disposition="armed", carrier=ORIGIN_AUTO,
+        carrier_scheduled_at=FIRE_MS)})
+    derived = mfo.derive_retry_candidates(
+        state, [failed_member(automation_id=ORIGIN_AUTO)], TWELVE_HOURS_MS)
+    stop = derived["reports"][0]
+    assert stop["decision"] == "generation-stop"
+    assert "generation-stop" in stop["decision_reason"]
+    # a keyed census lineage with a retry_origin matching the source key is
+    # the same one-generation bound
+    children = [child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                          outcome="failed",
+                          note=retry_snapshot_note(
+                              origin="%s@%s" % (ORIGIN_AUTO, FIRE_MS)))]
+    state_path = sched_state(tmp_path, children=children)
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")),
+        [failed_member(automation_id=AUTO_ID)], TWELVE_HOURS_MS)
+    stop = derived["reports"][0]
+    assert stop["decision"] == "generation-stop"
+    assert stop["retry_origin"]["automation_id"] == ORIGIN_AUTO
+
+
+def test_safety_unknown_lineage_never_arms(tmp_path):
+    # unknown lineage: the existing unknown-no-write bound holds and no arm
+    # fires for the row
+    state_path = sched_state(tmp_path, children=[])
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")), [failed_member()],
+        TWELVE_HOURS_MS)
+    assert derived["selected"] is None
+    report = derived["reports"][0]
+    assert report["decision"] == "not-arming"
+    assert report["reason"] == "missing-child-proof"
+    assert report["decision_reason"] == "unknown-lineage-no-write"
+
+
+def test_two_eligible_keys_arm_only_the_oldest(tmp_path):
+    children = [
+        child_row(TARGET_A, automation_id=ORIGIN_AUTO, fire_at=FIRE_ISO,
+                  outcome="failed", note=ordinary_snapshot_note()),
+        child_row(TARGET_B, automation_id=AUTO_ID,
+                  fire_at=mfo.iso_from_epoch_ms(LATE_FIRE_MS),
+                  outcome="failed", note=ordinary_snapshot_note()),
+    ]
+    state_path = sched_state(tmp_path, children=children)
+    derived = mfo.derive_retry_candidates(
+        json.loads(state_path.read_text(encoding="utf-8")),
+        [failed_member(automation_id=AUTO_ID, scheduled_at=LATE_FIRE_MS),
+         failed_member(automation_id=ORIGIN_AUTO, scheduled_at=FIRE_MS)],
+        TWELVE_HOURS_MS)
+    assert derived["selected"]["automation_id"] == ORIGIN_AUTO
+    other = [report for report in derived["reports"]
+             if report["automation_id"] == AUTO_ID][0]
+    assert other["decision"] == "report-only"
+    assert other["reason"] == "one-retry-action-per-turn"
+
+
+# --- parked discharge races and holds ----------------------------------------
+
+
+def parked_state(tmp_path, target=TARGET_A, payload_name="pair-a.md",
+                 origin=RETRY_ORIGIN_KEY):
+    payload = write_payload(tmp_path, payload_name, "origin-keyed payload")
+    state_path = sched_state(tmp_path, notes=[{"at": NOW_ISO, "note": marker_note(
+        disposition="parked", payload_path=payload_name)}])
+    return state_path, payload
+
+
+def test_two_parked_targets_one_slot_winner_claims_loser_retains(tmp_path):
+    state_path, payload_a = parked_state(tmp_path, TARGET_A, "pair-a.md")
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["children"] = [
+        child_row("docs/history/plans/x.md", outcome="pending",
+                  runtime_id=RUNTIME_LOCAL, session_id=SESSION_B),
+        child_row("docs/history/plans/y.md", outcome="pending",
+                  runtime_id=RUNTIME_LOCAL, session_id=SESSION_C),
+    ]
+    state["notes"].append({"at": NOW_ISO, "note": marker_note(
+        automation_id="automation-origin-b", scheduled_at=LATE_FIRE_MS,
+        disposition="parked", payload_path="pair-b.md")})
+    state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    payload_b = write_payload(tmp_path, "pair-b.md", "origin payload b")
+    bytes_b = payload_b.read_bytes()
+    winner = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert winner["status"] == "claimed"
+    loser = mfo.claim_parked_retry_discharge(
+        state_path, "automation-origin-b", LATE_FIRE_MS, RUNTIME_LOCAL,
+        SESSION_A, target=TARGET_B, now_iso=NOW_ISO,
+        payload_root=str(tmp_path))
+    assert loser["status"] == "held"
+    assert loser["reason"] == "runtime-local-capacity-full"
+    # the loser keeps its marker and its exact payload
+    state_after = json.loads(state_path.read_text(encoding="utf-8"))
+    loser_markers = [n["note"] for n in state_after["notes"]
+                     if "automation-origin-b" in n["note"]]
+    assert len(loser_markers) == 1
+    assert mfo.parse_retry_marker(loser_markers[0])["disposition"] == "parked"
+    assert mfo.parse_retry_marker(loser_markers[0])["payload_path"] == "pair-b.md"
+    assert payload_b.read_bytes() == bytes_b
+
+
+def test_concurrent_dischargers_only_one_claim_survives(tmp_path):
+    state_path, payload = parked_state(tmp_path)
+    first = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert first["status"] == "claimed"
+    second = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_B,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    # the concurrent loser sees the marker changed and yields; no create
+    assert second["status"] == "held"
+    assert second["reason"] == "marker-not-parked"
+
+
+def test_quota_refusal_or_active_child_retains_parked_retry(tmp_path):
+    state_path, payload = parked_state(tmp_path)
+    payload_bytes = payload.read_bytes()
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["children"] = [child_row(TARGET_A, outcome="pending")]
+    state_path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    held = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert held["status"] == "held"
+    assert held["reason"] == "same-target-child-in-flight"
+    final_state = json.loads(state_path.read_text(encoding="utf-8"))
+    marker = mfo.parse_retry_marker(
+        [n["note"] for n in final_state["notes"]
+         if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)][0])
+    assert marker["disposition"] == "parked"
+    assert payload.read_bytes() == payload_bytes
+
+
+def test_discharge_requires_intact_payload_pair(tmp_path):
+    state_path, payload = parked_state(tmp_path)
+    payload.unlink()
+    result = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "payload-pair-missing"
+
+
+# --- note grammars -----------------------------------------------------------
+
+
+def test_permit_note_grammar_validation():
+    note = permit_note()
+    parsed = mfo.parse_permit_note(note)
+    assert parsed["phase"] == "before-create"
+    assert parsed["fire_lineage"] == "ordinary"
+    assert parsed["retry_origin"] is None
+    # a retry permit requires the origin; an ordinary permit forbids one
+    with pytest.raises(ValueError):
+        mfo.permit_note_text(RUNTIME_LOCAL, SESSION_A, NOW_ISO, "before-create",
+                             FIRE_ISO, "retry")
+    with pytest.raises(ValueError):
+        mfo.permit_note_text(RUNTIME_LOCAL, SESSION_A, NOW_ISO, "before-create",
+                             FIRE_ISO, "ordinary", retry_origin=RETRY_ORIGIN_KEY)
+    # an unknown phase or lineage value never parses
+    assert mfo.parse_permit_note(note.replace("before-create", "later")) is None
+    assert mfo.parse_permit_note(
+        note.replace("fire_lineage=ordinary", "fire_lineage=other")) is None
+
+
+def test_marker_grammar_roundtrip_null_tokens():
+    text = marker_note(disposition="armed", carrier=None,
+                       carrier_scheduled_at=None, payload_path=None)
+    parsed = mfo.parse_retry_marker(text)
+    assert parsed["disposition"] == "armed"
+    assert parsed["carrier"] is None
+    assert parsed["carrier_scheduled_at"] is None
+    assert parsed["payload_path"] is None
+    full = marker_note(disposition="parked", carrier="automation-s",
+                       carrier_scheduled_at=LATE_FIRE_MS,
+                       payload_path="docs/tmp/pair.md")
+    parsed = mfo.parse_retry_marker(full)
+    assert parsed["carrier"] == "automation-s"
+    assert parsed["carrier_scheduled_at"] == LATE_FIRE_MS
+    assert parsed["payload_path"] == "docs/tmp/pair.md"
+    # a foreign note class never parses as a marker
+    assert mfo.parse_retry_marker("unrelated note text") is None
+
+
+def test_carrier_exit_note_grammar_roundtrip():
+    text = mfo.carrier_exit_note_text(AUTO_ID, FIRE_MS, "no-op", "zero-turn")
+    fields = mfo.parse_carrier_exit_note(text)
+    assert fields["automation_id"] == AUTO_ID
+    assert fields["scheduled_at"] == str(FIRE_MS)
+    assert fields["outcome"] == "no-op"
+    null_fields = mfo.parse_carrier_exit_note(
+        mfo.carrier_exit_note_text(None, None, "landed", "unscheduled exit"))
+    assert null_fields["automation_id"] == "null"
+    assert null_fields["scheduled_at"] == "null"

@@ -376,12 +376,14 @@ class QuotaWindowProbeTest(unittest.TestCase):
         self.assertEqual(hot_below["wait_minutes"], 21)
 
     def test_pause_decision_percent_boundary(self) -> None:
+        # Below the 30-minute start floor (25m left, above 20m imminence), the
+        # 90-percent threshold distinguishes pause from continue.
         exactly = probe.build_report(
-            "zcode", [probe.make_limit("primary", 90.0, 1000 + 120 * 60, now=1000)], now=1000
+            "zcode", [probe.make_limit("primary", 90.0, 1000 + 25 * 60, now=1000)], now=1000
         )
         self.assertEqual(exactly["pause_decision"], "pause")
         under = probe.build_report(
-            "zcode", [probe.make_limit("primary", 89.0, 1000 + 120 * 60, now=1000)], now=1000
+            "zcode", [probe.make_limit("primary", 89.0, 1000 + 25 * 60, now=1000)], now=1000
         )
         self.assertEqual(under["pause_decision"], "continue")
 
@@ -396,12 +398,11 @@ class QuotaWindowProbeTest(unittest.TestCase):
         self.assertEqual(report["reasons"], [])
 
     def test_high_usage_unfit_wave_pauses(self) -> None:
-        # 92 percent used (at or above the 90 default) with a 50-percent
-        # next wave against 8 remaining: the wave cannot fit the remaining
-        # quota, the reset is 240 minutes out, so the decision is a pause.
+        # Below the 30-minute start floor (25m remaining, above 20m imminence):
+        # 92 percent used with a 50-percent next wave against 8 remaining pauses.
         report = probe.build_report(
             "zcode",
-            [probe.make_limit("primary", 92.0, 1000 + 240 * 60, now=1000)],
+            [probe.make_limit("primary", 92.0, 1000 + 25 * 60, now=1000)],
             now=1000,
             plan_cost_percent=50.0,
         )
@@ -424,13 +425,12 @@ class QuotaWindowProbeTest(unittest.TestCase):
         self.assertNotEqual(report["pause_decision"], "pause")
 
     def test_usage_gate_fit_arm_alone_pauses(self) -> None:
-        # 80 percent (below the 90 threshold) with a 95-percent wave
-        # against 20 remaining: the fit arm alone is a pause candidate, and
-        # with the reset 240 minutes out it resolves a pause (quota, not
-        # time).
+        # Below the 30-minute start floor (25m remaining): 80 percent (below
+        # the 90 threshold) with a 95-percent wave against 20 remaining pauses
+        # via the fit arm alone.
         report = probe.build_report(
             "zcode",
-            [probe.make_limit("primary", 80.0, 1000 + 240 * 60, now=1000)],
+            [probe.make_limit("primary", 80.0, 1000 + 25 * 60, now=1000)],
             now=1000,
             plan_cost_percent=95.0,
         )
@@ -441,17 +441,17 @@ class QuotaWindowProbeTest(unittest.TestCase):
         # (78.2 + 21.8 = 100.0 in true arithmetic) must continue - the raw
         # float 100.0 - 78.2 leaves a residue below 21.8, so the fit
         # comparison tolerates IEEE-754 residue - while a genuinely larger
-        # wave (21.9) still pauses through the same fit arm.
+        # wave (21.9) below the 30-minute floor still pauses through the fit arm.
         report = probe.build_report(
             "zcode",
-            [probe.make_limit("primary", 78.2, 1000 + 240 * 60, now=1000)],
+            [probe.make_limit("primary", 78.2, 1000 + 25 * 60, now=1000)],
             now=1000,
             plan_cost_percent=21.8,
         )
         self.assertEqual(report["pause_decision"], "continue")
         unfit = probe.build_report(
             "zcode",
-            [probe.make_limit("primary", 78.2, 1000 + 240 * 60, now=1000)],
+            [probe.make_limit("primary", 78.2, 1000 + 25 * 60, now=1000)],
             now=1000,
             plan_cost_percent=21.9,
         )
@@ -504,11 +504,11 @@ class QuotaWindowProbeTest(unittest.TestCase):
         # 12-minute proximity is a continue.
         self.assertEqual(report["pause_decision"], "continue")
         self.assertEqual(report["status"], "ok")
-        # The pause assertion moved to a high-usage, non-imminent case: the
-        # report contract keys are identical, only the decision differs.
+        # The pause assertion uses a below-start-floor, non-imminent case (25m):
+        # the report contract keys are identical, only the decision differs.
         pausing = probe.build_report(
             "zcode",
-            [probe.make_limit("primary", 92.0, 1000 + 240 * 60, now=1000)],
+            [probe.make_limit("primary", 92.0, 1000 + 25 * 60, now=1000)],
             now=1000,
         )
         self.assertEqual(
@@ -519,20 +519,231 @@ class QuotaWindowProbeTest(unittest.TestCase):
         self.assertTrue(any("used_percent" in r for r in pausing["reasons"]))
 
     def test_thresholds_overridable(self) -> None:
-        # The minutes threshold sets imminence for a pause candidate: 92
-        # percent with 30 minutes left pauses under the default threshold
-        # (not imminent) but rides through as wait-for-reset when the
-        # threshold is raised to 31.
-        limit = probe.make_limit("primary", 92.0, 1000 + 30 * 60, now=1000)
+        # Below the 30-minute start floor (25m left): 92 percent pauses under
+        # the default 20m threshold (not imminent) and rides through as
+        # wait-for-reset when minutes_threshold is raised to 26.
+        limit = probe.make_limit("primary", 92.0, 1000 + 25 * 60, now=1000)
         default = probe.build_report("zcode", [limit], now=1000)
         self.assertEqual(default["pause_decision"], "pause")
-        raised = probe.build_report("zcode", [limit], minutes_threshold=31, now=1000)
+        raised = probe.build_report("zcode", [limit], minutes_threshold=26, now=1000)
         self.assertEqual(raised["pause_decision"], "wait-for-reset")
-        self.assertEqual(raised["wait_minutes"], 32)
-        # 50% pauses only when the percent threshold is lowered to 50.
-        hot = probe.make_limit("primary", 50.0, 1000 + 120 * 60, now=1000)
+        self.assertEqual(raised["wait_minutes"], 27)
+        # 50% below the start floor pauses when percent_threshold is lowered to 50.
+        hot = probe.make_limit("primary", 50.0, 1000 + 25 * 60, now=1000)
         strict = probe.build_report("zcode", [hot], percent_threshold=50, now=1000)
         self.assertEqual(strict["pause_decision"], "pause")
+
+    def test_usage_only_start_floor_boundaries(self) -> None:
+        # Start floor (30 minutes remaining) governs usage-only pauses on the
+        # binding primary window: 101m and exact-floor 30m continue without
+        # arming a guard flag; 29m below floor preserves pause/reset routing.
+        for used_percent, minutes in ((96.0, 101), (96.0, 30), (99.9, 101)):
+            with self.subTest(used_percent=used_percent, minutes=minutes), tempfile.TemporaryDirectory() as tmpdir:
+                limit = probe.make_limit("primary", used_percent, 1000 + minutes * 60, now=1000)
+                report = probe.build_report("zcode", [limit], now=1000)
+                self.assertEqual(report["status"], "ok")
+                self.assertEqual(report["binding"], "primary")
+                self.assertEqual(report["pause_decision"], "continue")
+                self.assertTrue(any("start floor met" in r for r in report["reasons"]))
+                flag = Path(tmpdir) / "budget-guard.flag"
+                self.assertFalse(
+                    probe.write_flag_if_paused(
+                        flag, "zcode", report["limits"], report["pause_decision"]
+                    )
+                )
+                self.assertFalse(flag.exists())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            below_floor = probe.make_limit("primary", 96.0, 1000 + 29 * 60, now=1000)
+            report = probe.build_report("zcode", [below_floor], now=1000)
+            self.assertEqual(report["pause_decision"], "pause")
+            flag = Path(tmpdir) / "budget-guard.flag"
+            self.assertTrue(
+                probe.write_flag_if_paused(
+                    flag, "zcode", report["limits"], report["pause_decision"]
+                )
+            )
+            self.assertTrue(flag.exists())
+
+        imminent = probe.make_limit("primary", 96.0, 1000 + 15 * 60, now=1000)
+        waiting = probe.build_report("zcode", [imminent], now=1000)
+        self.assertEqual(waiting["pause_decision"], "wait-for-reset")
+        self.assertEqual(waiting["wait_minutes"], 17)
+
+    def test_projected_cost_work_to_wall_above_start_floor(self) -> None:
+        # Projected cost above remaining quota follows work-to-wall while at
+        # least 30 minutes remain on the binding primary window; below the
+        # floor it preserves the pause disposition.
+        for minutes in (101, 30):
+            with self.subTest(minutes=minutes), tempfile.TemporaryDirectory() as tmpdir:
+                limit = probe.make_limit("primary", 80.0, 1000 + minutes * 60, now=1000)
+                report = probe.build_report(
+                    "zcode", [limit], now=1000, plan_cost_percent=95.0
+                )
+                self.assertEqual(report["status"], "ok")
+                self.assertEqual(report["binding"], "primary")
+                self.assertEqual(report["pause_decision"], "continue")
+                self.assertTrue(any("start floor met" in r for r in report["reasons"]))
+                self.assertEqual(report["wave_recommendation"], "pause")
+                flag = Path(tmpdir) / "budget-guard.flag"
+                self.assertFalse(
+                    probe.write_flag_if_paused(
+                        flag, "zcode", report["limits"], report["pause_decision"]
+                    )
+                )
+                self.assertFalse(flag.exists())
+
+        below = probe.make_limit("primary", 80.0, 1000 + 29 * 60, now=1000)
+        paused = probe.build_report("zcode", [below], now=1000, plan_cost_percent=95.0)
+        self.assertEqual(paused["pause_decision"], "pause")
+
+    def test_provider_wall_100_percent_preserves_pause_and_reset_route(self) -> None:
+        # An actual provider-wall report (100 percent used, zero remaining)
+        # preserves the pause and reset-continuation route even with more than
+        # 30 minutes remaining in the window.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wall = probe.make_limit("primary", 100.0, 1000 + 101 * 60, now=1000)
+            report = probe.build_report("zcode", [wall], now=1000)
+            self.assertEqual(report["pause_decision"], "pause")
+            flag = Path(tmpdir) / "budget-guard.flag"
+            self.assertTrue(
+                probe.write_flag_if_paused(
+                    flag, "zcode", report["limits"], report["pause_decision"]
+                )
+            )
+            self.assertTrue(flag.exists())
+
+        imminent_wall = probe.make_limit("primary", 100.0, 1000 + 15 * 60, now=1000)
+        waiting = probe.build_report("zcode", [imminent_wall], now=1000)
+        self.assertEqual(waiting["pause_decision"], "wait-for-reset")
+        self.assertEqual(waiting["wait_minutes"], 17)
+
+    def test_start_floor_outranks_raised_imminence_thresholds(self) -> None:
+        # Review r1 F3: the start floor is checked before the wait-for-reset
+        # imminence tests, so raising --minutes-before / --min-protocol-minutes
+        # above the 30-minute floor must not flip a work-to-wall candidate into
+        # wait-for-reset. 92 percent is a pause candidate (at/above the 90
+        # threshold) with 40 minutes left; thresholds raised to 45 still
+        # resolve continue.
+        limit = probe.make_limit("primary", 92.0, 1000 + 40 * 60, now=1000)
+        raised = probe.build_report(
+            "zcode", [limit],
+            minutes_threshold=45, protocol_minutes_threshold=45, now=1000,
+        )
+        self.assertEqual(raised["status"], "ok")
+        self.assertEqual(raised["binding"], "primary")
+        self.assertEqual(raised["pause_decision"], "continue")
+        self.assertTrue(any("start floor met" in r for r in raised["reasons"]))
+
+        # Below the floor the raised thresholds route to wait-for-reset
+        # (25m left: wait_minutes = 25 + 2 = 27).
+        low = probe.make_limit("primary", 92.0, 1000 + 25 * 60, now=1000)
+        waiting = probe.build_report(
+            "zcode", [low],
+            minutes_threshold=45, protocol_minutes_threshold=45, now=1000,
+        )
+        self.assertEqual(waiting["pause_decision"], "wait-for-reset")
+        self.assertEqual(waiting["wait_minutes"], 27)
+
+        # An exact 100 percent provider wall keeps the pause route: with the
+        # raised thresholds and 50 minutes remaining the wall sits outside
+        # the widened imminence net, and without a usable start floor it
+        # resolves pause.
+        wall = probe.make_limit("primary", 100.0, 1000 + 50 * 60, now=1000)
+        paused = probe.build_report(
+            "zcode", [wall],
+            minutes_threshold=45, protocol_minutes_threshold=45, now=1000,
+        )
+        self.assertEqual(paused["pause_decision"], "pause")
+        self.assertTrue(any("used_percent" in r for r in paused["reasons"]))
+
+        # CLI wiring: the raised flags reach evaluate_pause and the 40-minute
+        # work-to-wall candidate still reads continue (exit 1, no flag).
+        now = 1_800_000_000.0
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            config = self._write_config(root)
+            flag = root / "guard-raised.flag"
+            body = json.dumps({
+                "data": {
+                    "limits": [{
+                        "type": "TOKENS_LIMIT",
+                        "percentage": 92.0,
+                        "nextResetTime": int((now + 40 * 60) * 1000),
+                    }]
+                }
+            })
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=now), \
+                    mock.patch.object(
+                        probe, "urllib_transport", lambda url, headers, b=body: b
+                    ), contextlib.redirect_stdout(out):
+                rc = probe.main([
+                    "--runtime", "zcode",
+                    "--config", str(config),
+                    "--write-flag", str(flag),
+                    "--minutes-before", "45",
+                    "--min-protocol-minutes", "45",
+                ])
+            report = json.loads(out.getvalue())
+            self.assertEqual(rc, 1)
+            self.assertEqual(report["status"], "ok")
+            self.assertEqual(report["binding"], "primary")
+            self.assertEqual(report["pause_decision"], "continue")
+            self.assertTrue(any("start floor met" in r for r in report["reasons"]))
+            self.assertFalse(flag.exists())
+
+    def test_cli_usage_only_above_start_floor_continues_without_flag(self) -> None:
+        # CLI end-to-end check: 96 percent used with 101 minutes remaining
+        # returns continue (exit 1) and never arms the guard flag; a 100
+        # percent provider-wall report pauses (exit 0) and arms the flag.
+        # Determinism (review r1 F1): pin the environment and the probe's
+        # clock to a fixed constant (the TestReportOnlyPlanCost pattern) so
+        # the reset math cannot race the real clock.
+        now = 1_800_000_000.0
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            config = self._write_config(root)
+            reset_ms = int((now + 101 * 60) * 1000)
+
+            for pct, expected_rc, expected_decision, expect_flag in (
+                (96.0, 1, "continue", False),
+                (100.0, 0, "pause", True),
+            ):
+                with self.subTest(pct=pct):
+                    flag = root / f"guard-{int(pct)}.flag"
+                    body = json.dumps({
+                        "data": {
+                            "limits": [{
+                                "type": "TOKENS_LIMIT",
+                                "percentage": pct,
+                                "nextResetTime": reset_ms,
+                            }]
+                        }
+                    })
+                    out = io.StringIO()
+                    with mock.patch.dict(os.environ, {}, clear=True), \
+                            mock.patch.object(probe.time, "time", return_value=now), \
+                            mock.patch.object(
+                                probe, "urllib_transport", lambda url, headers, b=body: b
+                            ), contextlib.redirect_stdout(out):
+                        rc = probe.main([
+                            "--runtime", "zcode",
+                            "--config", str(config),
+                            "--write-flag", str(flag),
+                        ])
+                    report = json.loads(out.getvalue())
+                    self.assertEqual(report["limits"][0]["minutes_remaining"], 101)
+                    self.assertEqual(rc, expected_rc)
+                    self.assertEqual(report["status"], "ok")
+                    self.assertEqual(report["binding"], "primary")
+                    self.assertEqual(report["pause_decision"], expected_decision)
+                    if expected_decision == "continue":
+                        self.assertTrue(
+                            any("start floor met" in r for r in report["reasons"])
+                        )
+                    self.assertEqual(flag.exists(), expect_flag)
 
 
     # --- Task 2: transports, discovery, runtime detection, flag write ---
@@ -1406,7 +1617,7 @@ class QuotaWindowProbeTest(unittest.TestCase):
             root = Path(tmpdir)
             now = time.time()
             primary = {"usedPercent": 95.0, "windowDurationMins": 300,
-                       "resetsAt": int(now) + 3600}
+                       "resetsAt": int(now) + 25 * 60 + 30}
             env, audit_path, read_attempt, secret = _fake_codex_environment(
                 root, _native_codex_result(now=now, primary=primary)
             )
@@ -1910,13 +2121,13 @@ class QuotaWindowProbeTest(unittest.TestCase):
 
     def test_evaluate_pause_protocol_margin_boundary_is_strict(self) -> None:
         # Exactly at the margin does not arm the ride-through, mirroring
-        # the strict `<` of the minutes line: a pause candidate with 30
-        # minutes left against a 30-minute margin resolves pause by the
-        # usage arm alone, never wait-for-reset.
-        limit = probe.make_limit("primary", 92.0, 1000 + 30 * 60, now=1000)
+        # the strict `<` of the minutes line: below the 30-minute start floor,
+        # a pause candidate with 25 minutes left against a 25-minute margin
+        # resolves pause by the usage arm alone, never wait-for-reset.
+        limit = probe.make_limit("primary", 92.0, 1000 + 25 * 60, now=1000)
         decision, reasons = probe.evaluate_pause(
             [limit], "primary",
-            minutes_threshold=20, percent_threshold=90, protocol_minutes_threshold=30,
+            minutes_threshold=20, percent_threshold=90, protocol_minutes_threshold=25,
         )
         self.assertEqual(decision, "pause")
         self.assertFalse(any("wait-for-reset" in r for r in reasons), reasons)
@@ -2009,17 +2220,19 @@ class QuotaWindowProbeTest(unittest.TestCase):
 
     def test_cli_plan_cost_upper_bound_boundary(self) -> None:
         # 100 is the inclusive upper bound (accepted); just above is a usage
-        # error. A wave costing 100 percent cannot fit the remaining 20, so
-        # the fit arm alone makes the report a pause (exit 0) with the
+        # error. Below the 30-minute start floor (25m remaining), a wave costing
+        # 100 percent against 20 remaining pauses (exit 0) with the
         # recommendation fields unchanged.
         with tempfile.TemporaryDirectory() as tmpdir:
             config = self._write_config(Path(tmpdir))
             now = time.time()
             payload = {"data": {"limits": [{"type": "TOKENS_LIMIT", "percentage": 80.0,
-                                            "nextResetTime": int((now + 120 * 60) * 1000)}]}}
+                                            "nextResetTime": int((now + 25 * 60 + 30) * 1000)}]}}
             body = json.dumps(payload)
             out = io.StringIO()
-            with mock.patch.object(probe, "urllib_transport", lambda url, headers: body), \
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=now), \
+                    mock.patch.object(probe, "urllib_transport", lambda url, headers: body), \
                     contextlib.redirect_stdout(out):
                 code = probe.main(["--runtime", "zcode", "--config", str(config),
                                    "--plan-cost", "100"])
@@ -2121,10 +2334,9 @@ class QuotaWindowProbeTest(unittest.TestCase):
         self.assertFalse(read_attempt.exists())
 
     def test_cli_ninety_eight_percent_pause_drill_ac2_witness(self) -> None:
-        # The origin-2 AC2 fixture drill: the pause fires at very high
-        # used-percent with wall-clock margin intact (98 percent used, 40
-        # minutes remaining, default 10-minute margin), so the protocol runs
-        # while budget, not the clock, is the binding constraint.
+        # The origin-2 AC2 fixture drill below the 30-minute start floor:
+        # 98 percent used with 25 minutes remaining (above default 20m/10m
+        # thresholds) pauses with the protocol margin intact.
         with tempfile.TemporaryDirectory() as tmpdir:
             config = self._write_config(Path(tmpdir))
             now = time.time()
@@ -2134,16 +2346,18 @@ class QuotaWindowProbeTest(unittest.TestCase):
                         {
                             "type": "TOKENS_LIMIT",
                             "percentage": 98.0,
-                            "nextResetTime": int((now + 40 * 60) * 1000),
+                            "nextResetTime": int((now + 25 * 60 + 30) * 1000),
                         }
                     ]
                 }
             }
             body = json.dumps(payload)
             out = io.StringIO()
-            with mock.patch.object(
-                probe, "urllib_transport", lambda url, headers: body
-            ), contextlib.redirect_stdout(out):
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=now), \
+                    mock.patch.object(
+                        probe, "urllib_transport", lambda url, headers: body
+                    ), contextlib.redirect_stdout(out):
                 code = probe.main([
                     "--runtime", "zcode",
                     "--config", str(config),
@@ -2209,10 +2423,9 @@ class QuotaWindowProbeTest(unittest.TestCase):
         self.assertNotIn("wave_size", report)
 
     def test_cli_plan_cost_split_recommendation(self) -> None:
-        # 80 percent with a 40-percent wave against 20 remaining: the fit
-        # arm alone is a pause candidate (40 > 20) and with the reset two
-        # hours out it resolves a pause (exit 0). The recommendation fields
-        # are unchanged: split into waves of 2 (half-cost 20 <= remaining 20).
+        # Below the 30-minute start floor (25m left), 80 percent with a
+        # 40-percent wave against 20 remaining pauses (exit 0) and recommends
+        # splitting into waves of 2 (half-cost 20 <= remaining 20).
         with tempfile.TemporaryDirectory() as tmpdir:
             config = self._write_config(Path(tmpdir))
             now = time.time()
@@ -2222,16 +2435,18 @@ class QuotaWindowProbeTest(unittest.TestCase):
                         {
                             "type": "TOKENS_LIMIT",
                             "percentage": 80.0,
-                            "nextResetTime": int((now + 120 * 60) * 1000),
+                            "nextResetTime": int((now + 25 * 60 + 30) * 1000),
                         }
                     ]
                 }
             }
             body = json.dumps(payload)
             out = io.StringIO()
-            with mock.patch.object(
-                probe, "urllib_transport", lambda url, headers: body
-            ), contextlib.redirect_stdout(out):
+            with mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(probe.time, "time", return_value=now), \
+                    mock.patch.object(
+                        probe, "urllib_transport", lambda url, headers: body
+                    ), contextlib.redirect_stdout(out):
                 code = probe.main([
                     "--runtime", "zcode",
                     "--config", str(config),
@@ -3112,7 +3327,10 @@ class TestReportOnlyPlanCost(unittest.TestCase):
         self.assertNotIn("report_only_plan_cost_percent", params)
 
     def test_build_report_supplied_absent_and_zero_report_only_cost(self) -> None:
-        limit = probe.make_limit("primary", 80.0, self.FIXED_NOW + 240 * 60, now=self.FIXED_NOW)
+        # Below the 30-minute start floor (25m left) so legacy plan_cost_percent
+        # triggers pause on the exact same window while report_only_plan_cost
+        # never feeds evaluate_pause.
+        limit = probe.make_limit("primary", 80.0, self.FIXED_NOW + 25 * 60, now=self.FIXED_NOW)
 
         absent = probe.build_report("zcode", [limit], now=self.FIXED_NOW)
         self.assertNotIn("report_only_plan_cost_percent", absent)
@@ -3149,9 +3367,9 @@ class TestReportOnlyPlanCost(unittest.TestCase):
             tmp = Path(tmpdir)
             config = self._write_config(tmp)
 
-            # Case 1: below pause threshold (80% used, 120m left); report-only cost 95%
+            # Case 1: below pause threshold (80% used, 25m left); report-only cost 95%
             # exceeds remaining 20% but must not pause or write the guard flag.
-            continue_body = self._zcode_payload(80.0, 120)
+            continue_body = self._zcode_payload(80.0, 25)
             flag_without = tmp / "continue-without.flag"
             flag_with = tmp / "continue-with.flag"
 
@@ -3187,9 +3405,9 @@ class TestReportOnlyPlanCost(unittest.TestCase):
             self.assertFalse(flag_without.exists())
             self.assertFalse(flag_with.exists())
 
-            # Case 2: above pause threshold (92% used, 120m left); both arm the flag
-            # with byte-for-byte identical contents.
-            pause_body = self._zcode_payload(92.0, 120)
+            # Case 2: above pause threshold below start floor (92% used, 25m left);
+            # both arm the flag with byte-for-byte identical contents.
+            pause_body = self._zcode_payload(92.0, 25)
             pflag_without = tmp / "pause-without.flag"
             pflag_with = tmp / "pause-with.flag"
 

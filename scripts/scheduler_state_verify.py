@@ -12,8 +12,11 @@ Check inventory (derived at execution from the contract homes, not duplicated
 in the plan):
 - agents/skills/maintenance/state-file.md: the schema-4 state example (the
   required top-level fields, the schema field's recorded value, and the
-  children entry keys), and the children keep-last-20 cap ("The `children`
-  array keeps the last 20 entries");
+  children entry keys), the optional `children[].note` member (absent stays
+  valid, a present value must be a string), the children keep-last-20 cap
+  ("The `children` array keeps the last 20 entries"), and the newest-30
+  prefix-scoped retention caps for the `carrier-exit|` and
+  `carrier-retry-arm|` notes classes (each counted within its own prefix);
 - agents/skills/maintenance/survey-arms.md (the carrier-liveness consult
   bullet): the carrier-liveness notes newest-30 prefix-scoped retention cap
   ("retention keeps at most the newest 30 of them ... pruning only older
@@ -61,6 +64,12 @@ STATE_REL_PATH = ".ai-playbook/scheduler-state.json"
 # The carrier-liveness notes prefix (survey-arms.md, the carrier-liveness
 # consult bullet; the one-shot-fire-outcome pattern's prefix-scoped shape).
 CARRIER_LIVENESS_PREFIX = "carrier-liveness|"
+
+# The carrier-exit and carrier-retry-arm notes prefixes (state-file.md, the
+# two keyed note-class paragraphs; the same prefix-scoped newest-30 shape,
+# each cap counted within its own prefix only).
+CARRIER_EXIT_PREFIX = "carrier-exit|"
+CARRIER_RETRY_ARM_PREFIX = "carrier-retry-arm|"
 
 
 class ToolError(Exception):
@@ -131,9 +140,13 @@ class SchedulerStateVerify:
 
     # Keep-caps: children keep-last-20 (state-file.md scoping note);
     # carrier-liveness notes newest-30 prefix-scoped (survey-arms.md,
-    # the carrier-liveness consult bullet).
+    # the carrier-liveness consult bullet); carrier-exit and
+    # carrier-retry-arm notes newest-30 prefix-scoped (state-file.md, the
+    # two keyed note-class paragraphs).
     CHILDREN_KEEP_CAP = 20
     CARRIER_LIVENESS_KEEP_CAP = 30
+    CARRIER_EXIT_KEEP_CAP = 30
+    CARRIER_RETRY_ARM_KEEP_CAP = 30
 
     # The recorded schema version (state-file.md schema-4 example): a present
     # schema field carrying a different value is one finding; absence stays a
@@ -231,6 +244,13 @@ class SchedulerStateVerify:
                         "children[%d]: missing required key %s "
                         "(state-file.md children[] entry example)" % (index, key)
                     )
+            if "note" in entry and not isinstance(entry["note"], str):
+                found.append(
+                    "children[%d]: note member is not a string (found %s: "
+                    "%r); state-file.md records an optional string "
+                    "`children[].note` member, absent staying valid"
+                    % (index, type(entry["note"]).__name__, entry["note"])
+                )
         return found
 
     def _notes_findings(self, state):
@@ -243,10 +263,17 @@ class SchedulerStateVerify:
             )
             return found
         liveness_count = 0
+        exit_count = 0
+        retry_arm_count = 0
         for index, entry in enumerate(notes):
             text = self._note_text(entry)
             if isinstance(text, str) and text.startswith(CARRIER_LIVENESS_PREFIX):
                 liveness_count += 1
+            if isinstance(text, str) and text.startswith(CARRIER_EXIT_PREFIX):
+                exit_count += 1
+            if isinstance(text, str) and \
+                    text.startswith(CARRIER_RETRY_ARM_PREFIX):
+                retry_arm_count += 1
             if isinstance(entry, (dict, str)):
                 continue
             found.append(
@@ -262,6 +289,25 @@ class SchedulerStateVerify:
                 "entries are never touched)"
                 % (liveness_count, CARRIER_LIVENESS_PREFIX,
                    self.CARRIER_LIVENESS_KEEP_CAP, self.CARRIER_LIVENESS_KEEP_CAP)
+            )
+        if exit_count > self.CARRIER_EXIT_KEEP_CAP:
+            found.append(
+                "carrier-exit notes keep-cap exceeded: %d entries with "
+                "the %s prefix, cap %d (state-file.md: retention keeps at "
+                "most the newest %d, prefix-scoped; unrelated notes[] "
+                "entries are never touched)"
+                % (exit_count, CARRIER_EXIT_PREFIX,
+                   self.CARRIER_EXIT_KEEP_CAP, self.CARRIER_EXIT_KEEP_CAP)
+            )
+        if retry_arm_count > self.CARRIER_RETRY_ARM_KEEP_CAP:
+            found.append(
+                "carrier-retry-arm notes keep-cap exceeded: %d entries with "
+                "the %s prefix, cap %d (state-file.md: retention keeps at "
+                "most the newest %d, prefix-scoped; unrelated notes[] "
+                "entries are never touched)"
+                % (retry_arm_count, CARRIER_RETRY_ARM_PREFIX,
+                   self.CARRIER_RETRY_ARM_KEEP_CAP,
+                   self.CARRIER_RETRY_ARM_KEEP_CAP)
             )
         return found
 

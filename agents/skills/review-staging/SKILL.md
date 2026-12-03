@@ -7,7 +7,7 @@ description: >
 
 # Review Staging (Gold Source)
 
-A review record is one plain Markdown file. No script validates it. No sidecar, digest, seal, receipt, or ledger accompanies it. The reader of a record is a person or the next review round.
+A review record is one plain Markdown file. No script validates the record file itself (the ad-hoc landing checker audits landing messages against the receipts that cite records, never the record bytes). A record that documents reviewed bytes for a receipt-bearing landing carries exactly one canonical digest line, `Source digest: <sha256>` - the sha256 of the exact reviewed bytes, for example the diff a landing receipt cites, recomputable from the record's stated base and tree; no sidecar, seal, or ledger accompanies the record. The reader of a record is a person or the next review round.
 
 ## Documentation paths
 

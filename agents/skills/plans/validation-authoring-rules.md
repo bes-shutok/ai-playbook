@@ -300,6 +300,14 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     Exit 0 with `OUTCOME: pass` means the plan has a task heading and is not under `rejected/`.
     Exit 1 blocks round 1. Exit 3 is a tool error, so fix the invocation and re-run.
     Record in the plan's Validation preamble each pinned command's outcome and the pre-round outcome.
+    A pinned read-only reporter is a check that prints findings and mutates nothing, such as the sentence-length check.
+    Such a reporter can exit 1 on pre-existing findings outside the bytes this plan's tasks edit.
+    That exit indicts the repository baseline, not the edit, so it does not block round 1 by itself.
+    Run the reporter once over the branch-point bytes and once over the edited bytes at authoring.
+    Record the outcome and the disposition in the Validation preamble.
+    The disposition names the branch-point exit 1 as baseline, the post-edit expectation, and the reconciliation with any upstream pass demand.
+    The alternative disposition extends the task so the whole-file gate genuinely passes.
+    The mechanical gates keep their blocking clause unchanged; only the read-only-reporter class takes this arm.
 
 30. **Derive mutation-probe failing sets empirically, not by prediction:**
     A task can prescribe a temporary mutation probe. The probe can come with an expected failing-test set.

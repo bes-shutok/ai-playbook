@@ -50,7 +50,7 @@ blocked ref is <blocked_on>, the bare ref name from the entry's blocked_on field
 5. Run the branch's own validation gate set (the branch's own tests, checks, and the
    repository's hygiene gates; a dependency branch has no plan-owned gate list, so the
    branch's own gate set and the unblock child's own final gates below are the gate set).
-6. Land the branch with `bash scripts/land_squash.sh land <blocked_on-branch> --test-cmd <the branch's own test command>`, run from the placement root, with the base branch checked out in the placement root first under the primary resolution. The script rebases onto the default branch, runs the tests outside the merge lock, and fast-forwards under the merge lock (one retry). A stopped landing takes the gate-refusal deferral path below and the branch is reported to the operator, never forced.
+6. Under the worktrees resolution, land the branch with `bash scripts/land_squash.sh land <blocked_on-branch> --test-cmd <the branch's own test command>`, run from the placement root. The script rebases onto the default branch, runs the tests outside the merge lock, and fast-forwards under the merge lock (one retry). A stopped landing takes the gate-refusal deferral path below and the branch is reported to the operator, never forced. Under the primary resolution no landing runs: the rebased, gate-verified blocked-on branch is reported for the operator's manual merge, and the ledger entry stays standing. The claim branch stays distinct from the blocked-on branch. The entry clears when the blocked-on branch merges to base, per the standing survey clear arm (`agents/skills/maintenance/state-file.md`, the parked_dependencies clear arms).
 7. On a verified landing, record the landing's squash commit sha as the entry's
    "landed_as" in its own targeted edit FIRST (the sha must be durably observable before
    any clear), then clear the ledger entry in a second targeted edit, and queue-prepend the
@@ -66,7 +66,7 @@ its own "children[]" entry outcome write using outcome "failed" with outcome_rea
 "deferred" plus the refused gate named in the same field, sets the entry's "deferred_until"
 to one cadence period out, and stands down, never landing without the gates. The deferral's
 entry update (deferred_until, refusal_count incremented, refused_tip set to the
-resolving-ref tip sha at the refusal) is the unblock child's own targeted entry edit.
+resolving-ref tip sha at the refusal) is the unblock child's own targeted entry edit, preserving recorded runtime_id and session_id unchanged.
 
 QUOTA-PAUSE RESUME-ARM DUTY: this lane's pause resume-arm duty is the authoring blueprint's QUOTA-PAUSE RESUME-ARM DUTY paragraph (agents/skills/maintenance/template-authoring.md), the definition's one home, applied by reference with nothing restated beyond the lane mapping stated here; the lane mapping: the arming actor and the reduced-toolset terminal follow that paragraph exactly, and this lane owns no boundary probe.
 
