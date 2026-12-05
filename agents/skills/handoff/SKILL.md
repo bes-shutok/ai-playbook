@@ -14,6 +14,8 @@ metadata:
 
 Write a handoff document summarising the current conversation so a fresh agent can continue the work.
 
+Start the document with the date and time you wrote it. Tell the next agent that every claim was true then but may have moved on: check any state (branches, PRs, issues) before acting on it.
+
 ## Output location
 
 1. When working in a repo with `.ai-playbook/facts.md`, read `{tmp_dir}` from the opening TOML block (`using-skills` Step 0) and save to `{tmp_dir}/handoff/<slug>-handoff.md`. Derive `<slug>` from the active branch, plan name, or date.

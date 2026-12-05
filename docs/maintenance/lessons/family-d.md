@@ -787,6 +787,8 @@ Seventh witness (2026-10-27, execution run landing): the backfill record's produ
 
 Eighth witness (2026-10-30, self-heal-before-unknown-remedy execution run, three arms in one closeout): the checkout-ownership anchor extends to the closeout machinery's own inputs. The boundary-mirror manifest lives in the PRIMARY checkout's session dir even when the mirror subcommand runs from the worktree (a worktree path refused `manifest not found`); the continuity probe's baseline captured in the worktree session dir is COPIED to the primary session dir, never recaptured there; and the code-family chain's `round_start_digest` is the canonical `reviewed_scope_bytes` from `scripts/corrections_record.py` (the diff with bookkeeping-prefix pathspec exclusions), whose sha256 differs from a raw `git diff <base>...<head> | shasum` - derive the digest through the corrections-record reader, never the raw pipe.
 
+Ninth witness (2026-12-05, authoring run, six-unit closeout): rule (3)'s mirror arm, where the owning checkout cannot own the read. The plan's review records sat in the run worktree's own reviews home, and a full `plan_readiness` certification run FROM that owning worktree still refused "no plan review round for slug" under the primary checkout's reviews path. The gate resolves `reviews_dir` from the plan checkout's `facts.md`, which a worktree checkout does not carry (the file is untracked), so the resolution falls back to the primary reviews home even when the worktree holds the records. Running from the primary refuses identically (the records are not transferred before certification), so this arm has no checkout that resolves it; the contract's own `--reviews-dir` flag is the sanctioned override: point it at the worktree's reviews home for in-worktree certification. The `--pre-round` probe needs no flag (it is review-record-independent by design). The refusal text names the primary path, which invites pre-certification record transfer as the remedy; the flag precedes any transfer.
+
 **See also:** #62 (re-derive a script's flag grammar at invocation); #60
 (a dispatch text's coverage claim is not evidence about the disk).
 
@@ -1991,14 +1993,23 @@ worker fallout.
 
 **Rule:** before restoring primary-checkout dirt to HEAD, resolve what the
 dirty path aliases and compare its bytes against the run worktree branch's
-version of the same path. A twin-sync path whose bytes equal the branch
-version is the run's own sanctioned sync: leave it standing through the
-run's worker phases and restore it only at the landing critical section,
-where the ff-only merge re-lands the same bytes and re-syncs the twin
-through the same path; verify both copies byte-equal after the landing.
-Bytes equal to HEAD instead of the branch, or dirt on a path that aliases
-nothing, keep the existing adjudication (byte-compare, restore, or stop for
-attribution).
+version of the same path. The surviving sanctioned write is the
+write-lands-outside case: a real-copy twin, or a link resolving outside the
+primary checkout and outside every other repository and run worktree, keeps
+the sanctioned sync write, and the write lands outside the primary checkout,
+so this dirt adjudication never arises for either class. On work authored
+after the twin sync real-path duty landed, an aliased equal-bytes write is
+not sanctioned: adjudicate it by the default below when it appears mid-run,
+and the landing's dirty-path refusal governs whatever is left standing. The
+pre-duty aliased case is adjudication history: for plans authored before
+the duty landed (2026-12-05), a twin-sync path whose bytes equaled the
+branch version was the run's own sanctioned sync, left standing through the
+run's worker phases and restored only at the landing critical section,
+where the ff-only merge re-landed the same bytes and re-synced the twin
+through the same path, both copies verified byte-equal after the landing.
+Bytes equal to HEAD instead of the branch, an aliased post-duty write, or
+dirt on a path that aliases nothing, keep the default adjudication
+(byte-compare, restore, or stop for attribution).
 
 **Why:** witnessed twice in one hour (playbook repo, 2026-11-25, an
 execute-plan run in a worktree): two sanctioned twin syncs (cp from the
@@ -2010,8 +2021,8 @@ misattribution briefly landed here as a worker-discipline lesson with an
 invented relative-path mechanism before the symlink was discovered and
 this rewrite replaced it. Third witness 2026-12-05: an interactive session
 outside execute-plan restored such a copy before it had read this rule;
-its fix row is
-`docs/history/backlog/2026-12-05-symlinked-twin-sync-task-writes-primary-checkout.md`.
+its fix row is the covering plan
+`docs/history/plans/completed/2026-12-05-symlinked-twin-sync-task-writes-primary-checkout.md`.
 Sibling: #52 (paths resolve where they say, not
 where the shell stands; the aliasing variant). Residual dependency: the
 rule names this repo's twin-sync and landing machinery, so it stays a

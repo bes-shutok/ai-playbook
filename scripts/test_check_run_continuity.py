@@ -27,7 +27,7 @@ MODULE = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = MODULE
 _spec.loader.exec_module(MODULE)
 
-CHECK_NAMES = ("linked", "registered", "branch", "facts", "reviews", "baseline")
+CHECK_NAMES = ("linked", "registered", "branch", "facts", "reviews")
 RECORDED_BRANCH = "run-branch"
 
 
@@ -62,8 +62,8 @@ def _add_worktree(primary: Path, path: Path, branch: str) -> Path:
     return path
 
 
-def _provision_inputs(repo: Path, manifest_dir: Path) -> Path:
-    """Transfer in the gitignored inputs: facts file, reviews dir, baseline."""
+def _provision_inputs(repo: Path) -> None:
+    """Transfer in the gitignored inputs: facts file and reviews dir."""
     (repo / ".ai-playbook").mkdir(parents=True, exist_ok=True)
     (repo / ".ai-playbook" / "facts.md").write_text(
         "```toml\n"
@@ -75,9 +75,6 @@ def _provision_inputs(repo: Path, manifest_dir: Path) -> Path:
     (repo / ".ai-playbook" / "reviews" / "r1.md").write_text(
         "review record\n", encoding="utf-8"
     )
-    manifest_dir.mkdir(parents=True, exist_ok=True)
-    (manifest_dir / "closeout-baseline.json").write_text("{}\n", encoding="utf-8")
-    return manifest_dir
 
 
 def _run_check(*args: str) -> tuple[int, str, str]:
@@ -113,23 +110,22 @@ def _assert_all_names_reported(out: str) -> None:
         assert line is not None, self_msg
 
 
-def _green_fixture(root: Path) -> tuple[Path, Path, Path]:
+def _green_fixture(root: Path) -> tuple[Path, Path]:
     """Primary + linked worktree on the recorded branch, inputs transferred in."""
     primary = _make_primary(root)
     wt = _add_worktree(primary, root / "wt", RECORDED_BRANCH)
-    manifest_dir = _provision_inputs(wt, root / "manifests")
-    return primary, wt, manifest_dir
+    _provision_inputs(wt)
+    return primary, wt
 
 
 class CheckRunContinuityTest(unittest.TestCase):
     def test_green_linked_worktree_passes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _primary, wt, manifest_dir = _green_fixture(root)
+            _primary, wt = _green_fixture(root)
             code, out, err = _run_check(
                 "--repo", str(wt),
                 "--branch", RECORDED_BRANCH,
-                "--manifest-dir", str(manifest_dir),
             )
             self.assertEqual(code, 0, f"stdout:\n{out}\nstderr:\n{err}")
             self.assertTrue(out.rstrip().endswith("OUTCOME: pass"), out)
@@ -145,11 +141,10 @@ class CheckRunContinuityTest(unittest.TestCase):
     def test_branch_mismatch_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _primary, wt, manifest_dir = _green_fixture(root)
+            _primary, wt = _green_fixture(root)
             code, out, err = _run_check(
                 "--repo", str(wt),
                 "--branch", "some-other-branch",
-                "--manifest-dir", str(manifest_dir),
             )
             self.assertEqual(code, 1, f"stdout:\n{out}\nstderr:\n{err}")
             self.assertTrue(out.rstrip().endswith("OUTCOME: fail"), out)
@@ -163,27 +158,23 @@ class CheckRunContinuityTest(unittest.TestCase):
         arms = (
             ("facts", "missing_facts"),
             ("reviews", "missing_reviews"),
-            ("baseline", "missing_baseline"),
         )
         for check_name, arm in arms:
             with self.subTest(arm=arm):
                 with tempfile.TemporaryDirectory() as tmp:
                     root = Path(tmp)
-                    _primary, wt, manifest_dir = _green_fixture(root)
+                    _primary, wt = _green_fixture(root)
                     reviews_arg = []
                     if arm == "missing_facts":
                         # The reviews path comes from --reviews so exactly the
                         # facts check fails (facts is the only lost input).
                         (wt / ".ai-playbook" / "facts.md").unlink()
                         reviews_arg = ["--reviews", str(wt / ".ai-playbook/reviews")]
-                    elif arm == "missing_reviews":
-                        shutil.rmtree(wt / ".ai-playbook" / "reviews")
                     else:
-                        (manifest_dir / "closeout-baseline.json").unlink()
+                        shutil.rmtree(wt / ".ai-playbook" / "reviews")
                     code, out, err = _run_check(
                         "--repo", str(wt),
                         "--branch", RECORDED_BRANCH,
-                        "--manifest-dir", str(manifest_dir),
                         *reviews_arg,
                     )
                     self.assertEqual(code, 1, f"arm {arm}: stdout:\n{out}\nstderr:\n{err}")
@@ -196,32 +187,41 @@ class CheckRunContinuityTest(unittest.TestCase):
                         f"arm {arm}: want {check_name} to fail, got: {failing[0]}",
                     )
 
-    def test_baseline_skip_sibling_passes(self):
+    def test_green_run_needs_no_extra_files_and_prints_five_lines(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _primary, wt, manifest_dir = _green_fixture(root)
-            (manifest_dir / "closeout-baseline.json").unlink()
-            (manifest_dir / "closeout-baseline-skip.json").write_text("{}\n", encoding="utf-8")
+            _primary, wt = _green_fixture(root)
+            self.assertFalse((wt / "docs" / "tmp").exists())
+            code, out, err = _run_check("--repo", str(wt), "--branch", RECORDED_BRANCH)
+            self.assertEqual(code, 0, f"stdout:\n{out}\nstderr:\n{err}")
+            self.assertTrue(out.rstrip().endswith("OUTCOME: pass"), out)
+            names = [
+                line.split(":", 1)[0]
+                for line in out.splitlines()
+                if line.split(":", 1)[0] in CHECK_NAMES
+            ]
+            self.assertEqual(names, list(CHECK_NAMES), out)
+
+    def test_removed_option_is_a_tool_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _primary, wt = _green_fixture(root)
             code, out, err = _run_check(
                 "--repo", str(wt),
                 "--branch", RECORDED_BRANCH,
-                "--manifest-dir", str(manifest_dir),
+                "--manifest" + "-dir", str(root),
             )
-            self.assertEqual(code, 0, f"stdout:\n{out}\nstderr:\n{err}")
-            self.assertTrue(out.rstrip().endswith("OUTCOME: pass"), out)
-            baseline_line = _check_line(out, "baseline")
-            self.assertIsNotNone(baseline_line)
-            self.assertTrue(baseline_line.startswith("baseline: pass"), baseline_line)
+            self.assertEqual(code, 3, f"stdout:\n{out}\nstderr:\n{err}")
+            self.assertIn("OUTCOME: tool_error", out + err)
 
     def test_non_linked_repo_fails_linked_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             primary = _make_primary(root)
-            manifest_dir = _provision_inputs(primary, root / "manifests")
+            _provision_inputs(primary)
             code, out, err = _run_check(
                 "--repo", str(primary),
                 "--branch", "main",
-                "--manifest-dir", str(manifest_dir),
             )
             self.assertEqual(code, 1, f"stdout:\n{out}\nstderr:\n{err}")
             self.assertTrue(out.rstrip().endswith("OUTCOME: fail"), out)
@@ -237,12 +237,11 @@ class CheckRunContinuityTest(unittest.TestCase):
             primary = _make_primary(root)
             clone = root / "clone"
             _git(root, "clone", "-q", str(primary), str(clone))
-            manifest_dir = _provision_inputs(clone, root / "manifests")
+            _provision_inputs(clone)
             branch = _git(clone, "rev-parse", "--abbrev-ref", "HEAD").strip()
             code, out, err = _run_check(
                 "--repo", str(clone),
                 "--branch", branch,
-                "--manifest-dir", str(manifest_dir),
             )
             self.assertEqual(code, 1, f"stdout:\n{out}\nstderr:\n{err}")
             self.assertTrue(out.rstrip().endswith("OUTCOME: fail"), out)
@@ -258,7 +257,7 @@ class CheckRunContinuityTest(unittest.TestCase):
             root = Path(tmp)
             primary = _make_primary(root)
             wt = _add_worktree(primary, root / "wt", RECORDED_BRANCH)
-            manifest_dir = _provision_inputs(wt, root / "manifests")
+            _provision_inputs(wt)
             gitfile = wt / ".git"
             self.assertTrue(gitfile.is_file(), "fixture: the worktree gitfile must remain")
             gitdir_target = ""
@@ -272,7 +271,6 @@ class CheckRunContinuityTest(unittest.TestCase):
             code, out, err = _run_check(
                 "--repo", str(wt),
                 "--branch", RECORDED_BRANCH,
-                "--manifest-dir", str(manifest_dir),
             )
             self.assertEqual(code, 2, f"stdout:\n{out}\nstderr:\n{err}")
             self.assertTrue(out.rstrip().endswith("OUTCOME: indeterminate"), out)
@@ -316,11 +314,10 @@ class CheckRunContinuityTest(unittest.TestCase):
     def test_primary_placement_skips_worktree_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _primary, wt, manifest_dir = _green_fixture(root)
+            _primary, wt = _green_fixture(root)
             args = [
                 "--repo", str(wt),
                 "--branch", RECORDED_BRANCH,
-                "--manifest-dir", str(manifest_dir),
                 "--skip-worktree-checks",
             ]
             code, out, err = _run_check(*args)
@@ -330,20 +327,27 @@ class CheckRunContinuityTest(unittest.TestCase):
                 line = _check_line(out, name)
                 self.assertIsNotNone(line)
                 self.assertEqual(line, f"{name}: skipped")
-            for name in ("facts", "reviews", "baseline"):
+            for name in ("facts", "reviews"):
                 line = _check_line(out, name)
                 self.assertIsNotNone(line)
                 self.assertTrue(line.startswith(f"{name}: pass "), line)
-            # The input and baseline checks stay enforced under the flag.
-            (manifest_dir / "closeout-baseline.json").unlink()
-            code2, out2, err2 = _run_check(*args)
-            self.assertEqual(code2, 1, f"stdout:\n{out2}\nstderr:\n{err2}")
-            self.assertTrue(out2.rstrip().endswith("OUTCOME: fail"), out2)
-            baseline_line = _check_line(out2, "baseline")
-            self.assertIsNotNone(baseline_line)
-            self.assertTrue(baseline_line.startswith("baseline: fail"), baseline_line)
-            for name in ("linked", "registered", "branch"):
-                self.assertEqual(_check_line(out2, name), f"{name}: skipped")
+            # The input checks stay enforced under the flag.
+            for name, victim in (
+                ("facts", wt / ".ai-playbook" / "facts.md"),
+                ("reviews", wt / ".ai-playbook" / "reviews"),
+            ):
+                if victim.is_dir():
+                    shutil.rmtree(victim)
+                else:
+                    victim.unlink()
+                code2, out2, err2 = _run_check(*args)
+                self.assertEqual(code2, 1, f"stdout:\n{out2}\nstderr:\n{err2}")
+                self.assertTrue(out2.rstrip().endswith("OUTCOME: fail"), out2)
+                line = _check_line(out2, name)
+                self.assertIsNotNone(line)
+                self.assertTrue(line.startswith(f"{name}: fail"), line)
+                for wname in ("linked", "registered", "branch"):
+                    self.assertEqual(_check_line(out2, wname), f"{wname}: skipped")
 
 
 if __name__ == "__main__":

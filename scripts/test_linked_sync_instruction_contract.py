@@ -2,10 +2,19 @@
 
 Durable witnesses for the four approved question fixes (plan
 docs/history/plans/completed/ archive of 2026-11-28-four-approved-question-fixes):
-the Task 3 sanctioned linked-copy adjudication clauses, the Task 4 Seen-pointer
-centralization, and the Task 1 failed-run transfer-verified removal sentence.
-Each pin quotes operative bytes; a dropped clause fails here, not only at the
-next adjudication.
+the Task 4 Seen-pointer centralization and the Task 1 failed-run
+transfer-verified removal sentence. Task 2 of the twin-sync plan
+docs/history/plans/completed/ archive of 2026-12-05-symlinked-twin-sync-task-writes-primary-checkout
+retired the sanctioned linked-copy dirt classification from worktree-first.md
+and implementation-loop.md, so the linked-sync pins now witness the
+post-retirement contract: the retired classification clauses stay absent from
+both linked files while the kept rules stay present (the helper's dirty-path
+refusal at landing, the status check rooted in the placement root's worktree,
+the record-mirror `cmp` verification). Each pin quotes operative bytes; a
+reintroduced retired clause fails here and a dropped kept clause fails here,
+not only at the next adjudication. Task 1 of the twin-sync plan landed the
+twin-sync real-path duty in agents/skills/plans/task-design.md; its pin
+witnesses the prevention, so a dropped or watered duty sentence fails here too.
 """
 from __future__ import annotations
 
@@ -21,6 +30,7 @@ ROOT_CAUSE = REPO_ROOT / "agents" / "skills" / "root-cause" / "SKILL.md"
 INVESTIGATE = REPO_ROOT / "agents" / "skills" / "investigate" / "SKILL.md"
 RECEIVING_REVIEW = REPO_ROOT / "agents" / "skills" / "receiving-review" / "SKILL.md"
 REVIEW_PLAN = REPO_ROOT / "agents" / "skills" / "review-plan" / "SKILL.md"
+TASK_DESIGN = REPO_ROOT / "agents" / "skills" / "plans" / "task-design.md"
 
 
 class LinkedSyncInstructionContractTest(unittest.TestCase):
@@ -28,29 +38,78 @@ class LinkedSyncInstructionContractTest(unittest.TestCase):
         self.assertTrue(path.is_file(), f"missing instruction file: {path}")
         return path.read_text(encoding="utf-8")
 
-    def test_worktree_first_names_the_sanctioned_sync_at_landing(self):
+    def test_worktree_first_retires_the_sanctioned_sync_classification(self):
         text = self.read(WORKTREE_FIRST)
-        self.assertIn("is the run's attributed copy, not foreign dirt", text)
-        self.assertIn("resolves to that exact primary path", text)
-        self.assertIn("full bytes equal the run branch's version of the same path", text)
-        self.assertIn("sanctioned in-flight sync preserved through the worker phases", text)
+        self.assertNotIn("attributed copy", text)
+        self.assertNotIn("sanctioned in-flight sync", text)
+        self.assertNotIn("resolves to that exact primary path", text)
+        self.assertNotIn("full bytes equal the run branch's version of the same path", text)
+        # Cross-file-leakage canary, not a retirement witness: this variant's
+        # retired home was implementation-loop.md; a hit here is engineered
+        # or leaked text.
+        self.assertNotIn(
+            "full bytes equal the current run branch's version of the same path", text)
+        self.assertNotIn("in-lock reconciliation", text)
+        # Span-opening pin: a partial reintroduction that reuses the retired
+        # clause's opening without its exact mid-clause substrings still fails.
+        self.assertNotIn("A dirty primary path reached through a linked location", text)
+        # worktree-first's retired span ended with the same fallthrough
+        # opening the implementation-loop test pins; guard it here too.
+        self.assertNotIn("Bytes that differ, an unrelated path, or an unresolved link", text)
+        # Reintroduction-only canary, not a retirement witness: this sentence
+        # never existed in worktree-first.md (its retired home was
+        # implementation-loop.md); a hit here is cross-file leakage.
+        self.assertNotIn("Preserve it through the worker phases.", text)
 
-    def test_worktree_first_preserves_the_dirty_path_refusal(self):
+    def test_worktree_first_preserves_the_dirty_path_refusal_after_retirement(self):
         text = self.read(WORKTREE_FIRST)
         self.assertIn("The helper's dirty-path refusal still stands at landing.", text)
-        self.assertIn("re-verifies both conditions, restores only the attributed path", text)
-        self.assertIn("verifies the restored copy against the landed bytes afterward", text)
-        self.assertIn("the run reports the hold and preserves the copy", text)
-        self.assertIn("keep the existing foreign-dirt adjudication", text)
+        self.assertNotIn("re-verifies both conditions, restores only the attributed path", text)
+        self.assertNotIn("verifies the restored copy against the landed bytes afterward", text)
+        self.assertNotIn("the run reports the hold and preserves the copy", text)
+        self.assertNotIn("foreign-dirt adjudication", text)
 
-    def test_implementation_loop_names_the_same_case_at_the_boundary(self):
+    def test_implementation_loop_retires_the_classification_at_the_boundary(self):
         text = self.read(IMPLEMENTATION_LOOP)
-        self.assertIn("is the run's attributed copy, not foreign dirt", text)
-        self.assertIn("resolves to that exact primary path", text)
-        self.assertIn("full bytes equal the current run branch's version of the same path", text)
-        self.assertIn("Preserve it through the worker phases.", text)
+        self.assertNotIn("attributed copy", text)
+        self.assertNotIn("resolves to that exact primary path", text)
+        # Cross-file-leakage canary, not a retirement witness: this variant's
+        # retired home was worktree-first.md; a hit here is engineered or
+        # leaked text.
+        self.assertNotIn("full bytes equal the run branch's version of the same path", text)
+        # Retirement witness: this variant's retired home is this file's own
+        # retired span (implementation-loop.md).
+        self.assertNotIn(
+            "full bytes equal the current run branch's version of the same path", text)
+        self.assertNotIn("Bytes that differ, an unrelated path, or an unresolved link", text)
+        # Span-opening pin: a partial reintroduction that reuses the retired
+        # clause's opening without its exact mid-clause substrings still fails.
+        self.assertNotIn("tracked primary change already observed", text)
+        self.assertNotIn("Preserve it through the worker phases.", text)
+        self.assertNotIn("foreign-dirt adjudication", text)
         self.assertIn("The task's own status check stays rooted in the placement root's worktree.", text)
-        self.assertIn("keep the existing foreign-dirt adjudication", text)
+        self.assertIn("verify each pair with `cmp`", text)
+
+    def test_task_design_carries_the_twin_sync_real_path_duty(self):
+        text = self.read(TASK_DESIGN)
+        self.assertIn(
+            "resolves the runtime twin's real path (the twin is the "
+            "out-of-repo skill copy the agent loads at run time) before it "
+            "prescribes or performs the write", text)
+        self.assertIn(
+            "the task writes nothing before the landing, the landing carries "
+            "the bytes", text)
+        self.assertIn("verifies the twin with `cmp` after the landing", text)
+        self.assertIn(
+            "a real-copy twin, or a link resolving outside the primary "
+            "checkout and outside every other repository and run worktree, "
+            "keeps the sanctioned sync write", text)
+        self.assertIn("a broken link performs no write and reports the unresolvable target", text)
+        self.assertIn(
+            "a link resolving, or a real copy located, outside the primary "
+            "checkout but inside another repository or a run worktree is not "
+            "sanctioned", text)
+        self.assertIn("the task writes nothing and reports the unsanctioned target", text)
 
     def test_done_skill_conditions_failed_run_removal_on_verified_transfer(self):
         done = self.read(DONE_SKILL)

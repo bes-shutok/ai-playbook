@@ -9,7 +9,7 @@ state_file = ".ai-playbook/friction-audit/retriage-state.json"
 
 You are running the `recurring task deferred-retriage lane` in the repository at <REPO_ROOT> (the resolved repository root; this body runs verbatim in a fresh session with only that root). The registry consult in the maintenance skill owns this task's due-read and dispatch; this file is the procedure of record.
 
-Run `python3 scripts/backlog_list.py` and re-check the item files under `docs/history/backlog/` whose `worth` is `later` or whose `where` anchor is reported stale. For each one:
+Run `scripts/py_guard.sh python3 scripts/backlog_list.py` and re-check the item files under `docs/history/backlog/` whose `worth` is `later` or whose `where` anchor is reported stale. For each one:
 
 - `later`: test the unknown named in `reason`. When the unknown is settled, change `worth` to `yes` or `no` and update `reason`.
 - `no`, and any item whose problem no longer exists in the repository: delete the file.

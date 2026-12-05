@@ -90,7 +90,6 @@ python3 "$BUDGET_PROBE" --minutes-before <N> --max-percent <P> [--runtime <id>] 
 - The `--write-flag` argument makes `write_flag_if_paused` arm the guard flag on a pause decision.
   The flag lives at `~/.ai-playbook/runtime/budget-guard.flag`.
   The registered backstop hook then has something to enforce.
-  The weekly `secondary` binding still writes no flag and schedules nothing.
 - On `pause_decision: continue`, continue.
   This skill runs no standing resume watcher.
 - On `pause`, run the pause protocol:
@@ -101,11 +100,10 @@ python3 "$BUDGET_PROBE" --minutes-before <N> --max-percent <P> [--runtime <id>] 
      When the binding window is the weekly `secondary`, write no flag.
      Still append the record of step 3.
      Schedule nothing, and report for user decision instead.
-  3. Append a `budget_pause` record to `{tmp_dir}/plan-requirements-<slug>.md` before the scheduling step.
-     The record holds the runtime, the reset epoch and ISO time, and the thresholds used.
-     The thresholds include the protocol margin.
-     It also holds the next step that would have run, and resume_scheduled: no.
-     The record exists before the carrier, so an interruption leaves the resume path its input.
+  3. Append a `budget_pause` record to `{tmp_dir}/plan-requirements-<slug>.md` before the scheduling step, so an interruption leaves the resume path its input.
+     The record holds the runtime, the reset epoch and ISO time, the thresholds used (margin included), the next step that would have run, and resume_scheduled: no.
+     paused_at: <UTC ISO timestamp> (the pause-recorded instant, never the reset time).
+     binding: primary|secondary (the window the pause answered).
   4. On a host whose agent runtime supports one-shot scheduled automations, create one resume automation at the reset time.
      Round the reset time up to the whole minute, then add one.
      A resume automation is a prompt that resumes this plan.

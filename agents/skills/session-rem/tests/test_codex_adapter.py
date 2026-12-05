@@ -355,7 +355,7 @@ class CodexFixtureCase(unittest.TestCase):
         return argv
 
     def digest_text(self):
-        day = self.tmp / "out" / "session-rem" / "2026-11-25"
+        day = self.tmp / "out" / "session-rem" / "2026-11-25T180000Z"
         return (day / "digest.md").read_text(encoding="utf-8")
 
 
@@ -538,6 +538,93 @@ class ExtractionTests(CodexFixtureCase):
         builder.write(self, "nocode")
         records, _, _, _, _ = self.read()
         self.assertEqual(records[0].tool_failures, ["fixture command bad: failed"])
+
+    def test_command_list_keeps_session_evidence_and_size_count(self):
+        stamp = iso(INSIDE)
+        builder = RolloutBuilder("sess-command-list")
+        builder.user_message(stamp, "fixture ask")
+        builder.command(stamp, ["display", "two words", ""], 3, "failed")
+        builder.command(stamp, "  legacy command  ", 2, "failed")
+        builder.command(stamp, ["x" * sd.RECORD_CEILING_BYTES], 4, "failed")
+        builder.write(self, "command-list")
+
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped, oversize, not_readable),
+                         (1, 0, 0, 1, 0))
+        record = records[0]
+        self.assertEqual(record.asks, ["fixture ask"])
+        self.assertEqual(record.head_text, ["fixture ask"])
+        self.assertEqual(record.commands, ["display 'two words' ''", "  legacy command  "])
+        self.assertEqual(record.tool_failures,
+                         ["display 'two words' '': exit 3", "  legacy command  : exit 2"])
+
+    def test_multiline_list_commands_render_as_one_line_in_both_sections(self):
+        stamp = iso(INSIDE)
+        commands = [["display", "first\nsecond"], ["display", "first\rsecond"]]
+        builder = RolloutBuilder("sess-multiline")
+        for args in commands:
+            builder.command(stamp, args, 3, "failed")
+        builder.write(self, "multiline")
+
+        records, _, _, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual([json.loads(command) for command in record.commands], commands)
+        card = "\n".join(sd.render_card(record)).splitlines()
+        for command in record.commands:
+            self.assertIn(f"- {command}", card)
+            self.assertIn(f"- {command}: exit 3", card)
+
+    def test_command_list_with_a_lone_surrogate_renders_as_utf8(self):
+        args = ["display", "synthetic \ud800"]
+        RolloutBuilder("sess-surrogate").command(iso(INSIDE), args, 3, "failed").write(self, "surrogate")
+
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        digest = sd.render_digest_md("2026-11-25", *WINDOW_TEXT, [outcome]).encode("utf-8")
+        records = sd.render_records_jsonl([outcome]).encode("utf-8")
+        display, = json.loads(records)["commands"]
+        self.assertIn(display.encode("utf-8"), digest)
+        self.assertEqual(json.loads(display), args)
+
+    def test_malformed_list_exit_status_renders_generic_failure(self):
+        stamp = iso(INSIDE)
+        builder = RolloutBuilder("sess-malformed-exit")
+        for code in ("unknown", "first\nsecond", "\ud800", None):
+            builder.command(stamp, ["display"], code, "failed")
+        builder.write(self, "malformed-exit")
+
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        failures = ["display: failed"] * 4
+        self.assertEqual(outcome.records[0].tool_failures, failures)
+        digest = sd.render_digest_md("2026-11-25", *WINDOW_TEXT, [outcome]).encode("utf-8")
+        self.assertEqual(digest.splitlines().count(b"- display: failed"), 4)
+        saved = sd.render_records_jsonl([outcome]).encode("utf-8")
+        self.assertEqual(json.loads(saved)["tool_failures"], failures)
+        self.assertIn(b"- Codex command: failed x4 (sessions: sess-malformed-exit)", digest)
+
+    def test_friction_summary_counts_failures_without_command_text(self):
+        stamp = iso(INSIDE)
+        builder = RolloutBuilder("sess-summary")
+        builder.command(stamp, "display /fixture/input: detail", -3, "failed")
+        builder.command(stamp, ["display", "/fixture/input: detail"], -3, "failed")
+        builder.command(stamp, ["display", "/fixture/input: detail"], None, "failed")
+        builder.command(stamp, "display /fixture/input: detail", "diagnostic: exit 7", "failed")
+        builder.write(self, "summary")
+
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        digest = sd.render_digest_md("2026-11-25", *WINDOW_TEXT, [outcome])
+        summary, details = digest.split("### codex sess-summary", 1)
+        self.assertIn("- Codex command: exit -3 x2 (sessions: sess-summary)", summary)
+        self.assertIn("- Codex command: failed x2 (sessions: sess-summary)", summary)
+        self.assertNotIn("exit 7", summary)
+        self.assertNotIn("/fixture/input", summary)
+        self.assertIn("display /fixture/input: detail: exit -3", details)
+        self.assertIn("display '/fixture/input: detail': exit -3", details)
+        self.assertIn("display /fixture/input: detail: exit diagnostic: exit 7", details)
+        saved = json.loads(sd.render_records_jsonl([outcome]))
+        self.assertEqual(tuple(saved), sd.RECORD_KEYS)
+        self.assertEqual(sd.friction_signals([sd.SessionRecord(**saved)]),
+                         [("Codex command", "failed", 4, ["sess-summary"])])
 
 
 class CapsBoundaryTests(CodexFixtureCase):
@@ -811,7 +898,7 @@ class FailOpenTests(CodexFixtureCase):
         self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
 
     def test_command_execution_without_a_command_skips_the_session(self):
-        # A CommandExecution item carrying no command string is an
+        # A CommandExecution item carrying no command is an
         # unrecognized shape: one skipped session, never a crash.
         builder = RolloutBuilder("sess-nocmd")
         builder.lines.append({"timestamp": iso(INSIDE), "type": "event_msg",
@@ -823,6 +910,14 @@ class FailOpenTests(CodexFixtureCase):
         self.assertEqual(skipped, 1)
         outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
         self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
+
+    def test_malformed_commands_skip_their_sessions(self):
+        for index, command in enumerate(("", [], ["display", 2], {"command": "display"})):
+            name = f"malformed-command-{index}"
+            RolloutBuilder(name).command(iso(INSIDE), command, 0, "completed").write(self, name)
+        records, child_runs, skipped, oversize, not_readable = self.read()
+        self.assertEqual((len(records), child_runs, skipped, oversize, not_readable),
+                         (0, 0, 4, 0, 0))
 
     def test_empty_rollout_file_skips_the_session(self):
         # A rollout file with no records at all has no session_meta: one
@@ -864,7 +959,7 @@ class BoundedRetentionWitnessTests(CodexFixtureCase):
         self.assertLess(traced_peak, GIANT_PEAK_BOUND)
         self.assertIn("codex: 1 sessions listed", self.digest_text())
         records = [json.loads(line) for line in (
-            self.tmp / "out" / "session-rem" / "2026-11-25" / "records.jsonl"
+            self.tmp / "out" / "session-rem" / "2026-11-25T180000Z" / "records.jsonl"
         ).read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(records), 1)
         record = records[0]

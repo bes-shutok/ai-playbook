@@ -4443,32 +4443,101 @@ def test_r8_case1_refusal_parks_marker_then_turn_two_discovers_and_discharges(
     assert mfo.unresolved_permit_for_target(state["children"], TARGET_A) is None
 
     # turn two: the parked marker is discovered without relying on
-    # pending_dispatch, passes admission, and discharges exactly that retry
+    # pending_dispatch, passes admission, and discharges exactly that retry;
+    # the matching park stays set through the claimant run
     payload_copy = tmp_path / "docs" / "tmp" / "retry-origin-pair.md"
     payload_copy.parent.mkdir(parents=True, exist_ok=True)
     payload_copy.write_text("origin-keyed retry payload", encoding="utf-8")
+    state2 = json.loads(state_path.read_text(encoding="utf-8"))
+    state2["pending_dispatch"] = park_entry(TARGET_A)
+    state_path.write_text(json.dumps(state2, indent=2), encoding="utf-8")
     claimed = mfo.claim_parked_retry_discharge(
         state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
         target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
     assert claimed["status"] == "claimed"
     state3 = json.loads(state_path.read_text(encoding="utf-8"))
-    # the unrelated park and its payload remain byte-for-byte unchanged
-    assert state3["pending_dispatch"] == park_entry(TARGET_B)
+    # the matching park stays byte-for-byte through the claim; the
+    # unrelated payload survives untouched
+    assert state3["pending_dispatch"] == park_entry(TARGET_A)
     assert unrelated_payload.read_bytes() == unrelated_bytes
-    # the marker is armed with null carrier, schedule, and payload path
+    # the marker is armed with null carrier and schedule, keeping the
+    # recorded payload path; the paired copy survives the claim
     armed = [n["note"] for n in state3["notes"]
              if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)][0]
     parsed = mfo.parse_retry_marker(armed)
     assert parsed["disposition"] == "armed"
     assert parsed["carrier"] is None
     assert parsed["carrier_scheduled_at"] is None
-    assert parsed["payload_path"] is None
-    # the in-session child entry is recorded and the paired copy consumed
+    assert parsed["payload_path"] == "docs/tmp/retry-origin-pair.md"
+    # the in-session child entry is recorded, the paired copy retained, and
+    # the claimant row carries the intent join key
     in_session = [entry for entry in state3["children"]
                   if "(in-session)" in (entry.get("target") or "")]
     assert len(in_session) == 1
     assert in_session[0]["target"].startswith(TARGET_A)
+    lineage = mfo.lineage_tokens(in_session[0].get("note"))
+    assert lineage["state"] == "ok"
+    assert lineage["fire_lineage"] == "retry"
+    assert lineage["retry_origin"] == (ORIGIN_AUTO, FIRE_MS)
+    assert payload_copy.exists()
+    # completion-time finalization: clear only the matching park, null the
+    # payload path, remove the paired copy only after the edit survives
+    finalized = mfo.finalize_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, target=TARGET_A,
+        payload_root=str(tmp_path))
+    assert finalized["status"] == "finalized"
+    assert finalized["park_cleared"] is True
+    state4 = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state4["pending_dispatch"] is None
+    armed2 = [n["note"] for n in state4["notes"]
+              if n["note"].startswith(mfo.CARRIER_RETRY_ARM_PREFIX)][0]
+    parsed2 = mfo.parse_retry_marker(armed2)
+    assert parsed2["disposition"] == "armed"
+    assert parsed2["payload_path"] is None
     assert not payload_copy.exists()
+    # an unrelated park would have survived: a finalize naming a foreign
+    # target clears nothing
+    state4["pending_dispatch"] = park_entry(TARGET_B)
+    state_path.write_text(json.dumps(state4, indent=2), encoding="utf-8")
+    kept = mfo.finalize_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, target=TARGET_A,
+        payload_root=str(tmp_path))
+    assert kept["status"] == "finalized"
+    assert kept["park_cleared"] is False
+    state5 = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state5["pending_dispatch"] == park_entry(TARGET_B)
+
+
+def test_r8_case4_claimant_row_survives_trim_under_unresolved_marker(
+        tmp_path):
+    """A claimant row carrying an unresolved intent's retry_origin lineage
+    key is preserved by the trim when the caller passes the unresolved
+    marker keys, and stays releasable without them (added 2026-12-05, the
+    retry-claim-execution-recovery plan's trim-protection witness)."""
+    claimant = {
+        "automation_id": None, "kind": "execute",
+        "target": TARGET_A + " (in-session)", "created_at": NOW_ISO,
+        "requested_at": None, "fire_at": None, "quota_status": "ok",
+        "outcome": "failed", "outcome_checked_at": NOW_ISO,
+        "progress_mark": None, "resume_count": 0, "outcome_reason": None,
+        "dispatch_plan_sha": None, "quota_signal": None,
+        "note": "fire_lineage=retry|retry_origin=%s@%s"
+                % (ORIGIN_AUTO, FIRE_MS),
+        "worktree": None, "runtime_id": RUNTIME_LOCAL, "session_id": "s1",
+    }
+    fillers = [child_row("filler-%d" % i,
+                         note=permit_note(phase="before-create"))
+               for i in range(19)]
+    children = fillers + [dict(claimant)]
+    keys = {(ORIGIN_AUTO, FIRE_MS)}
+    victims, complete = mfo._plan_children_trim(
+        children, cap=20, now_ms=mfo._parse_ts_ms(NOW_ISO),
+        lineage_keys=keys)
+    assert not complete
+    victims_bare, complete_bare = mfo._plan_children_trim(
+        children, cap=20, now_ms=mfo._parse_ts_ms(NOW_ISO))
+    assert complete_bare
+    assert victims_bare == [19]
 
 
 def test_r8_case2_owner_status_exact_echo_transfers_mismatched_echo_holds(
@@ -5721,6 +5790,75 @@ def test_discharge_requires_intact_payload_pair(tmp_path):
         target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
     assert result["status"] == mfo.UNKNOWN
     assert result["reason"] == "payload-pair-missing"
+
+
+def _discharge_legs(state_path, tmp_path):
+    claim = mfo.claim_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    finalize = mfo.finalize_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, target=TARGET_A,
+        payload_root=str(tmp_path))
+    return claim, finalize
+
+
+def test_discharge_legs_keep_distinct_marker_absent_reasons(tmp_path):
+    claim, finalize = _discharge_legs(sched_state(tmp_path), tmp_path)
+    assert claim["status"] == finalize["status"] == mfo.UNKNOWN
+    assert claim["reason"] == "parked-marker-absent"
+    assert finalize["reason"] == "retry-marker-absent"
+
+
+def test_discharge_legs_refuse_duplicate_markers(tmp_path):
+    notes = [{"at": NOW_ISO, "note": marker_note(
+        disposition="parked", payload_path="pair-a.md")} for _ in range(2)]
+    claim, finalize = _discharge_legs(sched_state(tmp_path, notes=notes),
+                                      tmp_path)
+    assert claim["status"] == finalize["status"] == mfo.UNKNOWN
+    assert claim["reason"] == finalize["reason"] == "duplicate-retry-marker"
+
+
+@pytest.mark.parametrize("shape", ["absolute", "parent-relative"])
+def test_discharge_contains_payload_token_to_payload_root(tmp_path, shape):
+    root = tmp_path / "root"
+    root.mkdir()
+    outside_dir = tmp_path / "root-sibling"
+    outside_dir.mkdir()
+    outside = outside_dir / "outside.md"
+    outside.write_text("outside bytes", encoding="utf-8")
+    token = (str(outside) if shape == "absolute"
+             else "../root-sibling/outside.md")
+    parked = sched_state(tmp_path, notes=[{"at": NOW_ISO, "note": marker_note(
+        disposition="parked", payload_path=token)}])
+    result = mfo.claim_parked_retry_discharge(
+        parked, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(root))
+    assert result["status"] == mfo.UNKNOWN
+    assert result["reason"] == "payload-pair-missing"
+    armed = sched_state(tmp_path, name="armed-state.json", notes=[
+        {"at": NOW_ISO, "note": marker_note(
+            disposition="armed", payload_path=token)}])
+    finalized = mfo.finalize_parked_retry_discharge(
+        armed, ORIGIN_AUTO, FIRE_MS, target=TARGET_A,
+        payload_root=str(root))
+    assert finalized["status"] == "finalized"
+    assert outside.read_bytes() == b"outside bytes"
+    # positive control: a nested in-root token is claimed and removed
+    (root / "sub").mkdir()
+    inside = root / "sub" / "pair.md"
+    inside.write_text("inside", encoding="utf-8")
+    nested = sched_state(tmp_path, name="nested-state.json", notes=[
+        {"at": NOW_ISO, "note": marker_note(
+            disposition="parked", payload_path="sub/pair.md")}])
+    claimed = mfo.claim_parked_retry_discharge(
+        nested, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+        target=TARGET_A, now_iso=NOW_ISO, payload_root=str(root))
+    assert claimed["status"] == "claimed"
+    done = mfo.finalize_parked_retry_discharge(
+        nested, ORIGIN_AUTO, FIRE_MS, target=TARGET_A,
+        payload_root=str(root))
+    assert done["status"] == "finalized"
+    assert not inside.exists()
 
 
 # --- note grammars -----------------------------------------------------------

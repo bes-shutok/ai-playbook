@@ -60,6 +60,10 @@ def run_strand_liveness(payload: dict, repo_root: Path) -> dict:
     # ceiling to the fixture repo root so an ancestor repository of the
     # temp root can never satisfy the probe.
     child_env["GIT_CEILING_DIRECTORIES"] = str(repo_root)
+    # The attribution sink leg's second read base is the ambient TMPDIR:
+    # pin it to the fixture root so the probe can never discover a sink
+    # file in the invoking shell's temp directory.
+    child_env["TMPDIR"] = str(repo_root)
     completed = subprocess.run(
         [
             sys.executable,
@@ -227,6 +231,11 @@ def make_git_repo_with_exec_branches(repo_root: Path, branches: list[str]) -> No
     commit."""
     fixture_env = dict(HERMETIC_GIT_ENV)
     fixture_env["GIT_CEILING_DIRECTORIES"] = str(repo_root)
+    # Synthetic clock: date the init commit relative to the module's
+    # pinned NOW_EPOCH, so a suite run after a fixture instant still sees
+    # the same pre-stall commit age instead of the real wall clock.
+    fixture_env["GIT_AUTHOR_DATE"] = iso(NOW_EPOCH - 40 * 24 * 60 * 60)
+    fixture_env["GIT_COMMITTER_DATE"] = iso(NOW_EPOCH - 40 * 24 * 60 * 60)
     subprocess.run(
         ["git", "init", "-q", str(repo_root)],
         check=True, capture_output=True, env=fixture_env,
@@ -1019,6 +1028,7 @@ def _nested_fixture(tmp_path: Path, name: str) -> StrandFixture:
 
 
 STALL_S = NOW_EPOCH - 3 * 60 * 60  # a stall instant past the grace window
+RESET_S = NOW_EPOCH + 48 * 60 * 60  # a future quota-window reset instant
 
 
 def test_claim_branch_without_entry_enumerates_claim_level_candidate(tmp_path) -> None:
@@ -1226,4 +1236,161 @@ def test_claim_side_stranded_dispatch_shape_and_fresh_activity_live(tmp_path) ->
     row = verdict["strands"][0]
     assert row["verdict"] == "live"
     assert row["reason"] == "claim-activity-after-stall"
+    assert_report_only(verdict)
+
+
+def write_budget_pause_sink(fixture: StrandFixture, text: str) -> None:
+    """One budget_pause record in the boundary's sink file (the Budget
+    gate protocol's plan-requirements-<slug>.md at the injected repo
+    root, the attribution sink leg's first read base)."""
+    (fixture.repo_root / "plan-requirements-attributed-plan.md").write_text(
+        text, encoding="utf-8"
+    )
+
+
+def test_budget_pause_sink_prefers_paused_at_over_the_first_iso_stamp(tmp_path) -> None:
+    """A budget_pause record carrying paused_at dates the claim's stall at
+    the pause-recorded instant, never at the future reset time the record
+    lists first: the claim reads stranded at the paused_at epoch."""
+    fixture = _nested_fixture(tmp_path, "paused-at")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/attributed-plan-t1"])
+    write_budget_pause_sink(
+        fixture,
+        "budget_pause record for attributed-plan\n"
+        "runtime: codex\n"
+        f"reset_at: {iso(RESET_S)} (reset_epoch {int(RESET_S)})\n"
+        f"paused_at: {iso(STALL_S)}\n"
+        "binding: primary\n"
+        "resume_scheduled: no\n",
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["verdict"] == "stranded"
+    assert row["reason"] == "strand-resume-recovery"
+    assert row["dispatch_instant_epoch"] == STALL_S
+    assert "budget-pause-record" in row["detail"]
+    assert_report_only(verdict)
+
+
+def test_budget_pause_sink_legacy_record_without_paused_at_keeps_first_iso_reading(tmp_path) -> None:
+    """A legacy record without a paused_at line keeps today's first-ISO
+    reading unchanged: the reset ISO is the stall epoch and the claim
+    stays live inside the grace window until the reset passes."""
+    fixture = _nested_fixture(tmp_path, "legacy-fallback")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/attributed-plan-t1"])
+    write_budget_pause_sink(
+        fixture,
+        "budget_pause record for attributed-plan\n"
+        "runtime: codex\n"
+        f"reset_at: {iso(RESET_S)} (reset_epoch {int(RESET_S)})\n"
+        "resume_scheduled: no\n",
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["verdict"] == "live"
+    assert row["reason"] == "claim-stall-inside-grace-window"
+    assert row["dispatch_instant_epoch"] == RESET_S
+    assert_report_only(verdict)
+
+
+def test_budget_pause_sink_malformed_paused_at_fails_open_to_first_iso(tmp_path) -> None:
+    """A paused_at value that parses to nothing keeps the legacy first-ISO
+    reading: the record degrades to the reset ISO as the stall epoch."""
+    fixture = _nested_fixture(tmp_path, "paused-at-malformed")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/attributed-plan-t1"])
+    write_budget_pause_sink(
+        fixture,
+        "budget_pause record for attributed-plan\n"
+        f"reset_at: {iso(RESET_S)} (reset_epoch {int(RESET_S)})\n"
+        "paused_at: not-a-timestamp\n"
+        "resume_scheduled: no\n",
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    row = verdict["strands"][0]
+    assert row["verdict"] == "live"
+    assert row["dispatch_instant_epoch"] == RESET_S
+
+
+def test_budget_pause_sink_bulleted_paused_at_line_is_preferred(tmp_path) -> None:
+    """A Markdown-bulleted field line (the witnessed sink style) is
+    detected like a bare line: the paused instant dates the stall, never
+    the future reset epoch."""
+    fixture = _nested_fixture(tmp_path, "paused-at-bulleted")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/attributed-plan-t1"])
+    write_budget_pause_sink(
+        fixture,
+        "budget_pause record for attributed-plan\n"
+        "- runtime: codex\n"
+        f"- reset_at: {iso(RESET_S)} (reset_epoch {int(RESET_S)})\n"
+        f"- paused_at: {iso(STALL_S)}\n"
+        "- binding: primary\n"
+        "- resume_scheduled: no\n",
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    row = verdict["strands"][0]
+    assert row["verdict"] == "stranded"
+    assert row["dispatch_instant_epoch"] == STALL_S
+
+
+def test_budget_pause_sink_reads_the_first_paused_at_line_only(tmp_path) -> None:
+    """Several records in one sink: the first paused_at line is the stall,
+    even when a later record carries a different paused_at."""
+    fixture = _nested_fixture(tmp_path, "first-paused-at-wins")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/attributed-plan-t1"])
+    write_budget_pause_sink(
+        fixture,
+        "budget_pause record for attributed-plan\n"
+        f"paused_at: {iso(STALL_S)}\n"
+        f"reset_at: {iso(RESET_S)} (reset_epoch {int(RESET_S)})\n"
+        f"paused_at: {iso(RESET_S)}\n",
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    row = verdict["strands"][0]
+    assert row["verdict"] == "stranded"
+    assert row["dispatch_instant_epoch"] == STALL_S
+
+
+def test_budget_pause_sink_record_without_stamp_or_paused_at_reads_unattributed(tmp_path) -> None:
+    """A budget_pause record carrying neither paused_at nor any ISO stamp
+    attributes nothing: the claim keeps the report-only unattributed
+    reading."""
+    fixture = _nested_fixture(tmp_path, "no-stamp")
+    make_git_repo_with_exec_branches(fixture.repo_root, ["exec/attributed-plan-t1"])
+    write_budget_pause_sink(
+        fixture,
+        "budget_pause record for attributed-plan\n"
+        "runtime: codex\n"
+        "thresholds: margin 20, used 90\n"
+        "next step: schedule the resume automation\n"
+        "resume_scheduled: no\n",
+    )
+    fixture.write_state([])
+
+    verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+    assert verdict["status"] == "ok"
+    assert len(verdict["strands"]) == 1
+    row = verdict["strands"][0]
+    assert row["verdict"] == "unattributed"
+    assert "unattributed" in row["reason"]
+    assert "dispatch_instant_epoch" not in row
     assert_report_only(verdict)

@@ -52,9 +52,9 @@
 
 **Trigger:** paying the anti-growth byte budget, or any condensation, by deleting or rewording sentences in a skill file that a pins suite or a byte-exact frozen-span test quotes.
 
-**Rule:** before removing or rewording a sentence, grep the pins suite (`scripts/check_maintenance_pins.sh`) and the `scripts/test_*.py` frozen-span fixtures for distinctive substrings of that sentence; take the byte payment from unpinned prose only; run the pins check and the frozen-span suite on the condensed file before the review round, not after a blocking finding. A pinned carrier that must change is a pin update in the same change, never a silent reword.
+**Rule:** before removing or rewording a sentence, grep the `scripts/test_*.py` frozen-span and contract fixtures for distinctive substrings of that sentence; take the byte payment from unpinned prose only; run the frozen-span and contract suites on the condensed file before the review round, not after a blocking finding. A pinned carrier that must change is a pin update in the same change, never a silent reword.
 
-**Why:** witnessed 2026-10-23 (playbook repo, semantic-naming plan execution): two consecutive blocking rounds on one file. Round 1 found the condensation had deleted the sentence the pins suite quotes; the round-1 fix restored it and paid the bytes by rewrapping the Boundary rule paragraph, which the frozen-span test pins byte-exact, so round 2 blocked again. Each grep takes seconds; each round cost a fold plus the digest re-bind (#165).
+**Why:** witnessed 2026-10-23 (playbook repo, semantic-naming plan execution): two consecutive blocking rounds on one file. Round 1 found the condensation had deleted the sentence the pins suite quotes; the round-1 fix restored it and paid the bytes by rewrapping the Boundary rule paragraph, which the frozen-span test pins byte-exact, so round 2 blocked again. Each grep takes seconds; each round cost a fold plus the digest re-bind (#165). Witnessed again 2026-12-05 (playbook repo, twin-sync retirement execution): the plan deleted the dirt-classification sentences from two execute-plan files without sweeping `scripts/test_*.py`; the required-suite contract test pinned the retired sentences as must-exist, three methods went red, and the bite surfaced only at the intermediate review's testing lens (one fix worker plus a focused re-review round). The same grep of the frozen-span fixtures at task validation time would have named the retarget in the task's own change.
 
 **See also:** #140 (a pin quotes the prescribed bytes, so a reword is a pin break), #151 (a contract edit sweeps the sibling surfaces that restate it), and the Skill text anti-growth rules in `AGENTS.md`.
 
@@ -110,7 +110,7 @@
 
 **Principle:** Family C (mechanical safety: a text edit that reads as a clean dedupe can be a guarded span's only witness). **Shape trigger:** paying for added skill-text bytes by deleting "equivalent" same-file text, with the hygiene and anchor greps passing.
 
-**Rule:** before paying for skill-text growth with same-file deletions, sweep the deleting target against the pins gate's count-gated spans (`scripts/check_maintenance_pins.sh`) and run that gate at the task boundary, beside the hygiene scan; a span the pins gate counts cannot be a byte-payment source, and the fix is restoring the pinned bytes verbatim and taking the payment from unpinned duplicate text, never editing the pin.
+**Rule:** before paying for skill-text growth with same-file deletions, sweep the deleting target against the `scripts/test_*.py` frozen-span and contract fixtures and run the affected suites at the task boundary, beside the hygiene scan; a span those fixtures pin cannot be a byte-payment source, and the fix is restoring the pinned bytes verbatim and taking the payment from unpinned duplicate text, never editing the pin.
 
 **Why:** witnessed 2026-10-29 (playbook repo, exec run plan-new-plan-seal-anchor): the implement worker paid its +bytes by deleting a rule-6 sentence the pins gate count-gates to exactly 1; the intermediate review caught the red pins gate the implement validation never ran, and the fix restored the span and paid from the Budget-gate stub tail duplication instead.
 
@@ -231,7 +231,7 @@
 
 **Rule:** before the first read of a shared-state collection in ad-hoc code, copy the collection-entry guard from a canonical reader (`isinstance(entry, dict)` plus continue, as the collection readers in `scripts/rearm_on_touch.py` carry) instead of assuming the homogeneous shape the current write emits. The file legitimately carries heterogeneous entry shapes across writer classes (structured dict entries beside pipe-format one-line strings), so a bare `entry.get(...)` loop crashes with AttributeError on the first foreign shape a peer wrote.
 
-**Why:** witnessed 2026-11-29 (playbook repo, an interactive authoring turn's in-session state append): the ad-hoc read-mutate script assumed dict entries in `notes[]`, a peer-written pipe-format string entry raised AttributeError, and the write was re-derived from disk under the lock with the isinstance guard added.
+**Why:** witnessed 2026-11-29 (playbook repo, an interactive authoring turn's in-session state append): the ad-hoc read-mutate script assumed dict entries in `notes[]`, a peer-written pipe-format string entry raised AttributeError, and the write was re-derived from disk under the lock with the isinstance guard added. Re-witnessed 2026-12-06 (playbook repo, an interactive dual-mode run's in-session state rewrite): a notes[] rewrite crashed the same way on a legacy plain-string entry (attribute access on str) before the atomic replace, the lock released cleanly with no partial write, and the retried write isinstance-guarded the mixed entries; the closeout verify then adjudicated per-identity against the pre-edit baseline.
 
 **See also:** #265 (lift every literal from the live artifact; this lesson is the reader-side runtime species of that family), #517 (the jq stage-pipe species on the same file). No instruction-file citation: corpus-side discoverability only.
 
@@ -294,3 +294,29 @@
 
 **See also:** #567 (the reader-side sibling: tolerate every sanctioned shape), #587 (the consumer-side repair sibling: backfill a peer's schema-invalid entry), #568 (re-verify the in-flight entry before the outcome write). No instruction-file citation: corpus-side discoverability only.
 
+## 612. Resolve a Lean-Check Question Through Its Payment Option
+**Principle:** Family C (a question file carries its own resolution paths;
+the answer field records operator words verbatim, never an interpretation).
+
+**Trigger:** a landing refused by the lean check parks on an A5 question, and
+the operator later directs completion interactively without naming an option
+("can you complete these?" pointing at the kept worktree).
+
+**Rule:** read a bare completion direction as authorization for the
+question's own payment option, not as the approval answer. Pay the measured
+excess through same-file tightening, rerun the refused gate, run the
+question's required review round, and land with the original claim restored.
+Record the operator's verbatim words in the answer field plus a Resolution
+section for the disposition. Never flip the plan header to `Resolution:
+operator` on a payment path: that flip asserts approved growth, and a
+payment authorizes none. A question's post-answer mechanics bind the option
+that needs them.
+
+**Why:** witnessed 2026-12-06 (playbook repo, a quota-governor landing parked
+on its lean-check question): the payment option closed the +15-line refusal
+at net -2 harness lines with a two-worker review round at zero blocking, and
+the landing passed the lean check on its own; the approval arm would have
+authorized growth the payment made unnecessary.
+
+**See also:** #242 (size a byte payment before drafting), #528 (backfill the
+backing question file), #532 (lean-check active path).

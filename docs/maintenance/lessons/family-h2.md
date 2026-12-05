@@ -66,3 +66,78 @@
 **Rule:** before writing the consuming loop, observe one element: print its type and repr, or read the helper's own docstring and parser source. Key the consumer on the observed shape. A mapping keyed by domain numbers yields keys on iteration, not entries. Read each field's value convention (full filename versus bare key) from the source, never from a sibling field's convention.
 
 **Why:** witnessed 2026-12-04 (playbook repo, the lessons family-shard run's flip leg): the lessons index loader's return was consumed as a list of entries. It is a mapping keyed by lesson number, so iteration yielded integers and the consumer died on an attribute error. The entry's families field held bare family keys while the shard field held the full filename, and both were read correctly only after probing one real element.
+## 611. Measure the Lean Check From the Merge Base
+**Principle:** Family H (verify the real thing, not the abstraction: a probe
+that measures the wrong diff is not the gate running; a refusal read from a
+phantom delta is noise, and a pass read from one is worse).
+
+**Trigger:** hand-running `scripts/cause_check.py lean-check` (or any
+base-versus-head diff gate) with a literal branch name such as `--base main`
+instead of the merge base the landing gate computes.
+
+**Rule:** reproduce the landing gate's own diff surface in every hand probe:
+pass the merge base (`git merge-base main HEAD`), never a moving branch tip.
+The merge base bounds the delta to the branch's own changes. A literal main
+tip diffs the branch against main's later landings. Files the branch never
+touched then appear as reverse-delta noise, and the measurement is evidence
+of nothing.
+
+**Why:** witnessed 2026-12-06 (playbook repo, a lean-payment landing): the
+merge-base invocation passed and the literal-base invocation of the same
+bytes reported five skill files outside the plan surfaces, all main-side
+landings after the branch point; `land_squash.sh` computes the merge base
+before every measurement, the surface a hand probe must copy.
+
+**See also:** #532 (point the lean check at the plan's active path).
+
+## 618. Prove a Content Gate's Green Polarity Against the File's Real Wrap Shape
+
+An authoring-time red run proves only the failing side of a pinned content
+gate: the span count was zero. The gate exited one as designed. The gate's
+matcher is line-based, and the target file soft-wraps its rule text. A
+faithful landing that wraps the pinned span across lines keeps the gate red
+forever. Prove the green side too: stage the span in the file's real wrap
+shape and run the gate. Or pin the quoted span to one line in the prescribed
+text. Witnessed 2026-12-06: a plan review's blind probe demonstrated both
+polarities on a soft-wrapped rules module.
+## 620. Locate a Shared-State Record by Its Identity Fields, Never a Whole-Object Substring
+
+**Principle:** Family H (verify the real thing: a record locator that matches on object text is not an identity check).
+
+**Trigger:** mutating one record in a shared JSON state by scanning serialized entry text for a token (an automation id, a slug).
+
+**Rule:** locate the target record by its identity fields: the fields whose uniqueness the write ceremony guarantees, such as a kind plus the assigned id. Never locate by a whole-object substring. Note and free-text fields legitimately mention other records' identifiers, so a text locator matches siblings. An exactly-one assert on a text locator fires spuriously, and without the assert the wrong record mutates. Assert exactly one match before mutating, and treat a hit on a non-identity field as a miss.
+
+**Why:** witnessed 2026-12-06 (playbook repo, a scheduler-state closeout write). A locator matched an automation id anywhere in each serialized entry and hit two entries. The second entry's note text cited the id; the exactly-one assert aborted both attempts before any write landed. The guard worked as designed. The fixed lookup keyed on the kind plus the automation id field.
+
+**See also:** #372 (identity-keyed exemptions must key on every identity the procedure can produce).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 621. Treat an Opaque Pre-Tool-Use Refusal as a No-Op and Fall Back to Assert-Once Scripted Writes
+
+**Principle:** Family H (verify the real thing: a refused file-tool write is diagnosed from the post-refusal tree state, not the missing error text).
+
+**Trigger:** a file-tool write or edit refused by a pre-tool-use hook with an opaque refusal. The tool result carries no diagnostic (command hidden, no stderr surfaced).
+
+**Rule:** treat an opaque pre-tool-use refusal as a no-op write. The tool never ran, so no partial write exists; verify the target file's on-disk state before proceeding. Fall back to a guarded scripted write that asserts each anchor matches exactly once, applies the replacements, and re-greps the result for its markers. Report the hook defect to the operator as residue; never retry the refused tool path blindly.
+
+**Why:** witnessed 2026-12-06 (playbook repo, an authoring run). A plan-file write and a later edit were both refused by a pre-tool-use hook whose error named no command and surfaced no stderr. The scripted fallback with per-anchor assert-once semantics applied both change sets cleanly. The written files passed the repo's gates on the first post-write run.
+
+**See also:** none.
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 622. Declare a Triggers Line From the Both-Origins-Excluded Count, Never the Un-Excluded Worktree Count
+
+**Principle:** Family H (verify the real thing: a recurrence trigger is declared from the canonical computation, whose exclusion set names every origin artifact of the item being checked).
+
+**Trigger:** authoring a plan whose file is already committed on the branch worktree. The header's Triggers line cites a recurrence count run without exclusions.
+
+**Rule:** when computing the recurrence count a Triggers line cites, exclude every origin artifact of the item itself. The plan and its backlog row are one origin and never witness their own recurrence. A worktree-local count also sees the branch-committed plan that a primary-tree count cannot see, so the two checkouts disagree. The readiness gate refuses only the opposite direction: a fired trigger declared no. A self-counted false yes passes every gate silently and, under a lean resolution, arms a landing check the plan's own disposition says cannot fire.
+
+**Why:** witnessed 2026-12-06 (playbook repo, a lean authoring run). The authoring count ran un-excluded from the branch worktree and returned 3. It counted the plan itself, its origin row, and one prior row; the canonical both-origins-excluded computation returned 1, below the threshold. The r2 review recomputed it, flipped the header to no, and un-armed the landing lean check that the plan's byte-based receipt would have failed.
+
+**See also:** #571 (the opposite direction: the gate's no-exclusion count outranking the origin census when it refuses a false no).
+
+No instruction-file citation: corpus-side discoverability only.

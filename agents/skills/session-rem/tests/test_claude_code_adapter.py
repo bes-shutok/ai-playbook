@@ -374,7 +374,7 @@ class ClaudeFixtureCase(unittest.TestCase):
         return argv
 
     def digest_text(self):
-        day = self.tmp / "out" / "session-rem" / "2026-11-25"
+        day = self.tmp / "out" / "session-rem" / "2026-11-25T180000Z"
         return (day / "digest.md").read_text(encoding="utf-8")
 
 
@@ -1044,7 +1044,7 @@ class BoundedRetentionWitnessTests(ClaudeFixtureCase):
         self.assertLess(traced_peak, GIANT_PEAK_BOUND)
         self.assertIn("claude-code: 1 sessions listed", self.digest_text())
         records = [json.loads(line) for line in (
-            self.tmp / "out" / "session-rem" / "2026-11-25" / "records.jsonl"
+            self.tmp / "out" / "session-rem" / "2026-11-25T180000Z" / "records.jsonl"
         ).read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(records), 1)
         record = records[0]
@@ -1133,7 +1133,7 @@ class ThreeStoreAssemblyTests(ClaudeFixtureCase):
         ]
         rc, _, _ = run_main(argv)
         self.assertEqual(rc, 0)
-        day = tmp / "out" / "session-rem" / "2026-11-25"
+        day = tmp / "out" / "session-rem" / "2026-11-25T180000Z"
         for name in ("digest.md", "records.jsonl", "coverage.json"):
             self.assertTrue((day / name).is_file(), name)
         text = (day / "digest.md").read_text(encoding="utf-8")
@@ -1155,6 +1155,142 @@ class ThreeStoreAssemblyTests(ClaudeFixtureCase):
         agents = [json.loads(line)["agent"]
                   for line in (day / "records.jsonl").read_text(encoding="utf-8").splitlines()]
         self.assertEqual(agents, ["claude-code", "zcode", "claude-code"])
+
+
+class MergeTests(ClaudeFixtureCase):
+    """Transcript files that share a session ID merge into one record."""
+
+    SID = "cc-merged"
+
+    def shared_history(self, failures=63, git_status=0):
+        builder = TranscriptBuilder(self.SID)
+        builder.user_ask("2026-11-25T08:00:00Z", "shared ask")
+        for index in range(failures):
+            builder.tool_result("2026-11-25T08:01:00Z", f"toolu-sh{index}", True, f"shared boom {index}")
+        for _ in range(git_status):
+            builder.bash_tool_use("2026-11-25T08:02:00Z", "git status")
+        return builder
+
+    def trio(self):
+        extras = {"a": (12, "09:00:00", "ending a"), "b": (10, "10:00:00", "ending b"),
+                  "c": (10, "11:00:00", "ending c")}
+        for name, (count, stamp, text) in extras.items():
+            builder = self.shared_history()
+            for index in range(count):
+                builder.tool_result("2026-11-25T08:30:00Z", f"toolu-{name}{index}", True, f"own boom {name}{index}")
+            builder.assistant_text(f"2026-11-25T{stamp}Z", text)
+            builder.write(self, f"file-{name}")
+
+    def test_three_files_with_one_session_id_list_one_record(self):
+        self.trio()
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(skipped, 0)
+        rc, _, _ = run_main(self.digest_argv())
+        self.assertEqual(rc, 0)
+        text = self.digest_text()
+        self.assertIn("## Sessions (1 listed)", text)
+        self.assertEqual(text.count(f"- 2026-11-25T08:00:00+00:00 claude-code {self.SID}"), 1)
+
+    def test_shared_failures_count_once(self):
+        self.trio()
+        record = self.read()[0][0]
+        self.assertEqual(len(record.tool_failures), 95)
+        self.assertEqual(len(set(record.tool_failures)), 95)
+        signals = sd.friction_signals([record])
+        self.assertEqual(sum(count for _, _, count, _ in signals), 95)
+
+    def test_similar_independent_failures_stay_separate(self):
+        builder = TranscriptBuilder(self.SID)
+        builder.user_ask("2026-11-25T08:00:00Z", "ask")
+        builder.tool_result("2026-11-25T08:01:00Z", "toolu-1", True, "same error")
+        builder.tool_result("2026-11-25T08:02:00Z", "toolu-2", True, "same error")
+        builder.write(self, "file-one")
+        self.shared_history(failures=0).write(self, "file-two")
+        record = self.read()[0][0]
+        self.assertEqual(record.tool_failures, ["toolu-1: same error", "toolu-2: same error"])
+
+    def test_repeated_commands_and_endings_kept(self):
+        for name, extra, stamp, text in (("a", 0, "09:00:00", "end a"), ("b", 0, "10:00:00", "end b"),
+                                         ("c", 1, "11:00:00", "end c")):
+            builder = self.shared_history(failures=0, git_status=2)
+            for _ in range(extra):
+                builder.bash_tool_use("2026-11-25T08:03:00Z", "git status")
+            builder.assistant_text(f"2026-11-25T{stamp}Z", text)
+            builder.write(self, f"file-{name}")
+        record = self.read()[0][0]
+        self.assertEqual(record.commands, ["git status"] * 3)
+        self.assertEqual(record.last_outcome, "end c")
+        self.assertEqual(record.end, "2026-11-25T11:00:00+00:00")
+        self.assertEqual(record.earlier_endings,
+                         ["2026-11-25T09:00:00+00:00: end a", "2026-11-25T10:00:00+00:00: end b"])
+        card = "\n".join(sd.render_card(record))
+        self.assertIn("earlier endings:\n- 2026-11-25T09:00:00+00:00: end a", card)
+
+    def test_fork_takes_larger_per_file_count_not_sum(self):
+        for name in ("a", "b"):
+            builder = self.shared_history(failures=0, git_status=1)
+            builder.bash_tool_use("2026-11-25T08:03:00Z", "git status")
+            builder.write(self, f"file-{name}")
+        self.assertEqual(self.read()[0][0].commands, ["git status"] * 2)
+
+    def test_equal_starts_walk_in_path_order_and_latest_end_ties_to_later_path(self):
+        first = self.shared_history(failures=0)
+        first.assistant_text("2026-11-25T09:00:00Z", "from a")
+        first.bash_tool_use("2026-11-25T08:05:00Z", "cmd-a")
+        first.write(self, "file-a")
+        second = self.shared_history(failures=0)
+        second.assistant_text("2026-11-25T09:00:00Z", "from b")
+        second.bash_tool_use("2026-11-25T08:05:00Z", "cmd-b")
+        second.write(self, "file-b")
+        record = self.read()[0][0]
+        self.assertEqual(record.commands, ["cmd-a", "cmd-b"])
+        self.assertEqual(record.last_outcome, "from b")
+        self.assertEqual(record.earlier_endings, ["2026-11-25T09:00:00+00:00: from a"])
+
+    def test_scalar_and_text_fields_follow_the_merge_rules(self):
+        early = TranscriptBuilder(self.SID, cwd="")
+        early.user_ask("2026-11-25T08:00:00Z", "early ask").assistant_text("2026-11-25T08:10:00Z", "early end")
+        early.write(self, "file-early")
+        late = TranscriptBuilder(self.SID, cwd="/proj/late")
+        late.user_ask("2026-11-25T08:00:00Z", "early ask").user_ask("2026-11-25T08:20:00Z", "late ask")
+        late.user_ask("2026-11-25T08:30:00Z", "later ask").assistant_text("2026-11-25T09:00:00Z", "late end")
+        late.write(self, "file-late")
+        record = self.read()[0][0]
+        self.assertEqual(record.project_dir, "/proj/late")
+        self.assertEqual(record.turn_count, 3)
+        self.assertEqual(record.asks, ["early ask", "late ask", "later ask"])
+        self.assertIn("early end", record.head_text)
+        self.assertNotIn("late end", record.head_text)
+        self.assertEqual(record.earlier_endings, ["2026-11-25T08:10:00+00:00: early end"])
+
+    def test_same_end_and_outcome_give_no_earlier_ending(self):
+        for name in ("a", "b"):
+            self.shared_history(failures=0).assistant_text("2026-11-25T09:00:00Z", "same").write(self, f"file-{name}")
+        self.assertEqual(self.read()[0][0].earlier_endings, [])
+
+    def test_one_file_session_is_unchanged(self):
+        TranscriptBuilder("cc-solo").user_ask(iso(INSIDE), "solo ask").assistant_text(
+            "2026-11-25T08:05:00Z", "solo reply").write(self, "cc-solo")
+        record = self.read()[0][0]
+        self.assertEqual(record.earlier_endings, [])
+        self.assertEqual(list(record.to_json_dict()), list(sd.RECORD_KEYS))
+        self.assertNotIn("earlier endings", "\n".join(sd.render_card(record)))
+
+    def test_saved_records_stay_readable_by_distill(self):
+        self.trio()
+        rc, _, _ = run_main(self.digest_argv())
+        self.assertEqual(rc, 0)
+        day = self.tmp / "out" / "session-rem" / "2026-11-25T180000Z"
+        line = json.loads((day / "records.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        self.assertEqual(len(line["earlier_endings"]), 2)
+        self.assertEqual(list(line)[:len(sd.RECORD_KEYS)], list(sd.RECORD_KEYS))
+        read = sd._read_day_records(day)
+        self.assertEqual([item["session_id"] for item in read], [self.SID])
+
+    def test_codex_and_zcode_records_carry_no_earlier_endings_key(self):
+        self.assertNotIn("earlier_endings", sd.SessionRecord(agent="codex", session_id="x").to_json_dict())
+        self.assertNotIn("earlier_endings", sd.SessionRecord(agent="zcode", session_id="y").to_json_dict())
 
 
 if __name__ == "__main__":

@@ -968,7 +968,7 @@ Behavioral rules to reduce common LLM coding mistakes. Biases toward caution ove
 
 57.1.4. If something is unclear, stop. Name what is confusing. Ask.
 
-57.1.5. When asking the user to choose, explain the decision and its context in plain language; give a concrete example, summarize each option's main benefit and cost, and recommend one.
+57.1.5. When asking the user to choose, explain the decision and its context in plain language; give a concrete example, summarize each option's main benefit and cost, and recommend one. Put the background before the options, and define every special word in the question or option labels before first use, including words that seem obvious; two rejections witnessed questions whose special words went undefined.
 
 57.1.6. When an optional configuration key is missing but a sensible default exists, use the default and move on. Do not stop the work or ask the user to create the value; ask only when no default exists and the choice is truly the user's.
 

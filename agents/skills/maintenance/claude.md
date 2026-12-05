@@ -27,6 +27,25 @@ Every `quota-policy.md` arm (pause, stop-before-exhaustion, wait-for-reset, mid-
 
 A matching enabled task whose fire time lies inside the existing coverage window means no second task. A create that is refused or fails claims no success: walk the D-18 arm-failure ladder to its `operator-park` terminal. A fired successor re-probes first.
 
+## Child dispatch
+
+A child started through the agent tool loads this overlay as its runtime adapter (`duties-core.md` directs it to the matching `<runtime-id>.md`). Each blueprint duty has one verdict: `applies` (run as written), `equivalent` (run the Claude form named), or `sanctioned skip` (not run; report the row's reason). An unlisted duty applies as written unless its text names a ZCode-only primitive.
+
+| Duty | Verdict | Claude form or reason |
+|---|---|---|
+| `BRANCH CLAIM` (authoring), `EXECUTION CLAIM` (execution) | applies | Claim the branch before any plan work. |
+| Pre-work gates (merge or rebase, done lock, covered or gone), stand-down marker, effort directive | applies | Plain git and file checks. |
+| Directives-home read, dry-exit duties, work-conservation continuation, final step | applies | Carrier arms per the Carrier section. |
+| Worktree duty | applies | The Worktree notes below. |
+| Gist report, pre-review text-policy sweep, review rounds | applies | Nothing runtime specific. |
+| Execute-plan `task_boundary` manifest rows, Step 1.4 gate, `scripts/check_run_continuity.py`, `runtime_state.json`, terminal receipt | applies | Parent-written files and Python scripts; `execute_plan_runtime.py` owns only precondition and liveness reads. |
+| `CONTEXT CHECKPOINTS`, `TASK-BOUNDARY CHECKPOINT` | sanctioned skip | An agent-tool child's `get_usage` `self` reads the parent window (2026-12-06: child 210994, 211438 inside parent 209182, 212351). The ladder uses the run-setup char-count proxy labeled an estimate; record `no-primitive` only when it cannot run. |
+| Quota probe | equivalent | The Identity and quota source recipe; the harness-none budget skip does not apply. |
+| `QUOTA-PAUSE RESUME-ARM` | equivalent | The Carrier section. |
+| `CLOSING PARK DISCHARGE`, closing `carrier-exit\|` note, `loop-liveness:` line | applies | State file edits as written. |
+| `RE-ARM` first action and `SUCCESSOR CARRIER CLOSEOUT VERIFICATION` | sanctioned skip | Needs the ZCode automation primitives and recurring recipe; the recurring parent is absent on Claude. |
+| `ZCODE SUCCESSOR DISPATCH` | sanctioned skip | Recycles a ZCode workload record. |
+
 ## Exit and residuals
 
 - A certified authoring plan goes through the plans skill Final Step before any loop exit token.

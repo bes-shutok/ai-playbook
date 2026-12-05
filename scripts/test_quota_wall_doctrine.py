@@ -858,6 +858,20 @@ SANCTIONED_LANDING_SHAS = (
     # constant join") in the required-suite pin landing session
     # after the red blocked that landing.
     "fa4bb3ffc6a9b32ce79299a804aaf6bf0157f13b",
+    # b6254e389 (fleet-cap D-21 introduction landing: "maintenance:
+    # fleet cap counts corroborated-live workers only (D-21)"):
+    # introduced record D-21 in the directives file; its lesson 473
+    # constant join was missed at landing and repaired by this row's
+    # execution (row 2026-12-05-quota-wall-doctrine-suite-red-
+    # sanctioned-shas-stale).
+    "b6254e38907d45950ed0920afa253765a128041d",
+    # 181e1ca2e (fleet-cap D-21 refinement landing: "maintenance:
+    # fleet cap number 4 per runtime (D-21 same-day refinement)"):
+    # rewrote record D-21 (cap number 3 to 4 plus the refinement
+    # sentence); its lesson 473 constant join was missed at landing
+    # and repaired by this row's execution (row 2026-12-05-quota-
+    # wall-doctrine-suite-red-sanctioned-shas-stale).
+    "181e1ca2e604e86ae7053f44730a3ad40737647a",
 )
 
 
@@ -872,6 +886,18 @@ SANCTIONED_LANDING_SHAS = (
 # goes red naming the preamble.
 SANCTIONED_PREAMBLE_LANDING_SHAS = (
     "cb6adcb6f1967591e79c5e70c1055a1714a7a836",
+    # b6254e389 (fleet-cap D-21 introduction landing: "maintenance:
+    # fleet cap counts corroborated-live workers only (D-21)"):
+    # joined into both constants per the row's Done-when; this
+    # landing never rewrote the preamble (row 2026-12-05-quota-wall-
+    # doctrine-suite-red-sanctioned-shas-stale).
+    "b6254e38907d45950ed0920afa253765a128041d",
+    # 181e1ca2e (fleet-cap D-21 refinement landing: "maintenance:
+    # fleet cap number 4 per runtime (D-21 same-day refinement)"):
+    # joined into both constants per the row's Done-when; this
+    # landing never rewrote the preamble (row 2026-12-05-quota-wall-
+    # doctrine-suite-red-sanctioned-shas-stale).
+    "181e1ca2e604e86ae7053f44730a3ad40737647a",
 )
 
 

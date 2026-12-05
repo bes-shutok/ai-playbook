@@ -51,6 +51,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -194,10 +195,8 @@ def format_utc(moment: datetime) -> str:
 # common session record
 
 
-# The common session record keys, in the Terms order: agent, session and
-# parent identifiers, project directory, start and end time, the user asks,
-# the last outcome, tool failures, turn count, the commands run, head text,
-# tail text.
+# Persisted common session record keys, in the Terms order. A merged Claude
+# Code record adds the optional key earlier_endings after them (to_json_dict).
 RECORD_KEYS = (
     "agent",
     "session_id",
@@ -223,7 +222,8 @@ class SessionRecord:
     head_text, and tail_text are JSON-ready lists; the adapter capped the
     message lists through the accumulation cap (the cap_messages bytes,
     computed during growth) and skipped whole records over the per-record
-    ceiling before building this record.
+    ceiling before building this record. earlier_endings is set only by the
+    Claude Code merge; to_json_dict adds its key only when the list is not empty.
     """
 
     agent: str
@@ -239,9 +239,15 @@ class SessionRecord:
     commands: list = field(default_factory=list)
     head_text: list = field(default_factory=list)
     tail_text: list = field(default_factory=list)
+    codex_failure_classes: list[str] = field(default_factory=list)  # aligned with tool_failures
+    # Endings of merged Claude Code transcript files other than the latest one.
+    earlier_endings: list = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
-        return {key: getattr(self, key) for key in RECORD_KEYS}
+        data = {key: getattr(self, key) for key in RECORD_KEYS}
+        if self.earlier_endings:
+            data["earlier_endings"] = self.earlier_endings
+        return data
 
 
 @dataclass
@@ -685,25 +691,18 @@ def _codex_content_text(item, path_name):
 
 
 def _codex_session_record(path, start, end, oversize_box):
-    """One rollout file's common record.
+    """Stream a rollout, keeping a bounded message chain.
 
-    Reads the file line by line, never whole, and the message chain trims
-    as it accumulates (BoundedChain), so the retained chain text stops
-    scaling with the session. A line over the per-record
-    ceiling is skipped and counted into oversize_box[0], never parsed; a
-    line that is not JSON, a first record that is not session_meta, an
-    event_msg whose payload is not an object, and a required record
-    without a usable timestamp all raise _CodexShapeError, which skips the whole
-    session while the oversize lines already counted survive in the box.
-
-    Returns (record, in_window); in_window says whether any record of the
-    session carries a timestamp inside [start, end).
+    Count oversized lines without parsing them. Shape errors skip the
+    session and preserve the count in oversize_box[0].
+    Return (record, in_window), where any timestamp in [start, end) qualifies.
     """
     path_name = path.name
     chain = BoundedChain()
     asks: list = []
     commands: list = []
     failures: list = []
+    failure_classes: list[str] = []
     first_moment = None
     last_moment = None
     in_window = False
@@ -769,11 +768,22 @@ def _codex_session_record(path, start, end, oversize_box):
                         chain.append(text)
                 elif item_type == "CommandExecution":
                     command = item.get("command")
+                    list_command = isinstance(command, list)
+                    if list_command and command and all(
+                        isinstance(arg, str) for arg in command
+                    ):
+                        if any(re.search(r"[\r\n\ud800-\udfff]", arg) for arg in command):
+                            command = json.dumps(command, ensure_ascii=True)
+                        else:
+                            command = shlex.join(command)
                     if not isinstance(command, str) or not command:
                         raise _CodexShapeError(f"CommandExecution without a command in {path_name}")
                     commands.append(command)
                     if item.get("status") == "failed":
                         code = item.get("exit_code")
+                        if list_command and type(code) is not int:
+                            code = None
+                        failure_classes.append(f"exit {code}" if type(code) is int else "failed")
                         failures.append(
                             f"{command}: exit {code}" if code is not None else f"{command}: failed"
                         )
@@ -799,28 +809,21 @@ def _codex_session_record(path, start, end, oversize_box):
         commands=commands,
         head_text=head,
         tail_text=tail,
+        codex_failure_classes=failure_classes,
     )
     return record, in_window
 
 
 def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int, int]:
-    """Codex store adapter: (path, start, end) -> (records, child_runs,
-    skipped, oversize, not_readable).
+    """Return records, child_runs, skipped, oversize, and not_readable.
 
-    The store is a folder tree of dated subfolders holding one JSON-lines
-    rollout file per session. Files are filtered by modification time
-    first: a file modified before the window start is never read. Among
-    the files read, a session is listed when any of its records carries a
-    timestamp inside the window; a session_meta with a non-null
-    parent_thread_id is a child run and is counted, never listed. A file
-    whose records no longer match the shape is skipped and counted; a file
-    the environment does not let the adapter read (a permission-locked
-    file, a vanished entry whose own stat fails, a directory where a
-    rollout file is expected) is counted as not readable; both are never
-    fatal, and the oversize lines already counted survive. An
-    out-of-window file contributes neither a listed session nor oversize
-    lines. A store path that is not a folder, or a folder that cannot be
-    scanned, raises _StoreUnreadable.
+    The store holds one rollout per session in dated subfolders. Files
+    modified before the window start are never read. A session is listed
+    when any record timestamp is in the window. Count child runs (non-null
+    parent_thread_id) separately. Count shape errors and unreadable files
+    separately, with any oversized lines already found. An out-of-window
+    file contributes neither a listed session nor oversize lines. A store
+    path that is not a folder or cannot be scanned raises _StoreUnreadable.
     """
     records: list = []
     child_runs = 0
@@ -870,14 +873,14 @@ ADAPTERS["codex"] = read_codex
 
 
 # ---------------------------------------------------------------------------
-# Claude Code adapter (one JSON-lines transcript per session, under a folder per project)
+# Claude Code adapter (JSON-lines transcript files, one or more per session, under a folder per project)
 
 
 class _ClaudeShapeError(Exception):
     """A Claude Code transcript record no longer matches the shape the adapter expects."""
 
 
-# Every transcript file under the store root: <project>/<session>.jsonl,
+# Every transcript file under the store root: <project>/<file>.jsonl,
 # with child-run transcripts also under <project>/subagents/.
 CLAUDE_TRANSCRIPT_GLOB = "*.jsonl"
 
@@ -1044,12 +1047,74 @@ def _claude_session_record(path, start, end, oversize_box):
     return record, in_window, sidechain
 
 
+def _ordered_union(lists):
+    """Values in order of first appearance, keyed by value and occurrence number.
+
+    A value that repeats at equal counts in several lists counts once at
+    that count; the merged count is the largest per-list count, never the sum.
+    """
+    seen: set = set()
+    merged: list = []
+    for values in lists:
+        counts: dict = {}
+        for value in values:
+            counts[value] = counts.get(value, 0) + 1
+            key = (value, counts[value])
+            if key not in seen:
+                seen.add(key)
+                merged.append(value)
+    return merged
+
+
+def _merge_claude_group(group):
+    """One merged record for the (record, path) pairs of one session ID."""
+    if len(group) == 1:
+        return group[0][0]
+    walk = sorted(group, key=lambda pair: (pair[0].start, str(pair[1])))
+    records = [pair[0] for pair in walk]
+    latest = max(walk, key=lambda pair: (pair[0].end, str(pair[1])))[0]
+    first = records[0]
+
+    def ending(record):
+        return f"{record.end}: {cut_message(record.last_outcome) if record.last_outcome else '(none)'}"
+
+    latest_text = ending(latest)
+    earlier = sorted({(r.end, ending(r)) for r in records if ending(r) != latest_text})
+    return SessionRecord(
+        agent="claude-code",
+        session_id=first.session_id,
+        parent_id=None,
+        project_dir=next((r.project_dir for r in records if r.project_dir), None),
+        start=first.start,
+        end=max(r.end for r in records),
+        asks=_ordered_union(r.asks for r in records),
+        last_outcome=latest.last_outcome,
+        tool_failures=_ordered_union(r.tool_failures for r in records),
+        turn_count=max(r.turn_count for r in records),
+        commands=_ordered_union(r.commands for r in records),
+        head_text=first.head_text,
+        tail_text=latest.tail_text,
+        earlier_endings=[text for _, text in earlier],
+    )
+
+
+def _merge_claude_sessions(pairs):
+    """Group (record, path) pairs by session ID and merge each group."""
+    groups: dict = {}
+    for pair in pairs:
+        groups.setdefault(pair[0].session_id, []).append(pair)
+    return [_merge_claude_group(group) for group in groups.values()]
+
+
 def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int, int]:
     """Claude Code store adapter: (path, start, end) -> (records,
     child_runs, skipped, oversize, not_readable).
 
-    The store is a folder tree with one folder per project holding one
-    JSON-lines transcript file per session. Files are filtered by
+    The store is a folder tree with one folder per project holding
+    JSON-lines transcript files; a resumed or forked session writes a new
+    file that copies the earlier records under the same session ID, so
+    the files of one session ID merge into one record (earlier endings
+    kept on it). Files are filtered by
     modification time first: a file modified before the window start is
     never read. Among the files read, a session is listed when any of its
     records carries a timestamp inside the window; a child run (records
@@ -1064,7 +1129,7 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
     that is not a folder, or a folder that cannot be scanned, raises
     _StoreUnreadable.
     """
-    records: list = []
+    pairs: list = []
     child_runs = 0
     skipped = 0
     oversize = 0
@@ -1103,7 +1168,8 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
         if sidechain:
             child_runs += 1
             continue
-        records.append(record)
+        pairs.append((record, transcript))
+    records = _merge_claude_sessions(pairs)
     records.sort(key=lambda record: (record.start, record.session_id))
     return records, child_runs, skipped, oversize, not_readable
 
@@ -1196,6 +1262,11 @@ def resolve_out_root(args, facts: dict, repo_root=None) -> Path:
 # output-root refusal (tracked tree)
 
 
+def window_stem(window_end: datetime) -> str:
+    """The day folder name for a window: its end's UTC instant, YYYY-MM-DDTHHMMSSZ."""
+    return window_end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H%M%SZ")
+
+
 def ensure_output_root_allowed(
     out_root: Path,
     window_end: datetime,
@@ -1205,14 +1276,14 @@ def ensure_output_root_allowed(
 
     The check runs before the first write and raises DigestError naming the
     path when the tree's rules would track what the run writes. The probe
-    names the file the run will actually write (the day folder's digest.md
-    for digest, or monthly/<today>/candidates.md for distill), so path- or
+    names the file the run will actually write (the window-stem day
+    folder's digest.md for digest, or monthly/<today>/candidates.md for distill), so path- or
     date-specific ignore rules judge the real path. Outside any repository
     the write proceeds.
     """
     target = Path(out_root).expanduser().resolve()
     if probe_parts is None:
-        probe = target / DIGEST_DIR_NAME / window_end.strftime("%Y-%m-%d") / "digest.md"
+        probe = target / DIGEST_DIR_NAME / window_stem(window_end) / "digest.md"
     else:
         probe = target.joinpath(DIGEST_DIR_NAME, *probe_parts)
     existing = target
@@ -1281,6 +1352,8 @@ def render_card(record: SessionRecord) -> list:
     _section(lines, "asks", record.asks)
     _section(lines, "tool failures", record.tool_failures)
     _section(lines, "commands", record.commands)
+    if record.earlier_endings:
+        _section(lines, "earlier endings", record.earlier_endings)
     if record.head_text:
         lines.append("")
         lines.append(f"head ({len(record.head_text)} messages):")
@@ -1331,8 +1404,12 @@ def friction_signals(roster):
     text and paths never enter this section."""
     tally: dict = {}
     for record in roster:
-        for line in record.tool_failures:
-            tool, _sep, cls = line.partition(": ")
+        for index, line in enumerate(record.tool_failures):
+            if record.agent == "codex":
+                tool = "Codex command"
+                cls = record.codex_failure_classes[index] if record.codex_failure_classes else "failed"
+            else:
+                tool, _sep, cls = line.partition(": ")
             if not cls:
                 continue
             entry = tally.setdefault((tool, cls), {"count": 0, "sessions": set()})
@@ -1430,14 +1507,17 @@ def _replace_files(folder: Path, payloads: dict) -> None:
             pass
 
 
-def write_day_folder(out_root: Path, day_date: str, payloads: dict) -> Path:
-    """Write the three day-folder files, each by replace, never in place.
+def write_day_folder(out_root: Path, folder_name: str, payloads: dict) -> Path:
+    """Write the three files into <out_root>/session-rem/<folder_name>/, each by replace.
+
+    folder_name is the window stem run_digest passes. Files are replaced,
+    never written in place.
 
     Callers pass fully rendered payloads; _replace_files owns the rollback
     contract, so a failed run leaves no partial day folder and a failed
     rerun leaves the previous three files byte-identical.
     """
-    day_dir = Path(out_root) / DIGEST_DIR_NAME / day_date
+    day_dir = Path(out_root) / DIGEST_DIR_NAME / folder_name
     _replace_files(day_dir, payloads)
     return day_dir
 
@@ -1452,19 +1532,22 @@ def run_digest(
 ) -> Path:
     """Render and write the day folder for the window; return its path.
 
-    The day folder is <output root>/session-rem/<date>/ with digest.md,
-    records.jsonl, and coverage.json; the date is the window end's UTC
-    date, and a rerun of the same window replaces the three files.
+    The day folder is <output root>/session-rem/<window stem>/ with
+    digest.md, records.jsonl, and coverage.json. The window stem is the
+    window end's UTC instant as YYYY-MM-DDTHHMMSSZ, so windows with distinct
+    end times never share a folder, and a rerun of the same window replaces
+    only its own three files. The digest header keeps the readable UTC date.
     """
     start_text = start_text if start_text is not None else format_utc(start)
     end_text = end_text if end_text is not None else format_utc(end)
     day_date = end.astimezone(timezone.utc).date().isoformat()
+    stem = window_stem(end)
     payloads = {
         "digest.md": render_digest_md(day_date, start_text, end_text, outcomes),
         "records.jsonl": render_records_jsonl(outcomes),
         "coverage.json": render_coverage_json(outcomes),
     }
-    return write_day_folder(Path(out_root), day_date, payloads)
+    return write_day_folder(Path(out_root), stem, payloads)
 
 
 # ---------------------------------------------------------------------------
@@ -1490,7 +1573,7 @@ CORRECTION_SINGLE_MARKERS = frozenset(
     {"no", "dont", "never", "not", "instead", "stop", "wait", "wrong", "why"}
 )
 
-_DAY_FOLDER_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_DAY_FOLDER_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:T(\d{6})Z)?$")
 _INTRA_APOSTROPHE_RE = re.compile(r"(?<=\w)['\u2019](?=\w)")
 _ALNUM_WORD_RE = re.compile(r"[^\W_]+", re.UNICODE)
 
@@ -1528,13 +1611,25 @@ def _utc_today() -> date:
 
 
 def _parse_day_folder_date(name: str) -> date | None:
-    """Parse a YYYY-MM-DD folder name into a date, or None for any other name."""
-    if name in NON_DAY_FOLDERS or not _DAY_FOLDER_RE.match(name):
+    """Parse a legacy YYYY-MM-DD or timestamped YYYY-MM-DDTHHMMSSZ folder name
+    into its calendar date, or None for any other name."""
+    match = _DAY_FOLDER_RE.match(name) if name not in NON_DAY_FOLDERS else None
+    if match is None:
         return None
     try:
-        return date.fromisoformat(name)
+        return date.fromisoformat(match.group(1))
     except ValueError:
         return None
+
+
+def _day_folder_sort_key(name: str) -> tuple[date, str] | None:
+    """Sort key for day folders: (date, HHMMSS); a legacy folder sorts below
+    any same-date timestamped folder. None for names that are not day folders."""
+    folder_date = _parse_day_folder_date(name)
+    if folder_date is None:
+        return None
+    match = _DAY_FOLDER_RE.match(name)
+    return (folder_date, match.group(2) or "")
 
 
 def normalize_text(text: str) -> str:
@@ -1718,11 +1813,22 @@ def render_candidates_md(
     days_covered: int,
     unreadable_days: Sequence[str],
     candidates: Sequence[DistillCandidate],
+    superseded_days: Sequence[str] = (),
 ) -> str:
-    """Render the monthly candidates report."""
+    """Render the monthly candidates report.
+
+    The days covered line names unreadable day folders and, separately, folders
+    skipped because a later folder exists for the same date; the superseded
+    wording is omitted when none are superseded.
+    """
     covered_line = f"- days covered: {days_covered} of {DISTILL_WINDOW_DAYS}"
+    notes = []
     if unreadable_days:
-        covered_line += f" (unreadable day folders skipped: {', '.join(unreadable_days)})"
+        notes.append(f"unreadable day folders skipped: {', '.join(unreadable_days)}")
+    if superseded_days:
+        notes.append(f"superseded by a later folder for the same date: {', '.join(superseded_days)}")
+    if notes:
+        covered_line += f" ({'; '.join(notes)})"
     lines = [
         "# Monthly distill candidates",
         "",
@@ -1769,29 +1875,38 @@ def run_distill(out_root: Path, today: date | None = None) -> Path:
     Reads only day folders dated within [today - 29 days, today] (30 calendar
     days) under <out_root>/session-rem/, never raw session stores. Non-dated
     sibling folders (monthly and friction-audit) and any non-date entries are
-    ignored. Unreadable day folders inside the window are skipped and named on
-    the days covered line. Returns the path to the written candidates.md file.
+    ignored. Only the latest folder per calendar date is read (a legacy
+    date-only folder loses to a same-date timestamped one); earlier folders are
+    named on the days covered line as superseded. A date whose latest folder is
+    unreadable is skipped and named as unreadable, with no fallback to an older
+    same-date folder. Returns the path to the written candidates.md file.
     """
     report_date = today if today is not None else _utc_today()
     window_start = report_date - timedelta(days=DISTILL_WINDOW_DAYS - 1)
     root = Path(out_root) / DIGEST_DIR_NAME
     day_records: list[tuple[str, list[dict]]] = []
     unreadable_days: list[str] = []
+    superseded_days: list[str] = []
 
     if root.is_dir():
-        entries = sorted(root.iterdir(), key=lambda entry: entry.name)
-        for entry in entries:
+        by_date: dict[date, list[Path]] = {}
+        for entry in root.iterdir():
             folder_date = _parse_day_folder_date(entry.name)
-            if folder_date is None:
+            if folder_date is None or not (window_start <= folder_date <= report_date):
                 continue
-            if not (window_start <= folder_date <= report_date):
-                continue
+            by_date.setdefault(folder_date, []).append(entry)
+        for folder_date in sorted(by_date):
+            ordered = sorted(by_date[folder_date], key=lambda entry: _day_folder_sort_key(entry.name))
+            latest = ordered[-1]
+            superseded_days.extend(entry.name for entry in ordered[:-1])
             try:
-                records = _read_day_records(entry)
+                records = _read_day_records(latest)
             except _DayFolderError:
-                unreadable_days.append(entry.name)
+                unreadable_days.append(latest.name)
                 continue
-            day_records.append((entry.name, records))
+            day_records.append((latest.name, records))
+        unreadable_days.sort()
+        superseded_days.sort()
 
     candidates = _collect_distill_candidates(day_records)
     payload = render_candidates_md(
@@ -1800,6 +1915,7 @@ def run_distill(out_root: Path, today: date | None = None) -> Path:
         days_covered=len(day_records),
         unreadable_days=unreadable_days,
         candidates=candidates,
+        superseded_days=superseded_days,
     )
     return write_monthly_report(Path(out_root), report_date.isoformat(), payload)
 

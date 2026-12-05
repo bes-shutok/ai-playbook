@@ -77,6 +77,12 @@ Run Steps 0 through 7 in this order, in one pass. Never reorder the steps and ne
 
 
 
+## Sanctioned-pending set and the operator-input digest
+
+The sanctioned-pending set is disk-derivable at every read: the standing plan-lane prompt entries under `docs/history/prompts/plan/` carrying a `Source:` line naming a consumed question file (the survey's question-answer consumption arm owns the membership predicate), or the open origins such an answer names; the existing entry duties drain it when a session consumes the work. Every closing census (the authoring blueprint's DRY-EXIT SELF-SERVE DUTY, the execution blueprint's SCOPED DRY-EXIT REPORT DUTY) names the set beside its existing census depths, an empty set named as empty, reading it fresh from disk at each exit, never from a prior turn's record.
+
+The operator-input digest (added 2026-12-06, the indefinite-operation idle causes repair plan Task 3; the format home the blueprint FINAL STEP duties reference): at every dry, stand-down, quota-pause, context-wall, or ceiling-boundary exit the session appends exactly one digest line to the scheduler state file's notes[] in the existing targeted-edit discipline, shaped `operator-input-digest|empty-asks=<comma-separated question file basenames or none>|held=<plan-or-row basename colon blocking ask basename pairs or none>|pending=<sanctioned-pending set basenames or none>`; empty-asks names the top-level question files whose frontmatter answer field is empty, held names each plan or backlog row an empty-answer ask blocks as `<plan-or-row basename>:<ask basename>` pairs, pending names the sanctioned-pending set's basenames read fresh from disk, and an exit with no debt records the line with all three fields reading none. Retention keeps at most the newest 30 digest lines within the `operator-input-digest|` prefix, pruning only same-prefix older notes; unrelated notes[] entries are never touched. The digest lands with the exit's own records (the boundary write), so a wall never skips the debt view the operator reads next.
+
 ## Module dispatch (the router contract)
 
 The scheduler turn's operative text lives in per-concern modules beside this router; each step's dispatch entry below is the one-paragraph contract plus the module pointer, and the child (or the turn) loads the named module's whole text before executing the step. No rule is restated here; the module's headings are byte-verbatim and its bodies are the moved originals (plan docs/history/plans/2026-10-10-maintenance-skill-size-refactor.md Task 3).

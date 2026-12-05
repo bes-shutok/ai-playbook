@@ -395,7 +395,7 @@ class ZcodeFixtureCase(unittest.TestCase):
         return argv
 
     def digest_text(self):
-        day = self.tmp / "out" / "session-rem" / "2026-11-25"
+        day = self.tmp / "out" / "session-rem" / "2026-11-25T180000Z"
         return (day / "digest.md").read_text(encoding="utf-8")
 
 
@@ -900,7 +900,7 @@ class SafetyWitnessTests(ZcodeFixtureCase):
         text = self.digest_text()
         self.assertIn("zcode: 1 sessions listed", text)
         records = [json.loads(line) for line in (
-            self.tmp / "out" / "session-rem" / "2026-11-25" / "records.jsonl"
+            self.tmp / "out" / "session-rem" / "2026-11-25T180000Z" / "records.jsonl"
         ).read_text(encoding="utf-8").splitlines()]
         self.assertEqual(len(records), 1)
         record = records[0]

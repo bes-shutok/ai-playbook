@@ -19,7 +19,9 @@ After the last plan-file write and before the first `review-plan` round, run fro
 `bash scripts/check-no-em-dash.sh added-lines --base <the branch point this run started from>`.
 The plan file is normally checkpoint-committed, so bare `added-lines` scans nothing.
 Also run `bash scripts/scan-public-hygiene.sh`.
-Gate the first review launch on the exit codes of both checks.
+Also run `python3 scripts/plan_readiness.py --pre-round <the plan path>`; lesson 386 rule (a) is the order's home.
+Gate the first review launch on the exit codes of all three checks.
+After every fold batch, re-run the probe before the next round or the certification attempt; lesson 386 rule (b) is the rule's home.
 The structural failure modes below include the move audit (file and symbol moves).
 A refusal is fixed as a plain pre-review edit, never discovered post-certification.
 When the plan's decision names a question file, add the new plan's path to that file's `for:` list. Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
@@ -246,7 +248,6 @@ The text is a question file path or a reason.
 Resolve it through the `root-cause` skill.
 Never start a review round to clear it.
 Exit 3 is a tool error, never a verdict.
-`python3 scripts/plan_readiness.py --pre-round <plan-path>` checks the plan shape only.
-It may run before the first round.
+`python3 scripts/plan_readiness.py --pre-round <plan-path>` runs at the pre-review text-policy sweep above.
 `execute-plan` and `done` call the same check.
 A plan that exists only in conversation is not ready.

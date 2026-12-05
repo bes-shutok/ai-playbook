@@ -434,6 +434,98 @@ class EvidenceBarBoundaryTests(TempDirCase):
         self.assertIn("- distinct sessions: 3", text)
 
 
+class LatestFolderPerDateTests(TempDirCase):
+    """Monthly distill reads only the latest day folder per calendar date."""
+
+    ASK = "Prepare the canary rollout checklist and verify metrics alerts"
+
+    def distill_text(self):
+        return sd.run_distill(self.out_root(), today=TODAY).read_text(encoding="utf-8")
+
+    def test_two_timestamped_folders_same_date_read_latest_only(self):
+        day = TODAY - timedelta(days=3)
+        other = TODAY - timedelta(days=2)
+        early = f"{day.isoformat()}T060000Z"
+        late = f"{day.isoformat()}T180000Z"
+        write_day_records(self.out_root(), late, [
+            make_saved_record("claude-code", "late-1", asks=[self.ASK]),
+        ])
+        write_day_records(self.out_root(), early, [
+            make_saved_record("zcode", "early-1", asks=[self.ASK]),
+            make_saved_record("codex", "early-2", asks=[self.ASK]),
+        ])
+        write_day_records(self.out_root(), other, [
+            make_saved_record("zcode", "other-1", asks=[self.ASK]),
+            make_saved_record("codex", "other-2", asks=[self.ASK]),
+        ])
+        text = self.distill_text()
+        covered = days_covered_line(text)
+        self.assertIn("2 of 30", covered)
+        self.assertIn(early, covered)
+        self.assertNotIn("unreadable", covered)
+        self.assertIn(f"superseded by a later folder for the same date: {early}", covered)
+        self.assertNotIn(late, covered)
+        self.assertNotIn("early-1", text)
+        self.assertIn("- count: 3", text)
+
+    def test_timestamped_beats_legacy_same_date(self):
+        day = TODAY - timedelta(days=3)
+        other = TODAY - timedelta(days=2)
+        write_day_records(self.out_root(), day, [
+            make_saved_record("zcode", "legacy-1", asks=[self.ASK]),
+            make_saved_record("codex", "legacy-2", asks=[self.ASK]),
+        ])
+        write_day_records(self.out_root(), f"{day.isoformat()}T120000Z", [
+            make_saved_record("claude-code", "new-1", asks=[self.ASK]),
+        ])
+        write_day_records(self.out_root(), other, [
+            make_saved_record("zcode", "other-1", asks=[self.ASK]),
+            make_saved_record("codex", "other-2", asks=[self.ASK]),
+        ])
+        text = self.distill_text()
+        covered = days_covered_line(text)
+        self.assertIn("2 of 30", covered)
+        self.assertIn(f"superseded by a later folder for the same date: {day.isoformat()}", covered)
+        self.assertNotIn("unreadable", covered)
+        self.assertNotIn("legacy-1", text)
+        self.assertIn("- count: 3", text)
+
+    def test_latest_unreadable_has_no_fallback_to_older_same_date(self):
+        day = TODAY - timedelta(days=3)
+        other = TODAY - timedelta(days=2)
+        old = f"{day.isoformat()}T060000Z"
+        bad = f"{day.isoformat()}T180000Z"
+        write_day_records(self.out_root(), old, [
+            make_saved_record("zcode", "old-1", asks=[self.ASK]),
+            make_saved_record("codex", "old-2", asks=[self.ASK]),
+        ])
+        bad_dir = self.out_root() / "session-rem" / bad
+        bad_dir.mkdir(parents=True)
+        (bad_dir / "records.jsonl").write_text("{broken\n", encoding="utf-8")
+        write_day_records(self.out_root(), other, [
+            make_saved_record("zcode", "other-1", asks=[self.ASK]),
+        ])
+        text = self.distill_text()
+        covered = days_covered_line(text)
+        self.assertIn("1 of 30", covered)
+        self.assertIn(f"unreadable day folders skipped: {bad}", covered)
+        self.assertIn(f"superseded by a later folder for the same date: {old}", covered)
+        self.assertNotIn("old-1", text)
+        self.assertEqual(candidates_body_lines(text), ["no candidates"])
+
+    def test_legacy_only_corpus_output_is_unchanged(self):
+        for offset, sid in ((3, "a"), (2, "b")):
+            write_day_records(self.out_root(), TODAY - timedelta(days=offset), [
+                make_saved_record("zcode", f"z-{sid}", asks=[self.ASK]),
+                make_saved_record("codex", f"c-{sid}", asks=[self.ASK]),
+            ])
+        text = self.distill_text()
+        self.assertEqual(days_covered_line(text), "- days covered: 2 of 30")
+        self.assertNotIn("superseded", text)
+        self.assertIn("- count: 4", text)
+        self.assertIn("- distinct days: 2", text)
+
+
 class ReportAndUnreadableTests(TempDirCase):
     """Report content, quote capping, no-candidates body, unreadable folders, atomic replace."""
 

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Account-level quota governor: shared pressure state, four-class evaluator,
-per-lane dispatch verdicts (2026-09-28 account-quota-governor plan).
-
-The class-to-dispatch policy table lives only here; skill prose names the
-classes qualitatively and obeys the verdicts, so the two homes cannot drift.
-Class vocabulary: abundant, tightening, constrained, exhausted, plus unknown
+per-lane dispatch verdicts (2026-09-28 account-quota-governor plan). The
+class-to-dispatch policy table lives only here; skill prose names the classes
+qualitatively and obeys the verdicts, so the two homes cannot drift. Class
+vocabulary: abundant, tightening, constrained, exhausted, plus unknown
 (unusable inputs; fail-open, never read as abundant).
 """
 
@@ -132,11 +131,10 @@ def _mining_usable(mining):
 
 def evaluate_pressure(probe_report, mining, now=None):
     """The four-class evaluator over the probe report plus mined evidence.
-
-    Percent arms and the pause arm classify from the primary window only; a
-    secondary-binding report contributes context but never a class by itself.
-    ``unknown`` when the probe report is unusable and the mining is unusable;
-    absence of data never reads as abundant.
+    Percent arms and the pause arm classify from the primary window only
+    (a secondary-binding report contributes context, never a class);
+    ``unknown`` when probe and mining are both unusable; absence of data
+    never reads as abundant.
     """
     if now is None:
         now = time.time()
@@ -169,6 +167,12 @@ def evaluate_pressure(probe_report, mining, now=None):
 
     if used is not None:
         if used >= EXHAUSTED_PERCENT:
+            minutes = _finite_float(primary.get("minutes_remaining")) if primary is not None else None
+            if used < 100.0 and minutes is not None and minutes >= 30.0:
+                reasons.append(
+                    "primary used_percent {} at or above {} but the start floor holds ({} minutes remaining)".format(
+                        used, EXHAUSTED_PERCENT, minutes))
+                return "constrained", reasons
             reasons.append("primary used_percent {} at or above {}".format(used, EXHAUSTED_PERCENT))
             return "exhausted", reasons
         if used >= CONSTRAINED_PERCENT:
@@ -465,9 +469,8 @@ def _mine_merge(log_dir, now):
 
 def refresh(state_path, log_dir=None, updated_by=None, now=None,
             probe_report=None, runtime=None):
-    """Probe, mine, evaluate, write the shared state, print the consult report.
-    The probe transport and the log mining run outside the lock; only the
-    read-merge-stage-replace window holds it."""
+    """Probe, mine, evaluate, write the shared state, print the consult report;
+    probe transport and log mining run outside the lock, only the read-merge-stage-replace window holds it."""
     if now is None:
         now = time.time()
     import quota_window_probe
@@ -521,12 +524,7 @@ def refresh(state_path, log_dir=None, updated_by=None, now=None,
     if runtime == "zcode":
         mining = _mine_merge(log_dir, now)
     else:
-        mining = {
-            "usable": False,
-            "episode_timestamps": [],
-            "exhaustion_ts_list": [],
-            "days": {},
-        }
+        mining = {"usable": False, "episode_timestamps": [], "exhaustion_ts_list": [], "days": {}}
     klass, reasons = evaluate_pressure(klass_probe, mining, now)
 
     primary = _primary_limit(klass_probe) if _probe_usable(klass_probe) else None

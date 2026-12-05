@@ -154,3 +154,32 @@ Clean units (no findings): transcription-cross-check, ai-harness-friction-audit.
 - docs/history/backlog/2026-11-24-skill-review-skill-stale-pointer-and-restatement-debt.md (findings 1-10)
 
 Worker scratch: docs/tmp/skill-review/2026-11-24-run2/ (worker-a-findings.md, worker-b-findings.md, prep.md).
+
+## Run 3 aggregates (2026-12-05, batch cursor 65; idle-leg dispatch offpeak-87a4283d, session sess_1df4825a, dual-mode scheduler turn)
+
+- Dispatch: registry consult of the 2026-12-05T22:1xZ scheduler turn (authoring slot taken per audit-lane-due); prior failure cause (ceiling-bound lineage delivery) did not replay; batch completed end to end.
+- Corpus: skills 53 directories, maintenance 31 files, open backlog 25 files, total 109 units (down from 274 at run 2: the lessons family-shard consolidation of 2026-12-04 removed the per-lesson maintenance entries; cursor 65 stays below total so no wrap, and the batch named the maintenance segment's tail after the shrink reordered it).
+- Batch (cursor 65-83, 19 maintenance units): lessons/family-g.md, family-h1.md, family-h2.md, family-unclassified.md, machinery-blocker-audit-2026-10-09.md, maintenance-skill-refactor-analysis-2026-10-09.md, operator-directives.md, project-decisions.md, recurring-tasks/fire-outcome-redesign-trigger.md, friction-audit.md, memory-index-audit.md, retriage.md, weekly-measurement-rider.md, weekly-skill-review.md, weekly-workflow-loop-review.md, review-metrics-log.md, seal-sanctioned-exits-pricing-2026-11-15.md, skill-review-log.md, tool-runtime-stats-log.md.
+- Em dash scan: 0 hits over the 232-file live prose corpus (known residuals: none outstanding; the run 2 known-residual retirement holds).
+- Duplication report (OUTCOME: pass, data only): headline rows tool-runtime-stats-log.md 20.0% repeated-span with 1 scriptable candidate (log-row phrasing), fire-outcome-redesign-trigger.md 18.2% (small-file intro overlap); cross-file 10-gram intersections concentrate inside agents-best-practices (SKILL.md <-> source-links.md 147, security-observability 43, skills-and-connectors 38, provider-api-patterns 62; reference-link files, expected shape). Nothing filed from this diagnostic.
+- Byte-budget report (`--check`, OUTCOME: pass, blocking posture): 0 ceiling breaches, 4 advisory ratchet rows (maintenance/CHANGELOG.md 98328 > 95007, scheduling.md 16562 > 16323, state-file.md 72795 > 63252, survey-arms.md 87719 > 85706), 5 pilot-over advisory rows (decisions, failure-cap, guards, scheduling, state-file, survey-arms), 0 caps gaps. No filing (advisory class; the byte-budget gate's own breach report is the record).
+- Upstream arm: eligible rows checked 5 (mattpocock grilling/handoff/domain-modeling/grill-with-docs at pin 2b7ab8c vs main f72828b; ayghri i-have-adhd at pin 5a9244e vs main f53642f). Adopted 2: handoff (upstream freshness-stamp paragraph added to the local body; pin advanced), i-have-adhd (pin advanced; its pin-to-main delta, one example line, was already applied locally). Held 1: domain-modeling (upstream ADR lifecycle section assumes a file-per-ADR home the local fork does not have; question file docs/history/questions/2026-12-05-domain-modeling-adr-lifecycle-fork-adaptation.md + origin filed). Consciously-not-grafted 1: grilling (upstream trimmed a sub-agent clause in a paragraph the local fork restructured; intent exists locally; pin stays). Verified identical 1: grill-with-docs. Supply-chain screen clean on all fetched diffs (prose-only). Report-only rows not re-diffed this run (superpowers, graphify, agterm unpinned, openai pdf, agents-best-practices held); last full check 2026-12-01.
+- Upstream drift finding: i-have-adhd local section 9 diverges from both its pin and upstream main with no recorded fork notice, and the catalog row's re-sync recipe (rsync --delete) would clobber the recorded fork; origin filed, pin advanced with the divergence left standing.
+- Semantic findings: 17 (worker A 8 on the two lesson shards; worker B 9 on the 17 remaining units). Path-and-line evidence: docs/tmp/skill-review/2026-12-05-run3/worker-a-findings.md and worker-b-findings.md. Clean units: family-g.md, family-h2.md, project-decisions.md, seal-sanctioned-exits-pricing-2026-11-15.md, tool-runtime-stats-log.md (operative text), machinery-blocker-audit and maintenance-skill-refactor-analysis (dated snapshots, living homes correctly pointed), plus the previously-flagged defects already fixed on disk (rider duplicated sentence, memory-index charter, weekly-skill-review quarantine pointer).
+- Trial sunset: run count toward the Run 5 review boundary: 3 of 5 (the trial-start wording "three weekly runs from 2026-12-01" reads this run as the first trial-start run; the boundary review fires after Run 5 either way).
+- Foreign untracked files observed during the run, untouched and uncommitted (peer session's work): docs/history/backlog/2026-12-05-claude-runtime-children-skip-blueprint-carriers.md and docs/history/questions/2026-12-05-claude-runtime-child-duty-coverage.md.
+
+## Filed origins (run 3)
+
+- docs/history/backlog/2026-12-05-skill-review-lesson-104-retired-served-dispositions.md (worker A finding 1)
+- docs/history/backlog/2026-12-05-skill-review-landing-receipt-lessons-keyed-on-retired-machinery.md (worker A finding 2)
+- docs/history/backlog/2026-12-05-skill-review-lessons-repetition-clusters-run3.md (worker A findings 3-8, one batched cluster row)
+- docs/history/backlog/2026-12-05-skill-review-standing-record-status-drift-run3.md (worker B findings 1-2)
+- docs/history/backlog/2026-12-05-skill-review-task-bodies-bare-python-invocations.md (worker B finding 3)
+- docs/history/backlog/2026-12-05-skill-review-recurring-task-prose-debt-run3.md (worker B findings 4-7)
+- docs/history/backlog/2026-12-05-skill-review-d18-directive-block-reformat.md (worker B finding 8)
+- docs/history/backlog/2026-12-05-skill-review-fire-outcome-trigger-window-ambiguity.md (worker B finding 9)
+- docs/history/backlog/2026-12-05-skill-review-domain-modeling-adr-lifecycle-upstream-hold.md (upstream hold)
+- docs/history/backlog/2026-12-05-skill-review-i-have-adhd-fork-record-drift.md (upstream drift)
+
+Worker scratch: docs/tmp/skill-review/2026-12-05-run3/ (worker-a-findings.md, worker-b-findings.md).

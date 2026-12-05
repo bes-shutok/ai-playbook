@@ -179,12 +179,12 @@ class ArgContractTests(TempDirCase):
     def test_naive_timestamps_read_as_utc(self):
         rc, _, _ = run_main(self.base_argv(start="2026-11-24T10:00:00", end="2026-11-25T12:00:00"))
         self.assertEqual(rc, 0)
-        self.assertTrue((self.out_root() / "session-rem" / "2026-11-25" / "digest.md").is_file())
+        self.assertTrue((self.out_root() / "session-rem" / "2026-11-25T120000Z" / "digest.md").is_file())
 
     def test_all_stores_missing_completes_with_exit_0(self):
         rc, _, _ = run_main(self.base_argv())
         self.assertEqual(rc, 0)
-        self.assertTrue((self.out_root() / "session-rem" / "2026-11-25" / "digest.md").is_file())
+        self.assertTrue((self.out_root() / "session-rem" / "2026-11-25T180000Z" / "digest.md").is_file())
 
     def test_unexpected_failure_exits_1_with_reason(self):
         blocker = self.tmp / "not-a-dir"
@@ -220,7 +220,7 @@ class DayFolderTests(TempDirCase):
         # 2026-11-25T01:30:00+02:00 is 2026-11-24T23:30 UTC, so the day is the 24th.
         rc, _, _ = run_main(self.base_argv(end="2026-11-25T01:30:00+02:00"))
         self.assertEqual(rc, 0)
-        day = self.out_root() / "session-rem" / "2026-11-24"
+        day = self.out_root() / "session-rem" / "2026-11-24T233000Z"
         for name in ("digest.md", "records.jsonl", "coverage.json"):
             self.assertTrue((day / name).is_file(), name)
 
@@ -237,6 +237,42 @@ class DayFolderTests(TempDirCase):
         jsonl = (day / "records.jsonl").read_text(encoding="utf-8")
         self.assertIn("new-one", jsonl)
         self.assertNotIn("old-one", jsonl)
+
+    def test_same_date_distinct_end_times_leave_two_day_folders(self):
+        first = make_outcome("codex", records=[make_record("codex", "first-one", "2026-11-25T09:00:00Z")])
+        second = make_outcome("codex", records=[make_record("codex", "second-one", "2026-11-25T10:00:00Z")])
+        day_a = sd.run_digest(
+            self.out_root(), WINDOW_START, utc_moment(2026, 11, 25, 9, 30), [first],
+            start_text=WINDOW_TEXT[0], end_text="2026-11-25T09:30:00Z",
+        )
+        before = (day_a / "digest.md").read_bytes()
+        day_b = sd.run_digest(
+            self.out_root(), WINDOW_START, utc_moment(2026, 11, 25, 18, 0), [second],
+            start_text=WINDOW_TEXT[0], end_text="2026-11-25T18:00:00Z",
+        )
+        self.assertNotEqual(day_a, day_b)
+        self.assertEqual(day_a.name, "2026-11-25T093000Z")
+        self.assertEqual(day_b.name, "2026-11-25T180000Z")
+        self.assertEqual((day_a / "digest.md").read_bytes(), before)
+        self.assertIn("2026-11-25", self.read_digest(day_b))
+
+    def test_rerun_replaces_exactly_its_own_folder_files(self):
+        other = sd.run_digest(
+            self.out_root(), WINDOW_START, utc_moment(2026, 11, 25, 9, 30),
+            [make_outcome("codex", records=[make_record("codex", "other-one", "2026-11-25T09:00:00Z")])],
+            start_text=WINDOW_TEXT[0], end_text="2026-11-25T09:30:00Z",
+        )
+        names = ("digest.md", "records.jsonl", "coverage.json")
+        other_before = {n: (other / n).read_bytes() for n in names}
+        old = make_outcome("codex", records=[make_record("codex", "old-one", "2026-11-25T09:00:00Z")])
+        day = self.run_to_files([old])
+        new = make_outcome("codex", records=[make_record("codex", "new-one", "2026-11-25T10:00:00Z")])
+        day_again = self.run_to_files([new])
+        self.assertEqual(day, day_again)
+        self.assertEqual(day.name, "2026-11-25T180000Z")
+        self.assertIn("new-one", (day / "records.jsonl").read_text(encoding="utf-8"))
+        self.assertNotIn("old-one", (day / "records.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual({n: (other / n).read_bytes() for n in names}, other_before)
 
     def test_digest_records_the_window_as_given(self):
         day = self.run_to_files([])
@@ -261,7 +297,7 @@ class DayFolderTests(TempDirCase):
             rc, _, err = run_main(self.base_argv())
         self.assertEqual(rc, 1)
         self.assertIn("boom", err)
-        self.assertFalse((self.out_root() / "session-rem" / "2026-11-25").exists())
+        self.assertFalse((self.out_root() / "session-rem" / "2026-11-25T180000Z").exists())
 
     def test_files_are_written_by_replace_not_in_place(self):
         real_replace = os.replace
@@ -447,7 +483,7 @@ class FrictionSignalsTests(TempDirCase):
         rc, _, _ = run_main(self.base_argv(zcode_db=store))
         self.assertEqual(rc, 0)
         text = self.read_digest(
-            self.out_root() / "session-rem" / "2026-11-25")
+            self.out_root() / "session-rem" / "2026-11-25T180000Z")
         self.assertIn("Edit: stale-read", text)
         self.assertIn("## Friction signals", text)
         self.assertNotIn("/secret/path.py", text)
@@ -597,7 +633,7 @@ class CoverageTests(TempDirCase):
             self.assertEqual(outcome.line(), f"{agent}: adapter not installed")
         rc, _, _ = run_main(self.base_argv())
         self.assertEqual(rc, 0)
-        digest_text = self.read_digest(self.out_root() / "session-rem" / "2026-11-25")
+        digest_text = self.read_digest(self.out_root() / "session-rem" / "2026-11-25T180000Z")
         self.assertEqual(
             coverage_lines(digest_text),
             [
@@ -675,7 +711,7 @@ class CoverageTests(TempDirCase):
         rc, _, _ = run_main(self.base_argv(codex_dir=self.tmp / "empty-codex", claude_dir=claude.parent))
         self.assertEqual(rc, 0)
         self.assertEqual(
-            coverage_lines(self.read_digest(self.out_root() / "session-rem" / "2026-11-25")),
+            coverage_lines(self.read_digest(self.out_root() / "session-rem" / "2026-11-25T180000Z")),
             [
                 f"zcode: store missing at {self.tmp / 'zcode.sqlite'}",
                 "codex: 0 sessions in window",
@@ -852,13 +888,26 @@ class OutputRootRefusalTests(TempDirCase):
         (self.repo / ".gitignore").write_text("out\n", encoding="utf-8")
         rc, _, err = run_main(self.base_argv(out_root=self.repo / "out"))
         self.assertEqual(rc, 0, err)
-        self.assertTrue((self.repo / "out" / "session-rem" / "2026-11-25" / "digest.md").is_file())
+        self.assertTrue((self.repo / "out" / "session-rem" / "2026-11-25T180000Z" / "digest.md").is_file())
+
+    def test_probe_judges_the_timestamped_digest_path(self):
+        completed = self.git("init", "-q")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        # A rule matching only the legacy date-only folder must not admit the run.
+        (self.repo / ".gitignore").write_text("out/session-rem/2026-11-25/\n", encoding="utf-8")
+        rc, _, err = run_main(self.base_argv(out_root=self.repo / "out"))
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing", err)
+        # A rule matching the real timestamped folder admits it.
+        (self.repo / ".gitignore").write_text("out/session-rem/2026-11-25T180000Z/\n", encoding="utf-8")
+        rc, _, err = run_main(self.base_argv(out_root=self.repo / "out"))
+        self.assertEqual(rc, 0, err)
 
     def test_output_root_outside_any_repository_proceeds(self):
         plain = self.tmp / "plain"
         rc, _, err = run_main(self.base_argv(out_root=plain))
         self.assertEqual(rc, 0, err)
-        self.assertTrue((plain / "session-rem" / "2026-11-25" / "digest.md").is_file())
+        self.assertTrue((plain / "session-rem" / "2026-11-25T180000Z" / "digest.md").is_file())
 
 
 if __name__ == "__main__":

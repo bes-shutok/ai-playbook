@@ -743,3 +743,15 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-04 (playbook repo, family-shard execution Task 3 review r1): re-pointing the lessons-recall hook's project-corpus read through the new loader dropped the inline `except OSError` arm; a chmod-000 replica probe showed the hook discarding the healthy user-corpus menu on an unreadable project corpus, a regression invisible in the diff, caught only by the adversarial probe and fixed in the focused round.
 
 **Trigger:** a diff that swaps inline try/except handling for a call into a shared helper, loader, or client.
+
+## 615. A Failed zsh Glob Aborts the Whole Command Line
+
+**Principle:** Family B (mechanics: zsh aborts the entire input line when filename generation matches nothing, instead of passing the pattern through).
+
+**Trigger:** composing a multi-command zsh line where an early command's argument carries a glob over a possibly empty directory.
+
+**Rule:** never let a possibly-empty glob sit mid-chain ahead of commands whose effects you need. Run the glob-dependent command as its own call, or pre-check the directory, so a zero-match glob cannot cancel the rest of the line.
+
+**Why:** witnessed 2026-12-06 (playbook repo, an answer-flow survey): a chain opened with `grep -l pattern docs/history/prompts/plan/*.md` against an empty directory. The shell refused the line with `no matches found`, and the three later commands never ran. The re-run split the glob command out, and each probe answered on its own.
+
+**See also:** 330 (an unquoted `=` token kills the chain the same way), 43 (state re-derivation per call); no instruction-file citation, corpus-side discoverability only.

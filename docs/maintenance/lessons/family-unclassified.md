@@ -388,13 +388,13 @@ A fresh execution worktree's wholesale reviews transfer-in (the Worktree-first s
 
 **See also:** #100 (peer-held primary checkout landings), #85 (release-summary claims follow the witness).
 
-## 104. A Deleted Backlog Origin Row Fails the Origins Archive Gate; Fold It and Delete the Row
+## 104. A Landed Plan's Backlog Origin Row Folds and Deletes in the Same Change
 
-**Rule:** the origins gate's served dispositions for a landed plan's backlog origin row are the repository guidelines' fold-and-delete shapes (an ad-hoc landing's same-change row deletion; an authoring completion's covered flip plus the disposition fold onto the archived plan with the origin file deleted), archived under `rejected/`, or a closed-status header at the top level; a bare deletion with neither fold nor archive reads as `missing` and still fails closed as a straggler. (Posture flip 2026-11-09: the completed/ archive stop being a served disposition; parking under `docs/history/backlog/completed/` is now the origins gate's warning-only posture defect, never a served shape.)
+**Rule:** a landed plan's backlog origin row is deleted in the same change that completes the item, with no `Status:` flip and no move. A record citing the closed item cites the deleting commit or the covering plan under `docs/history/plans/completed/`. No origins-named gate remains in the done boundary, the landing helper, or any script (derived from disk 2026-12-06). The repository guidelines' fold-and-delete clause is the contract and its only enforcement, and the accepted disposition set is that clause alone. Restoring a covered row under `docs/history/backlog/completed/` is the warning-only posture defect the 2026-11-09 posture flip named, never a served disposition.
 
 **Why:** witnessed 2026-10-19 (playbook repo): the silent-strand row was `git rm`-ed as the covering witness and the archive gate refused twice (missing = straggler) until the row was restored under the backlog completed archive with `- **Status:** covered (<plan path>)`; the default completed directory is `docs/history/backlog/completed`, not the plans completed dir.
 
-Re-witnessed 2026-10-20 (playbook repo, execution run): the plan's origin row was deleted by following the repository guidelines' covered-row bullet literally; the closeout's origins gate refused the done commit until the row was restored under the backlog completed archive with a done status naming the covering plan, costing a repair commit before the landing. The guideline bullet now names the archive disposition for a landed plan's origin rows, so the two no longer disagree.
+Re-witnessed 2026-10-20 (playbook repo, execution run): the plan's origin row was deleted by following the repository guidelines' covered-row bullet literally; the closeout's origins gate refused the done commit until the row was restored under the backlog completed archive with a done status naming the covering plan, costing a repair commit before the landing. Both dated witnesses demonstrate the retired shape: the archive gate they appeased is retired, and the guidelines' fold-and-delete clause is the served disposition.
 
 **See also:** #100 (landing helper contracts), #80 (done boundary setup).
 
@@ -855,12 +855,20 @@ surface whose entire safety story is that knob.
 
 **Rule:** a same-change vendored-twin sync (repo skill file -> the runtime
 skills home) happens in or after the change's own landing commit, never
-mid-run while the bytes are unlanded: peer sessions run vendored syncs that
+mid-run while the bytes are unlanded (the twin sync real-path duty in
+plans/task-design owns the per-class timing and keeps the sanctioned
+mid-run write for a real-copy twin and for a link resolving outside every
+repository and run worktree): peer sessions run vendored syncs that
 mirror the runtime home back into the primary checkout, so a mid-run twin
 write lands the unlanded bytes into the primary working tree as modified
 dirt that reads as foreign. When such dirt appears, compare digests against
 the branch's copy before misreading it as foreign: byte-identical dirt
 resolves itself at the landing (the landing makes it zero-delta).
+Under the twin-sync retirement, for work authored after the duty landed
+(2026-12-05), that disposition no longer holds: the landing's dirty-path
+refusal governs byte-identical primary dirt too; pre-duty plans adjudicate
+per lesson 530's preserved history, which owns that era's adjudication;
+lesson 530's narrowed rule (family-d) owns post-duty work.
 
 **Why:** witnessed 2026-11-02 (playbook repo, the docs/tmp drain-arms run):
 the done SKILL.md twin was synced mid-run right after the skill edit; a
@@ -1072,7 +1080,7 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 **Rule:** after any working-tree edit, `git add` the edited path explicitly before the move/commit sequence, and never assume `git mv` carries unstaged working-tree bytes into the commit; on the tree-inequality refusal, commit the diverging bytes (amend) and re-derive the expected tip from disk before retrying the landing.
 
-**Why:** witnessed 2026-11-10 (playbook repo, exec run 20261110T031047Z-6099db40124e): the archive commit landed the pre-edit plan bytes while the disposition edits stayed unstaged; `land_squash.sh`'s tree-inequality check caught it fail-closed before the ref moved. The remedy (add + amend + fresh expected tip) landed clean on the first retry.
+**Why:** witnessed 2026-11-10 (playbook repo, exec run 20261110T031047Z-6099db40124e): the archive commit landed the pre-edit plan bytes while the disposition edits stayed unstaged; `land_squash.sh`'s tree-inequality check caught it fail-closed before the ref moved. The remedy (add + amend + fresh expected tip) landed clean on the first retry. Witnessed again 2026-12-06 (playbook repo, a question-answer landing): the rename staged through `git mv` after working-tree edits carried the pre-edit blob while the edits stayed unstaged at the moved path, and the landing's worktree-dirty stop refused; staging the moved path and amending landed clean on the retry.
 
 **See also:** #327 (re-derive digests from disk), #260 (takeover-landing record citation).
 
@@ -1462,3 +1470,58 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-03 (playbook repo, exec on same-runtime-idle-listing-work-conservation): a rewritten fail-closed span ended with a seven-word clause before the byte-protected lowercase exception sentence. The checker counted the merge as one 29-word sentence, a new over-25 hit on an otherwise clean delta. A reviewer's suggested one-sentence reshape measured 39 words the same way. Three-word leads and a base-versus-head over-25 comparison restored a zero delta.
 
 **See also:** 599 (tick-token regression); none further.
+## 614. A Path Token Burns Several Words of the Sentence-Length Budget
+
+**Trigger:** drafting or tightening prose a sentence-length gate checks, when a clause cites repo paths, file names, or dotted flags.
+
+**Rule:** the word counter splits on underscores as well as dots. `development_lessons.md` counts as three words, `check_sentence_length.py` as four. A three-segment repo path counts as five. Put path citations at the sentence end. Name a file once instead of re-citing its path. Measure the count with the checker after edits, not by eye.
+
+**Why:** witnessed 2026-12-06 (playbook repo, an investigate emission): a Terms sentence citing `est_` and two dotted names measured 27 words while reading as one line. Moving the term definition first and splitting the enumeration at a path citation brought the retell under the gate.
+
+**See also:** 600 (the splitter breaks only before an uppercase letter); no instruction-file citation, corpus-side discoverability only.
+## 608. Gate a mutating step on the gate's own captured exit code, never a pipeline tail
+**Principle:** Family Verification (shell rc discipline): a chain's exit status is the status of its last element.
+
+**Trigger:** chaining a commit, landing, or any mutating step after a gate command whose output is piped through a formatter or summarizer (`gate | tail`, `gate | head`), or chained with a statement separator.
+
+**Rule:** capture the gate command's own exit code before any mutation (`gate ...; rc=$?`, or `set -o pipefail` when a pipeline is unavoidable), then gate the mutation on `test "$rc" -eq 0`. A pipeline's `$?` is its LAST element's status, so `gate | tail -2 && commit` reports the summarizer's status, not the gate's: a red gate lands green. Never separate a gate from its mutation with a separator either; both shapes swallow the same signal at the moment discipline matters.
+
+**Why:** witnessed twice in one repository: a red test suite was committed because the suite command was piped through a summarizer before the `&&` commit, and earlier a hygiene scan's failing status was chained into a commit with a separator. Both commits carried failing-gate changes. The fixed shape captures `rc` from the gate itself and makes the commit conditional on it; the summary tail stays for human output only.
+## 609. A review fold that tightens a reader predicate lands its writer in the same fold
+**Principle:** Family Contract coherence: a read predicate is only as real as the writer that satisfies it.
+
+**Trigger:** a review fold adds or tightens a join, precondition, or match that a consumer evaluates against records another component must produce.
+
+**Rule:** when a fold tightens what a reader demands, grep the producing side in the same fold. If nothing writes what the reader now requires, land the writer obligation in the same change or relax the reader; state the writer in the operative sentence, not only the match shape. After the fold, walk one happy-path record end to end through the new predicate before certifying.
+
+**Why:** witnessed in a plan-execution review: a fold tightened a claimant-join to require a lineage key on the matched row, but the claim path never wrote that key. After any claim the join matched zero rows, so every matched record resolved unknown-held forever; with retention protection the held record became an immortal victim that could saturate later writes. The next review round caught the contradiction; the fix landed the writer obligation beside the tightened predicate.
+## 610. Read session context from the runtime store's labeled usage rows, not a message proxy
+**Principle:** Family Measurement: prefer the labeled counter the runtime already persists over reconstructing an estimate from raw content.
+
+**Trigger:** a boundary context reading feeding a budget-gate decision in a runtime that persists per-turn usage rows in a session store.
+
+**Rule:** when the store exposes per-turn usage rows, read the context estimate as `computed_total_tokens / model_request_count` on the latest completed turn (a labeled per-request average), falling back to a content proxy only when the rows are absent. Verify the row exists before trusting any number, and label the estimate with its source when a gate consumes it.
+
+**Why:** witnessed on a boundary reading: a character-count proxy over message rows returned nothing (schema drift between store versions), while the usage table gave a direct per-request reading on the deciding turn. That reading tripped the ceiling and parked the next unit at a safe boundary instead of starting work that would have walled mid-task; the parked unit carried a payload copy and named discharge actors, so the next slot resumed it cleanly.
+
+## 613. Sync the Lessons-Corpus Index Line in the Same Change as the Entry Rewrite
+
+**Rule:** when a lesson entry's heading changes, update its index line in the corpus index in the same change. The index is the machine-parsed discovery surface, and a stale title teaches readers the retired contract at the layer they scan first.
+
+**Why:** witnessed 2026-12-06: the #104 rewrite renamed the heading and retired the gate statement, and the index line kept the retired title. Three review workers flagged the drift independently; one classed it a same-diff contradiction, and the fix cost a follow-up correction landing. The same-change index convention was already witnessed in the index-maintenance history.
+
+## 617. Add the Promoted Plan to the Answered Question's for-List; Routing Frontmatter Is Not Answer Bytes
+
+**Trigger:** a plan citing an answered question as its Operator decision fails the readiness oracle with "does not list ... in its for: list" because the question predates the plan and its `for:` names only the origin row.
+
+**Rule:** the authoring session that promotes an answered question's row adds the new plan path to that question's `for:` list in one targeted frontmatter edit, keeping the row entry and never touching the answer bytes. The `for:` list is machine-read routing metadata, and the consumption arm's routing decision is exactly what the field records.
+
+**Why:** witnessed 2026-12-06: the session-rem windows question was asked and answered against its backlog row before any plan existed; the promoted plan's oracle failed needs-operator, and the answer's approval was real but unreadable to the gate until the `for:` addition landed on the authoring branch. Editing an answered history file looks forbidden until the answer/field distinction is drawn; the error message names the missing listing but not the sanction.
+
+## 619. Land From Inside the Worktree and Verify the Base Tip Before Teardown
+
+**Trigger:** landing a worktree branch through `scripts/land_squash.sh` from a scripted loop that also tears the worktree and branch down.
+
+**Rule:** run the landing helper from inside the placement root (`cd <worktree> && scripts/land_squash.sh land <task-branch> --base main`), the form the done skill pins as "run from the placement root". Never hand the script to `git -C <worktree>`: git reads the script path as a subcommand name, the helper never runs, and the loop's teardown step then removes a worktree and deletes a branch that never landed. Between the landing attempt and any teardown, re-derive the base tip from disk and treat an unchanged tip as not-landed, never as success by absence of a crash; delete the branch only after the base tip carries the landing.
+
+**Why:** witnessed 2026-12-06 (playbook repo, a maintenance run's disposal loop): the landing was scripted as `git -C "$wt" scripts/land_squash.sh land ...`, git refused the unknown subcommand, and the pass's teardown force-removed the worktrees and deleted the branches while main stayed untouched. Nothing was lost: the payloads were re-derivable, and the loop re-ran with the `cd` form. The misparse's exit status was not the catch; comparing the base tip before and after the pass was. See also: #34 (re-derive landing-helper invocation from the documented contract), #264 (route landings through the helper), #574 (re-landing after a stopped attempt), #200 (lane liveness before teardown).

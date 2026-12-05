@@ -71,6 +71,8 @@ file dated 2026-12-05 puts that direction to the operator.
 Rejected direction: treat the quiet window as a precondition of the standing
 cleanup. The charter states that window for the consolidation pass only.
 
+Update 2026-12-05: the operator answered the question file (standing cleanup, run in-session); the audit's retirement pass fired the same day with backup, drift check, and atomic writes, retiring 258 index rows (352,760 bytes and 1,247 lines down to 278,449 bytes and 990 lines). The residual stays over the 20,000-byte target, 21 marker rows without reachable homes refused and stay, and the consolidation request here stays open under the Filing rule.
+
 Not fixed now: no session may rewrite the index outside the Retirement pass
 member or an operator-approved consolidation run, and this row is the filing the
 charter asks for.

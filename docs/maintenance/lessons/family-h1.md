@@ -1792,7 +1792,11 @@ returned "skipped (out of Gate scope)", and re-reading
 `scripts/cause_check.py` showed the `in_gate_scope` archive-dir exclusion
 behind it while the rename resolution expects the active path; the corrected
 invocation with the active-path spelling returned OUTCOME: pass on the same
-landed bytes.
+landed bytes. Witnessed again 2026-12-05 (playbook repo, a
+landing-correction closeout): the pre-landing probe with the archived
+`completed/` path skipped as out of Gate scope while the branch still
+refused at the landing gate; the active-path spelling measured the real
+delta (pass after the approved correction).
 
 **See also:** #423 (re-derive each load-bearing premise from disk: the
 skip's harm is a record claiming evidence the invocation never produced).
@@ -2042,3 +2046,11 @@ No sibling See-also: the constraint is module-local to the lane's shared state. 
 
 **See also:** #564 (re-derive every carried pointer from disk), #580 (verify prompt instructions on disk before trusting them).
 
+
+## 607. A one-shot automation armed from a session fires back into that session
+
+**Rule:** arming a one-shot carrier from a bound session does not produce fresh context on this runtime. The fire recycles into the arming session's own conversation as a new turn. Route fresh-context continuation through a fresh chat or the recurring parent's fire instead. Never arm a one-shot successor expecting a new session to receive it.
+
+**Why:** witnessed twice on 2026-12-05 in `sess_38162aab`. `automation-e91c9644` fired 18:04 and `automation-1be58ceb` fired 18:28. Both delivered their payloads as turns in the same conversation that armed them. Earlier witness: 2026-12-02, `automation-f9c9b344` (fire delivered into the arming session). A context-wall successor walk that takes the fresh-chat clocked create from a bound session therefore gets no fresh context. The bound session must end at its boundary and leave the durable handoff for the parent's fire or an operator fresh chat.
+
+**See also:** #339 (armed resume payload delivered into a second session makes a two-owner race), #564 (re-derive every carried pointer from disk).

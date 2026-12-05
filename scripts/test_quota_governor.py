@@ -25,14 +25,16 @@ def test_runtime_source_registry_is_shared_by_probe_and_governor():
     assert probe.RUNTIME_SOURCES is quota_sources.RUNTIME_SOURCES
 
 
-def probe_report(used, binding="primary", decision="continue", now=None):
+def probe_report(used, binding="primary", decision="continue", now=None, minutes=60):
     now = now if now is not None else time.time()
     limits = []
     if binding == "primary":
-        limits.append({"kind": "primary", "used_percent": used,
-                       "reset_at_epoch": int(now) + 3600,
-                       "minutes_remaining": 60,
-                       "reset_at_iso": datetime.fromtimestamp(int(now) + 3600).astimezone().isoformat()})
+        entry = {"kind": "primary", "used_percent": used,
+                 "reset_at_epoch": int(now) + 3600,
+                 "reset_at_iso": datetime.fromtimestamp(int(now) + 3600).astimezone().isoformat()}
+        if minutes is not None:
+            entry["minutes_remaining"] = minutes
+        limits.append(entry)
     if binding == "secondary":
         limits.append({"kind": "primary", "used_percent": 10.0,
                        "reset_at_epoch": int(now) + 3600, "minutes_remaining": 60})
@@ -65,11 +67,37 @@ def test_constrained_boundary():
 
 def test_exhausted_boundary():
     assert g.evaluate_pressure(probe_report(94.9), mining(), NOW)[0] == "constrained"
-    assert g.evaluate_pressure(probe_report(95.0), mining(), NOW)[0] == "exhausted"
+    # 95-plus stays constrained while the 30-minute start floor holds.
+    assert g.evaluate_pressure(probe_report(95.0), mining(), NOW)[0] == "constrained"
+    assert g.evaluate_pressure(probe_report(95.0, minutes=15), mining(), NOW)[0] == "exhausted"
+
+
+def test_exhausted_class_qualifies_with_start_floor():
+    # Floor-held: 96.0/101 continues work at elevated usage, the reason
+    # naming the start floor.
+    klass, reasons = g.evaluate_pressure(probe_report(96.0, minutes=101), mining(), NOW)
+    assert klass == "constrained"
+    assert any("start floor" in reason for reason in reasons)
+    # Floor-elapsed: 96.0/15 is exhausted.
+    assert g.evaluate_pressure(probe_report(96.0, minutes=15), mining(), NOW)[0] == "exhausted"
+    # Provider wall: 100.0 is exhausted regardless of the floor.
+    assert g.evaluate_pressure(probe_report(100.0, minutes=101), mining(), NOW)[0] == "exhausted"
+    # Unreadable floor: a missing or malformed minutes_remaining on a 95-plus
+    # reading keeps the exhausted class (fail closed).
+    assert g.evaluate_pressure(probe_report(96.0, minutes=None), mining(), NOW)[0] == "exhausted"
+    assert g.evaluate_pressure(probe_report(96.0, minutes="soon"), mining(), NOW)[0] == "exhausted"
+    # Boundary: exactly 30 minutes still holds the floor.
+    assert g.evaluate_pressure(probe_report(96.0, minutes=30), mining(), NOW)[0] == "constrained"
+    # Unchanged neighbors below the exhausted band.
+    assert g.evaluate_pressure(probe_report(85.0), mining(), NOW)[0] == "constrained"
+    assert g.evaluate_pressure(probe_report(65.0), mining(), NOW)[0] == "tightening"
 
 
 def test_pause_arm_primary_only():
-    assert g.evaluate_pressure(probe_report(96.0, decision="pause"), mining(), NOW)[0] == "exhausted"
+    # The percent branch classifies first: a floor-held 96-percent pause reads
+    # constrained; a floor-elapsed one still reads exhausted.
+    assert g.evaluate_pressure(probe_report(96.0, decision="pause"), mining(), NOW)[0] == "constrained"
+    assert g.evaluate_pressure(probe_report(96.0, decision="pause", minutes=15), mining(), NOW)[0] == "exhausted"
     # Secondary binding at 97 percent with no primary window: percent arms inert.
     no_primary = {"runtime": "zcode", "limits": [{"kind": "secondary", "used_percent": 97.0,
                                                   "reset_at_epoch": int(NOW) + 7200,
@@ -323,7 +351,7 @@ def test_refresh_response_survives_other_runtime_overwrite_after_lock_release(
         yield True
         if not interleaved:
             interleaved = True
-            zcode = probe_report(96.0, decision="pause", now=NOW + 1)
+            zcode = probe_report(96.0, decision="pause", now=NOW + 1, minutes=15)
             original_refresh(str(state_path), log_dir=str(tmp_path),
                              updated_by="zcode", now=NOW + 1,
                              probe_report=zcode, runtime="zcode")
@@ -479,7 +507,7 @@ def test_refresh_primary_exhaustion_still_pauses_codex(tmp_path, monkeypatch):
 
     def run_probe(runtime):
         probed_runtimes.append(runtime)
-        return codex_report(96.0, NOW)
+        return codex_report(96.0, NOW, minutes=15)
 
     monkeypatch.setattr(probe, "run_probe", run_probe)
 
@@ -511,7 +539,7 @@ CODEX_SOURCE = "codex-app-server/account/rateLimits/read"
 ZCODE_SOURCE = "zcode-quota-endpoint"
 
 
-def codex_report(used=42.0, observed=NOW - 20):
+def codex_report(used=42.0, observed=NOW - 20, minutes=60):
     return {
         "runtime": "codex",
         "source": CODEX_SOURCE,
@@ -519,7 +547,7 @@ def codex_report(used=42.0, observed=NOW - 20):
         "limits": [
             {"kind": "primary", "used_percent": used,
              "window_minutes": 300, "window_name": "short",
-             "reset_at_epoch": int(NOW) + 3600, "minutes_remaining": 60,
+             "reset_at_epoch": int(NOW) + 3600, "minutes_remaining": minutes,
              "reset_at_iso": "2030-01-01T00:00:00+00:00"},
             {"kind": "secondary", "used_percent": 12.0,
              "window_minutes": 10080, "window_name": "long",
@@ -735,6 +763,8 @@ def test_older_observation_loses_under_lock_and_returns_only_newer_matching_cach
     newer = codex_report(newer_used, NOW - 1)
     newer_state = g.new_state(NOW + 1)
     newer_state["pressure"].update({
+        # Stored cache state, adopted without re-classification; the mapping
+        # here is fixture convenience, not the classifier's current floor rule.
         "class": "exhausted" if newer_used >= 95 else "abundant",
         "computed_at_epoch": NOW + 1,
         "runtime": stored_runtime, "source": stored_source,
@@ -782,6 +812,8 @@ def test_lock_timeout_uses_only_newer_matching_runtime_cache(
     if cache_kind != "absent":
         cached = g.new_state(NOW)
         cached["pressure"].update({
+            # Stored cache state, adopted without re-classification; seeded
+            # exhausted is fixture convenience, not the classifier's floor rule.
             "class": "exhausted", "computed_at_epoch": NOW,
             "runtime": "codex", "source": CODEX_SOURCE,
             "observed_at_epoch": NOW + 1 if cache_kind == "matching-newer" else NOW - 10,

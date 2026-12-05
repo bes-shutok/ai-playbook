@@ -5,6 +5,7 @@ for:
   - docs/history/backlog/2026-12-04-carrier-payload-composition-defeats-indefinite-operation.md
   - docs/history/backlog/2026-12-04-occupied-pick-boundary-idles-window-no-follow-on.md
   - docs/history/plans/2026-12-04-indefinite-operation-carrier-composition.md
+  - docs/history/plans/2026-12-06-indefinite-operation-idle-causes.md
 ---
 
 # Question: should the arming step default schedule-ask payloads to indefinite operation?

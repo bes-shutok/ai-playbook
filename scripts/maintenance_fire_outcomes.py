@@ -2354,15 +2354,18 @@ def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state"):
     }
 
 
-def _child_entry_protected(entry, now_ms=None):
+def _child_entry_protected(entry, now_ms=None, lineage_keys=None):
     """A children[] entry every appender and trim path must preserve: an
     unresolved permit row, a row still needed by lane or liveness rules
     (a non-terminal outcome), or a terminal row whose parseable
     ``fire_at`` sits inside its own 24-hour own-slot window (the
     ``carrier-retry-arm|`` marker paragraph's slot protection mirrored for
-    the fire-time lineage snapshot). Terminal rows whose fire time is
-    outside their own slot or unparseable are the only proven-safe
-    release candidates."""
+    the fire-time lineage snapshot). A claimant row carrying an unresolved
+    intent's ``retry_origin`` lineage key (added 2026-12-05, the
+    retry-claim-execution-recovery plan) is also preserved while the
+    caller passes the unresolved marker keys. Terminal rows whose fire
+    time is outside their own slot or unparseable are the only
+    proven-safe release candidates."""
     if not isinstance(entry, dict):
         return True
     note = entry.get("note")
@@ -2375,23 +2378,51 @@ def _child_entry_protected(entry, now_ms=None):
     current_ms = _now_ms() if now_ms is None else int(now_ms)
     fire_ms = _parse_ts_ms(entry.get("fire_at"))
     if fire_ms is None:
+        if lineage_keys and isinstance(note, str):
+            tokens = lineage_tokens(note)
+            if tokens.get("state") == "ok" and \
+                    tokens.get("fire_lineage") == "retry" and \
+                    tokens.get("retry_origin") in lineage_keys:
+                return True
         return False
     return within_own_slot(fire_ms, current_ms)
 
 
-def _plan_children_trim(children, cap=CHILD_RETENTION_CAP, now_ms=None):
+def _unresolved_marker_keys(notes):
+    """The keys of every ``carrier-retry-arm|`` marker whose retry payload
+    is still recorded (armed or parked; a finalized marker has null
+    ``payload_path`` and its key no longer protects claimant rows), for
+    the trim paths' claimant-row preservation (added 2026-12-05, the
+    retry-claim-execution-recovery plan)."""
+    keys = set()
+    for note_entry in notes or []:
+        marker = parse_retry_marker(
+            note_entry.get("note") if isinstance(note_entry, dict)
+            else None)
+        if marker is not None and marker.get("payload_path"):
+            keys.add((marker.get("automation_id"),
+                      marker.get("scheduled_at")))
+    return keys
+
+
+def _plan_children_trim(children, cap=CHILD_RETENTION_CAP, now_ms=None,
+                        lineage_keys=None):
     """Plan the keep-last-20 trim for one append without mutating: the
     oldest proven-safe pre-existing victims the append must evict, and
     whether enough of them exist (False when protected entries keep the
     list over the cap, so the append and its create defer). The plan reads
     the pre-append list, so the appended entry never counts as its own
-    trim victim."""
+    trim victim. Callers holding the marker context pass the unresolved
+    ``carrier-retry-arm|`` keys so claimant rows carrying those lineage
+    keys are preserved (added 2026-12-05, the retry-claim-execution-
+    recovery plan)."""
     needed = len(children) + 1 - cap
     if needed <= 0:
         return [], True
     current_ms = _now_ms() if now_ms is None else int(now_ms)
     safe = [index for index, entry in enumerate(children)
-            if not _child_entry_protected(entry, current_ms)]
+            if not _child_entry_protected(entry, current_ms,
+                                          lineage_keys=lineage_keys)]
     if len(safe) < needed:
         return safe, False
     return safe[:needed], True
@@ -2628,8 +2659,9 @@ def acquire_child_create_permit(state_path, target, kind, claim_runtime,
         if not capacity["admits"]:
             return {"status": UNKNOWN, "reason": "runtime-local-capacity-full",
                     "target": target, "capacity": capacity, "no_write": True}
-        victim_indices, complete = _plan_children_trim(children,
-                                                       now_ms=current_ms)
+        victim_indices, complete = _plan_children_trim(
+            children, now_ms=current_ms,
+            lineage_keys=_unresolved_marker_keys(state.get("notes") or []))
         if not complete:
             return {"status": "deferred",
                     "reason": "child-permit-retention-saturated",
@@ -2936,9 +2968,9 @@ def _marker_protected(note_text, now_ms):
     """The newest-30 protection predicate for a ``carrier-retry-arm|``
     victim: a missing or invalid origin ``scheduled_at``, an origin fire
     still inside its 24-hour slot, a non-null ``carrier`` whose
-    ``carrier_scheduled_at`` is missing, invalid, or in-slot, or a parked
-    retry payload still required for discharge. An unparseable same-prefix
-    note is conservative and protected."""
+    ``carrier_scheduled_at`` is missing, invalid, or in-slot, or a retry
+    payload (parked or armed) still required for resolution. An
+    unparseable same-prefix note is conservative and protected."""
     marker = parse_retry_marker(note_text)
     if marker is None:
         return True
@@ -2952,7 +2984,10 @@ def _marker_protected(note_text, now_ms):
         if carrier_sched is None or \
                 now_ms - int(carrier_sched) <= DEFAULT_WINDOW_MS:
             return True
-    if marker.get("disposition") == "parked" and marker.get("payload_path"):
+    if marker.get("payload_path"):
+        # parked or armed: the paired copy stays required until the
+        # completion record resolves the intent (added 2026-12-05, the
+        # retry-claim-execution-recovery plan)
         return True
     return False
 
@@ -3523,6 +3558,34 @@ def derive_retry_candidates(state, members, now_ms, member_targets=None):
     return {"selected": selected, "reports": reports}
 
 
+def _find_marker(state, key, absent_reason):
+    """The one retry marker for ``key`` in the state notes as
+    ``(entry, marker, error)``; ``absent_reason`` is the error when none."""
+    found = None
+    for entry in state.get("notes") or []:
+        marker = parse_retry_marker(
+            entry.get("note") if isinstance(entry, dict) else None)
+        if marker and (marker.get("automation_id"),
+                       marker.get("scheduled_at")) == key:
+            if found is not None:
+                return None, None, "duplicate-retry-marker"
+            found = (entry, marker)
+    if found is None:
+        return None, None, absent_reason
+    return found[0], found[1], None
+
+
+def _contained_payload(payload_root, payload_path):
+    """The resolved payload file when the token stays under the resolved
+    payload root, else None (an unresolvable token is out of root)."""
+    try:
+        root = Path(payload_root).resolve()
+        path = (root / payload_path).resolve()
+    except (OSError, ValueError):
+        return None
+    return path if path.is_relative_to(root) else None
+
+
 def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
                                  deciding_runtime, deciding_session,
                                  target=None, live_worker_rows=None,
@@ -3532,38 +3595,29 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
     payload, then inside one locked targeted edit reread runtime-local live
     workers and unresolved permits (unknown identities conservative),
     reverify the parked marker and the same-target collision state, append
-    the ``(in-session)`` children[] entry only when a slot remains, update
-    the keyed marker to ``disposition=armed`` with null carrier, schedule
-    time, and payload path, and clear ``pending_dispatch`` only when it
-    still names the discharged target. The paired copy is removed only
-    after the edit survives. A full cap, a changed marker, or a collision
-    retains the marker and payload unchanged; parked discharge never calls
-    clocked create."""
+    the ``(in-session)`` children[] entry only when a slot remains, and
+    update the keyed marker to ``disposition=armed`` with null carrier and
+    schedule time, keeping its recorded payload path. The claim retains the
+    marker, the paired copy, and a matching ``pending_dispatch`` through
+    the claimant run and clears nothing (added 2026-12-05, plan
+    docs/history/plans/2026-12-04-retry-claim-execution-recovery.md), so an
+    interruption after the claim and before target work leaves the intent
+    discoverable; the claimant resolves the intent at its completion record
+    through ``finalize_parked_retry_discharge``. A full cap, a changed
+    marker, or a collision retains the marker and payload unchanged; parked
+    discharge never calls clocked create."""
     if not _identity_token(deciding_runtime) or \
             not _identity_token(deciding_session):
         return _unknown("identity-unavailable")
     key = (automation_id, int(scheduled_at_ms))
     stamp = now_iso or iso_from_epoch_ms(_now_ms())
 
-    def _find_marker(state):
-        found = None
-        for entry in state.get("notes") or []:
-            marker = parse_retry_marker(
-                entry.get("note") if isinstance(entry, dict) else None)
-            if marker and (marker.get("automation_id"),
-                           marker.get("scheduled_at")) == key:
-                if found is not None:
-                    return None, None, "duplicate-retry-marker"
-                found = (entry, marker)
-        if found is None:
-            return None, None, "parked-marker-absent"
-        return found[0], found[1], None
-
     try:
         _, state = _load_state(state_path)
     except (OSError, ValueError):
         return _unknown("state-unreadable")
-    _entry, marker, error = _find_marker(state)
+    _entry, marker, error = _find_marker(
+        state, key, "parked-marker-absent")
     if error is not None:
         return _unknown(error, automation_id=automation_id,
                         scheduled_at=int(scheduled_at_ms))
@@ -3574,10 +3628,9 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
     payload_path = marker.get("payload_path")
     if not payload_path:
         return _unknown("payload-pair-missing", automation_id=automation_id)
-    payload_file = None
     if payload_root is not None:
-        payload_file = Path(payload_root) / payload_path
-        if not payload_file.is_file():
+        payload_file = _contained_payload(payload_root, payload_path)
+        if payload_file is None or not payload_file.is_file():
             return _unknown("payload-pair-missing",
                             payload_path=payload_path)
 
@@ -3586,7 +3639,8 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
         if not isinstance(children, list):
             children = []
             state["children"] = children
-        marker_entry, marker, error = _find_marker(state)
+        marker_entry, marker, error = _find_marker(
+            state, key, "parked-marker-absent")
         if error is not None:
             return {"status": UNKNOWN, "reason": error, "no_write": True}
         if marker.get("disposition") != "parked":
@@ -3618,8 +3672,12 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
         if not capacity["admits"]:
             return {"status": "held", "reason": "runtime-local-capacity-full",
                     "capacity": capacity, "no_write": True}
+        # unresolved intent keys: claimant rows carrying one of these
+        # lineage keys survive the trim (added 2026-12-05, the
+        # retry-claim-execution-recovery plan)
         victim_indices, complete = _plan_children_trim(
-            children, now_ms=_parse_ts_ms(stamp))
+            children, now_ms=_parse_ts_ms(stamp),
+            lineage_keys=_unresolved_marker_keys(state.get("notes") or []))
         if not complete:
             return {"status": "deferred",
                     "reason": "child-permit-retention-saturated",
@@ -3640,6 +3698,11 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
             "outcome_reason": None,
             "dispatch_plan_sha": None,
             "quota_signal": None,
+            # the claimant join key: the lineage snapshot binding this row
+            # to the discharged intent (added 2026-12-05, the
+            # retry-claim-execution-recovery plan)
+            "note": "fire_lineage=retry|retry_origin=%s@%s"
+                    % (automation_id, scheduled_at_ms),
             "worktree": None,
             "runtime_id": deciding_runtime,
             "session_id": deciding_session,
@@ -3649,22 +3712,81 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
             children.pop(index)
         marker_entry["note"] = retry_marker_text(
             automation_id, int(scheduled_at_ms), "armed", carrier=None,
-            carrier_scheduled_at=None, payload_path=None)
-        park = state.get("pending_dispatch")
-        if target is not None and isinstance(park, dict) and \
-                _entry_base_target(park.get("target") or "") == target:
-            state["pending_dispatch"] = None
+            carrier_scheduled_at=None, payload_path=payload_path)
+        # retention through the claimant run: a matching pending_dispatch
+        # stays set and the paired copy stays on disk until the completion
+        # record finalizes the intent
         return {"status": "claimed", "reason": "in-session-claim-recorded",
                 "target": target, "payload_path": payload_path}
     outcome = _targeted_state_edit(state_path, mutate,
                                    operation="parked-retry-discharge")
-    if outcome.get("status") == "claimed" and payload_file is not None:
+    return outcome
+
+
+def finalize_parked_retry_discharge(state_path, automation_id,
+                                    scheduled_at_ms, target=None,
+                                    payload_root=None):
+    """The claimant's completion-time finalization of a parked-retry
+    discharge claim (added 2026-12-05, plan
+    docs/history/plans/2026-12-04-retry-claim-execution-recovery.md):
+    inside one locked targeted edit, clear ``pending_dispatch`` only when
+    it still names the discharged target and null the armed marker's
+    payload path; the paired copy is removed only after that state edit
+    survives, and completed work is never replayed. A missing marker or a
+    marker that is not ``armed`` is held without writes."""
+
+    key = (automation_id, int(scheduled_at_ms))
+
+    try:
+        _, state = _load_state(state_path)
+    except (OSError, ValueError):
+        return _unknown("state-unreadable")
+    _entry, marker, error = _find_marker(state, key, "retry-marker-absent")
+    if error is not None:
+        return _unknown(error, automation_id=automation_id,
+                        scheduled_at=int(scheduled_at_ms))
+    if marker.get("disposition") != "armed":
+        return {"status": "held", "reason": "marker-not-armed",
+                "automation_id": automation_id,
+                "scheduled_at": int(scheduled_at_ms)}
+    payload_path = marker.get("payload_path")
+
+    def mutate(state):
+        marker_entry, marker, error = _find_marker(
+            state, key, "retry-marker-absent")
+        if error is not None:
+            return {"status": UNKNOWN, "reason": error, "no_write": True}
+        if marker.get("disposition") != "armed":
+            return {"status": "held", "reason": "marker-not-armed",
+                    "no_write": True}
+        if marker.get("payload_path") != payload_path:
+            return {"status": "held", "reason": "payload-pair-changed",
+                    "no_write": True}
+        marker_entry["note"] = retry_marker_text(
+            automation_id, int(scheduled_at_ms), "armed", carrier=None,
+            carrier_scheduled_at=None, payload_path=None)
+        park = state.get("pending_dispatch")
+        cleared = False
+        if target is not None and isinstance(park, dict) and \
+                _entry_base_target(park.get("target") or "") == target:
+            state["pending_dispatch"] = None
+            cleared = True
+        return {"status": "finalized",
+                "reason": "completion-record-resolution",
+                "target": target, "park_cleared": cleared}
+
+    outcome = _targeted_state_edit(state_path, mutate,
+                                   operation="parked-retry-finalization")
+    if outcome.get("status") == "finalized" and payload_path and \
+            payload_root is not None:
         # consume-after-survival: the paired copy is removed only after the
         # state edit has survived
-        try:
-            payload_file.unlink()
-        except OSError:
-            outcome["payload_removal"] = "failed"
+        payload_file = _contained_payload(payload_root, payload_path)
+        if payload_file is not None and payload_file.is_file():
+            try:
+                payload_file.unlink()
+            except OSError:
+                outcome["payload_removal"] = "failed"
     return outcome
 
 

@@ -1049,7 +1049,10 @@ def _strand_claim_wall_attribution(
             return at_epoch, "recorded-state-wall-record"
 
     # (c) the boundary's budget_pause record sink (the Budget gate
-    # protocol's plan-requirements-<slug>.md file, read-only).
+    # protocol's plan-requirements-<slug>.md file, read-only). The
+    # record's paused_at line is the pause-recorded instant, read the
+    # same one-record-at-a-time way as the first-ISO fallback; a legacy
+    # record without the field keeps that fallback unchanged.
     for base in (root, Path(os.environ.get("TMPDIR") or "/tmp")):
         sink = base / f"plan-requirements-{stem}.md"
         try:
@@ -1058,7 +1061,16 @@ def _strand_claim_wall_attribution(
             continue
         if "budget_pause" not in text:
             continue
-        stall = _strand_stamp_from_text(text)
+        paused = None
+        for line in text.splitlines():
+            field = line.strip()
+            if field.startswith(("-", "*")):
+                field = field[1:].strip()
+            if not field.startswith("paused_at:"):
+                continue
+            paused = _carrier_liveness_epoch_from_iso(field.split(":", 1)[1])
+            break
+        stall = paused if paused is not None else _strand_stamp_from_text(text)
         if stall is not None:
             return stall, "budget-pause-record"
 

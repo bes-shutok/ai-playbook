@@ -4,12 +4,10 @@
 At every task boundary the orchestrator runs the ``check`` subcommand over
 the run's recorded identity (the Phase 0 worktree root and run branch) and
 reads the outcome contract. A fail stops the boundary into the existing
-repair arms (re-transfer inputs from the primary checkout; a surviving
-baseline stays unchanged and is never re-captured, a failed capture records
-the baseline skip record) instead of letting mid-run state loss surface at
-closeout.
+repair arm (re-transfer inputs from the primary checkout) instead of
+letting mid-run state loss surface at closeout.
 
-Six checks, one line each (``<name>: pass <evidence>`` /
+Five checks, one line each (``<name>: pass <evidence>`` /
 ``<name>: fail <observed evidence>`` / ``<name>: skipped``):
 
 - linked      The repo at --repo is a linked worktree: ``git rev-parse
@@ -32,16 +30,10 @@ Six checks, one line each (``<name>: pass <evidence>`` /
               parser, anchored at the facts file's grandparent so the
               default <repo>/.ai-playbook/facts.md layout reads exactly the
               probed file; relative values anchor at --repo).
-- baseline    In --manifest-dir (default docs/tmp under --repo),
-              closeout-baseline.json exists, or closeout-baseline-skip.json
-              exists (the baseline-less closeout arm's skip sibling passes
-              the check); neither fails. This probe's baseline check is an
-              existence witness only; the skip sibling's payload is not
-              validated here.
 
 Outcome contract (scripts/OUTCOME_CONTRACT.md):
 
-- any check fail -> exit 1, ``OUTCOME: fail``, all six check lines reported;
+- any check fail -> exit 1, ``OUTCOME: fail``, all five check lines reported;
 - a git plumbing failure over an EXISTING checkout (a worktree whose
   registration was pruned while its ``.git`` gitfile remains, a corrupt
   gitfile) -> exit 2, ``OUTCOME: indeterminate``, evidence naming the
@@ -51,8 +43,7 @@ Outcome contract (scripts/OUTCOME_CONTRACT.md):
 - usage errors (missing --branch, a nonexistent --repo path) -> exit 3,
   ``OUTCOME: tool_error``;
 - --skip-worktree-checks (primary placement) reports linked, registered, and
-  branch as ``skipped``; the facts, reviews, and baseline checks stay
-  enforced.
+  branch as ``skipped``; the facts and reviews checks stay enforced.
 
 Stdlib only.
 """
@@ -68,12 +59,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import facts_paths
 
-CHECK_NAMES = ("linked", "registered", "branch", "facts", "reviews", "baseline")
+CHECK_NAMES = ("linked", "registered", "branch", "facts", "reviews")
 WORKTREE_CHECK_NAMES = ("linked", "registered", "branch")
-BASELINE_FILENAME = "closeout-baseline.json"
-BASELINE_SKIP_FILENAME = "closeout-baseline-skip.json"
 DEFAULT_FACTS_RELPATH = Path(".ai-playbook") / "facts.md"
-DEFAULT_MANIFEST_RELPATH = Path("docs") / "tmp"
 REVIEWS_FACTS_KEY = "reviews_dir"
 
 
@@ -238,25 +226,6 @@ def _reviews_line(repo: Path, reviews_arg: str | None, facts_path: Path) -> str:
     return f"reviews: fail missing reviews directory {reviews}"
 
 
-def _manifest_dir(repo: Path, manifest_arg: str | None) -> Path:
-    if manifest_arg:
-        return Path(manifest_arg)
-    return repo / DEFAULT_MANIFEST_RELPATH
-
-
-def _baseline_line(manifest_dir: Path) -> str:
-    baseline = manifest_dir / BASELINE_FILENAME
-    skip = manifest_dir / BASELINE_SKIP_FILENAME
-    if baseline.is_file():
-        return f"baseline: pass {baseline}"
-    if skip.is_file():
-        return f"baseline: pass skip sibling {skip}"
-    return (
-        f"baseline: fail neither {BASELINE_FILENAME} nor {BASELINE_SKIP_FILENAME} "
-        f"present in {manifest_dir}"
-    )
-
-
 def cmd_check(args: argparse.Namespace) -> int:
     repo = Path(args.repo)
     if not repo.is_dir():
@@ -272,7 +241,6 @@ def cmd_check(args: argparse.Namespace) -> int:
         facts_path = _facts_path(repo, args.facts)
         lines.append(_facts_line(facts_path))
         lines.append(_reviews_line(repo, args.reviews, facts_path))
-        lines.append(_baseline_line(_manifest_dir(repo, args.manifest_dir)))
     except Indeterminate as exc:
         for line in exc.evidence:
             print(line)
@@ -291,7 +259,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     check = subparsers.add_parser(
-        "check", help="Probe the run worktree, branch, inputs, and baseline."
+        "check", help="Probe the run worktree, branch, and inputs."
     )
     check.add_argument("--repo", required=True, help="The run worktree root (an existing checkout).")
     check.add_argument("--branch", required=True, help="The recorded run branch.")
@@ -304,11 +272,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--reviews",
         default=None,
         help="Reviews directory path (default resolved from the facts file's reviews_dir).",
-    )
-    check.add_argument(
-        "--manifest-dir",
-        default=None,
-        help="Directory holding the closeout baseline (default docs/tmp under --repo).",
     )
     check.add_argument(
         "--skip-worktree-checks",

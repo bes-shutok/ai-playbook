@@ -3,7 +3,7 @@ worth: yes
 reason: land_squash's wip: guard is one level deep; on an all-wip: plan branch (the plans skill's normal checkpoint shape) it lands a wip: subject on main
 where: scripts/land_squash.sh (the tip-message selection guard)
 added: 2026-12-04
-seen: 1
+seen: 2
 level: cause
 ---
 # Backlog: the land_squash wip: fallback degenerates on all-wip: plan branches
@@ -21,3 +21,7 @@ The guard prices only the common tip case (a real message sitting under a traili
 ## Candidate directions
 
 Skip to the first non-`wip:` subject in the range, or fail closed requiring an explicit message when none qualifies. Either change is a script edit and needs the admission witness per the Machinery admission protocol; this row's single incident is in-repo only and does not qualify alone.
+
+## Second witness (2026-12-05)
+
+The Claude overlay child-dispatch plan landed on main as `2ac095f6d` with subject "wip: claude runtime child duty coverage plan draft". Observed: the authoring child reported that `land_squash.sh` kept the first checkpoint subject, and `git log` on main shows that subject. Nothing amended it; the archive commit `9eb1caace` landed after it with a proper subject. This is the all-`wip:` plan branch shape this row names, so the single in-repo witness is now two. Still below the recurrence threshold of 3.

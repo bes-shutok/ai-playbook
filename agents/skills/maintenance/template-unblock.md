@@ -83,7 +83,7 @@ one targeted state edit, or leave the park standing on primitive absence and end
 a parked intent carrying `stop-before-exhaustion` stays standing until the first
 post-reset probe-fresh boundary.
 
-FINAL STEP, after the report: apply directive D-17 (docs/maintenance/operator-directives.md): continue eligible work without a user turn while a target remains and the normal guards pass; a context-management stop does not hold the cycle gate, while an explicit user-paced directive does. Preserve the primary quota pause, empty-queue stop, and explicit current stop request. Use the runtime continuation strategy (fresh session per ZCode pick; same Codex session with compaction at safe boundaries); never ask the user to manage context.
+FINAL STEP, after the report: apply directive D-17 (docs/maintenance/operator-directives.md): continue eligible work without a user turn while a target remains and the normal guards pass; a context-management stop does not hold the cycle gate, while an explicit user-paced directive does. Preserve the primary quota pause, empty-queue stop, and explicit current stop request. Use the runtime continuation strategy (fresh session per ZCode pick; same Codex session with compaction at safe boundaries); never ask the user to manage context. The exit appends exactly one operator-input digest line beside its own records per SKILL.md's format home (dry, stand-down, quota-pause, context-wall, and ceiling-boundary exits included; an exit with no debt records the line with all three fields reading none).
 </prompt>
 
 {REPO_ROOT}: <repository root>
