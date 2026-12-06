@@ -7,14 +7,15 @@ Fix level: cause
 Triggers: T1 yes, T2 yes, T3 no, T4 no
 Resolution: operator
 Operator decision: docs/history/questions/answered/2026-12-05-scheduler-state-children-repair-admission.md
+Operator decision (widen + round extend): docs/history/questions/answered/2026-12-06-scheduler-state-repair-widen-round-extend.md
 Plan review record: the review series .ai-playbook/reviews/2026-12-05-plan-review-scheduler-state-children-writer-shape-drift-no-repair-path-r*.md
 Execution budget: 3h total, largest task 1h
-Executed: no
+Executed: yes
 
 ## Terms
 
 - **Child entry**: one `children[]` object that records one maintenance run.
-- **Completed entry**: one of the six approved in-session author entries with `kind=author`, a documented current or legacy in-session target marker, null `automation_id`, its original `done:` outcome, and one allowlisted missing-key shape. A `progress` outcome without certification completion evidence is live; any progress row is outside this repair scope.
+- **Completed entry**: one of the operator-approved in-session entries with a documented current or legacy in-session target marker, null `automation_id`, a recorded terminal outcome (`done:` for the original six author entries; `done:` or `succeeded` for the widened five), and one allowlisted missing-key shape. A `progress` outcome without certification completion evidence is live; any progress row is outside this repair scope.
 - **Required schema**: the 15 keys in the `state-file.md` example that the verifier requires.
 - **Strict verifier**: the read-only `scripts/scheduler_state_verify.py` check that requires the full child-entry shape.
 - **Repair permission**: one bounded scheduler-turn mode that fills safe missing keys on a completed entry.
@@ -31,24 +32,24 @@ Executed: no
 
 ## Why
 
-The strict scheduler-state check stays red. A sanitized primary-state census found 21 child entries, 7 with missing keys: the six approved in-session author entries plus one pending execution entry outside scope. The 21-entry array also exceeds the verifier's cap of 20. The approved repair must wait until preflight clears those out-of-scope findings. This plan points the writers to the schema and preserves the strict checker while binding any repair to the six approved entries.
+The strict scheduler-state check stays red. A sanitized primary-state census found 21 child entries, 7 with missing keys: the six approved in-session author entries plus one pending execution entry outside scope. The 21-entry array also exceeds the verifier's cap of 20. The approved repair must wait until preflight clears those out-of-scope findings. This plan points the writers to the schema and preserves the strict checker while binding any repair to the operator-approved entries.
 
 ## Gist & Examples
 
-TLDR: Point child writers to one schema and repair the six approved entries only after the strict preflight clears.
+TLDR: Point child writers to one schema and repair only the operator-approved entries after the strict preflight clears.
 
 **Before:** the three append surfaces do not point writers to the full 15-key schema; six approved completed entries are malformed; one pending entry is malformed outside scope; and the state array is over its 20-entry cap.
 
-**After:** each appender points to the one schema example. If preflight shows 20 or fewer entries and no malformed row outside the six-entry allowlist, the bounded repair fills only approved absent values and the strict verifier passes; otherwise the state remains untouched and the plan stays open.
+**After:** each appender points to the one schema example. If preflight shows 20 or fewer entries and no verifier finding outside the approved scope, the bounded repair fills only approved absent values and the strict verifier passes; otherwise the state remains untouched and the plan stays open.
 
-**Edge cases:** the six entries may change or age out before execution; new or changed rows never join the repair set. The repair binds to privacy-safe identity digests and exact missing-key shapes. An over-cap array or malformed out-of-scope row triggers a sanitized no-write hold until existing maintenance resolves it.
+**Edge cases:** approved entries may change or age out before execution (an absent approved digest is already resolved, never an abort); new or changed rows never join the repair set. The repair binds to privacy-safe identity digests and exact missing-key shapes. An over-cap array or malformed out-of-scope row triggers a sanitized no-write hold until existing maintenance resolves it.
 
 ## Outcome
 
 A maintenance turn can write complete child entries and restore the primary state file to a passing strict check without rewriting completed outcomes, when the read-only preflight confirms no over-cap or out-of-scope malformed row remains.
 
 - Scheduled, idle, in-session, fallback, and successor child writers point to the same 15-key schema example.
-- A bounded repair can fill safe missing keys on the six allowlisted completed entries from documented defaults or direct evidence, after the no-write preflight clears.
+- A bounded repair can fill safe missing keys on the operator-approved completed entries from documented defaults or direct evidence, after the no-write preflight clears.
 - The verifier remains strict and read-only, so malformed or ambiguous state still produces findings.
 
 **Outcome trace:**
@@ -56,15 +57,15 @@ A maintenance turn can write complete child entries and restore the primary stat
 - The repair permission is produced in `state-file.md` (`## State file`), and its one-run state effect is `.ai-playbook/scheduler-state.json`. The same unchanged verifier supplies the read-only preflight hold and the final pass check; the validation block also em-dash-scans the runtime JSON.
 - The strict result is produced by `scripts/scheduler_state_verify.py`; its scoped verification pin is the final `OUTCOME: pass` line.
 
-Follow-up disposition: the run executing this plan owns the read-only preflight and hold. If `children[]` exceeds 20 entries or the strict verifier reports a malformed row outside the six allowlisted identities, make no state write, report sanitized counts, row kind/status, identity digest when available, and missing keys, and keep this plan and backlog origin open. Resume only after normal existing maintenance leaves at most 20 entries and no malformed out-of-scope row; if broader repair is needed, obtain a separate operator decision. Close only when the six identities are repaired or already absent and the unchanged strict verifier returns `OUTCOME: pass` with no unrelated state change.
+Follow-up disposition: the run executing this plan owns the read-only preflight and hold. If `children[]` exceeds 20 entries or the strict verifier reports a finding outside the approved scope, make no state write, report sanitized counts, row kind/status, identity digest when available, and missing keys, and keep this plan and backlog origin open. Resume only after normal existing maintenance leaves at most 20 entries and no out-of-scope finding; if broader repair is needed, obtain a separate operator decision. Close only when every operator-approved identity is repaired or already absent and the unchanged strict verifier returns `OUTCOME: pass` with no unrelated state change.
 
-Gate delta: add one scheduler-turn permission to fill only absent safe fields on the six fingerprinted completed entries, witnessed by the answered 2026-12-05 approval question after a true six-entry catch; begin with the existing strict verifier as a read-only preflight and preview, and make no state write on an over-cap array or malformed out-of-scope row; expected catch frequency is rare, limited to the approved malformed entries; false-positive cost is an incorrect derived state value affecting adjudication, contained by exact identity, in-session shape, and missing-key matches; review and sunset date is 2027-03-05, with removal if no further true catch or explicit operator renewal supports retention; replace partial child-shape and repeated lock-protocol prose in the same files to pay for operative-text growth; add no validator, script, schema field, or writer class; remove no machinery; keep the verifier strict and read-only.
+Gate delta: add one scheduler-turn permission to fill only absent safe fields on the operator-approved fingerprinted completed entries, witnessed by the answered 2026-12-05 approval question after a true catch and widened by the answered 2026-12-06 approval question when the approved set aged out and five drifted completed entries replaced it; begin with the existing strict verifier as a read-only preflight and preview, and make no state write on an over-cap array or malformed out-of-scope row; expected catch frequency is rare, limited to the approved malformed entries; false-positive cost is an incorrect derived state value affecting adjudication, contained by exact identity, in-session shape, and missing-key matches; review and sunset date is 2027-03-05, with removal if no further true catch or explicit operator renewal supports retention; replace partial child-shape and repeated lock-protocol prose in the same files to pay for operative-text growth; add no validator, script, schema field, or writer class; remove no machinery; keep the verifier strict and read-only.
 
 ## Assumptions
 
 - The `state-file.md` example remains the one required-schema source; each writer points to it instead of copying the keys.
 - The existing lock and targeted-edit pattern is sufficient; `scheduler_state_write_lock` and `_targeted_state_edit` already provide a locked reread, fresh-byte recheck, and atomic replacement path.
-- Only the six approved identities listed by privacy-safe digest below are in scope. Re-derive each digest from live primary state during execution, never from a transcript. Require `kind=author`, a documented current `(in-session)` or legacy `(authoring, in-session)` target marker, `automation_id: null`, the original `done:` outcome, schema-valid identity members, and the exact missing-key shape listed beside the digest. A `progress` entry without certification evidence is live; even with completion evidence, it is outside this six-entry authorization. A scheduled author row or non-null `automation_id` is ineligible. The preview reports identity fields, outcome class, missing keys, and proposed values, never raw outcome text. Existing outcomes, other values, array order, array length, top-level fields, and `note` stay unchanged.
+- Only the operator-approved identities listed by privacy-safe digest below are in scope (the original six plus the widened five). Re-derive each digest from live primary state during execution, never from a transcript. Require the approved kind and terminal outcome per set member, a documented current `(in-session)` or legacy `(authoring, in-session)` target marker, `automation_id: null`, schema-valid identity members, and the exact missing-key shape listed beside the digest. A `progress` entry without certification evidence is live; even with completion evidence, it is outside the approved-set authorization. A scheduled author or execute row or non-null `automation_id` is ineligible. The preview reports identity fields, outcome class, missing keys, and proposed values, never raw outcome text. Existing outcomes, other values, array order, array length, top-level fields, and `note` stay unchanged.
 
 **Approved repair identities (privacy-safe):** Each SHA-256 is computed from the UTF-8 encoding of compact JSON with sorted keys for the exact identity object `{kind, target, created_at, outcome, automation_id}`. Re-derive the digest from the primary state and display only the digest and missing-key shape; never print raw outcome text.
 
@@ -76,6 +77,16 @@ Gate delta: add one scheduler-turn permission to fill only absent safe fields on
 | `requested_at`, `fire_at`, `outcome_checked_at`, `progress_mark`, `resume_count`, `outcome_reason` | `8c03cbba768e7ad6989401902c1813136dc76adc54c6152fc7753877cf4b777e` |
 | `requested_at`, `fire_at`, `outcome_checked_at`, `progress_mark`, `resume_count`, `outcome_reason` | `b6778e234b8e72e4d2b9b059c293a43749ba50aecaa6a462ec21627269ab5735` |
 | `outcome_checked_at`, `progress_mark`, `outcome_reason` | `cddc991e378c9ae8e2f300ab96f0bfd21e31cd5b38d927f50b3ee5db4a892021` |
+**Widened repair set (operator-approved 2026-12-06):** the answered question `docs/history/questions/answered/2026-12-06-scheduler-state-repair-widen-round-extend.md` approves five more completed in-session entries by the same digest discipline (kinds author or execute, terminal outcomes). Re-derive from live primary state; the same safe-fill rules apply, `worktree` null for in-session markers.
+
+| Missing keys | Identity SHA-256 |
+| --- | --- |
+| `outcome_checked_at`, `outcome_reason` | `66eb1ff979d210edda5e7387ba9f94e946e5882af7d1c007b105336610e18363` |
+| `outcome_checked_at` | `1a370ff482ae58a097255bb92586b2d831bd5bbc045776b185141f816874a612` |
+| `outcome_reason` | `6c70d125ab94a4b57748c9062784511bc8012d166a3236ea555e8089d21801d8` |
+| `worktree` | `20d9aae39fe7f8ad75a3a7ea2ae9f0049e6894c1490b8c22087af6d42f11d71b` |
+| `worktree` | `c844c43bd32762ca0768b26999b454a9d3a2f107830c02d5e868db23104c91e5` |
+
 - Apply null `requested_at` and `fire_at` only after confirming the in-session marker and null `automation_id`; set `outcome_checked_at` and `progress_mark` null only when exact evidence is absent; use `resume_count: 0` only when there is no resume evidence; set `outcome_reason` to an unambiguous recorded reason or the schema's null default.
 - The primary runtime state may differ from the plan worktree. Runtime repair and verification use the primary checkout state file; it is never staged or committed.
 - The operator approved one narrow repair permission and the strict-checker behavior by answer "1" in `docs/history/questions/answered/2026-12-05-scheduler-state-children-repair-admission.md` on 2026-12-05. The approval covers the writer permission, repair scope, and checker invariant.
@@ -86,18 +97,18 @@ Decision points requiring a grill: operator answer "1" in `docs/history/question
 
 - Keep `scripts/scheduler_state_verify.py` unchanged, strict, and read-only.
 - Use the existing `scheduler_state_write_lock` and `_targeted_state_edit` path for the write. Reread under lock, recheck candidate identity and missing keys, and apply an atomic replacement.
-- Change absent keys only. Never edit `pending` or `in_progress` entries. A `progress` entry without certification evidence is live; any progress entry is outside the six-entry allowlist. Never change an existing value or outcome, trim or reorder `children[]`, or rewrite unrelated state.
+- Change absent keys only. Never edit `pending` or `in_progress` entries. A `progress` entry without certification evidence is live; any progress entry is outside the approved set. Never change an existing value or outcome, trim or reorder `children[]`, or rewrite unrelated state.
 - Use the primary checkout's runtime state only. The gitignored state file is never staged.
 - Add no permanent repair script, validator, gate, schema field, or writer class.
 
 ## Evaluation Criteria
 
 - **Correctness**: if preflight clears, every allowlisted completed entry has all 15 required keys and the unchanged strict verifier returns `OUTCOME: pass`; otherwise the no-write hold preserves state and keeps the plan open.
-- **Data safety**: the write adds only absent safe fields to the six allowlisted entries and preserves every existing field, outcome, array order, array length, top-level value, and every out-of-scope, pending, in-progress, or progress entry.
+- **Data safety**: the write adds only absent safe fields to the operator-approved entries and preserves every existing field, outcome, array order, array length, top-level value, and every out-of-scope, pending, in-progress, or progress entry.
 - **Writer durability**: each actual appender points to the single schema example; no second schema copy exists. The scheduler, fallback, and successor checks require the exact pointer sentence in the same paragraph as the actual append instruction.
 - **Admission**: the permission cites the answered approval question, starts with a read-only preview, records the rare catch frequency and bounded false-positive cost, and has a 2027-03-05 review and sunset decision.
 
-**Done when:** all three writer surfaces point to the schema; the narrow permission is documented; preflight shows at most 20 children and no malformed row outside the allowlist; the six fingerprints are repaired or already absent; the strict verifier passes; and no unrelated state changes occur. A no-write hold is not completion.
+**Done when:** all three writer surfaces point to the schema; the narrow permission is documented; preflight shows at most 20 children and no finding outside the approved scope; every operator-approved fingerprint is repaired or already absent; the strict verifier passes; and no unrelated state changes occur. A no-write hold is not completion.
 
 **Ship when:** none. This is a local maintenance-state correction with no deployment dependency.
 
@@ -172,7 +183,10 @@ assert_append_paragraph agents/skills/maintenance/template-execution.md \
   '## Execution child (execute-plan skill)' \
   'On success, record the successor in the state file children[] as kind execute' \
   'Use the canonical 15-key child-entry example in state-file.md before recording this successor child.' || exit 1
-rg -q -F 'completed-entry repair mode' "$REPO/agents/skills/maintenance/state-file.md" || { echo "missing completed-entry repair permission" >&2; exit 1; }
+assert_append_paragraph agents/skills/maintenance/state-file.md \
+  '## State file' \
+  'Scheduler turns, whose write modes are' \
+  'completed-entry repair mode' || exit 1
 WORKTREE_LIST="$(git worktree list --porcelain)" || { echo "cannot list worktrees" >&2; exit 1; }
 PRIMARY_ROOT="$(printf '%s\n' "$WORKTREE_LIST" | sed -n 's/^worktree //p' | sed -n '1p')"
 test -n "$PRIMARY_ROOT" || { echo "cannot resolve primary checkout" >&2; exit 1; }
@@ -213,21 +227,21 @@ Files:
 - `agents/skills/maintenance/state-file.md`
 - `.ai-playbook/scheduler-state.json` (primary checkout runtime data; gitignored, never staged)
 
-- [ ] In the existing `## State file` section, add a `completed-entry repair mode` to the Scheduler-turn writer class. The section owns sanctioned writer rules, but its existing in-session write pair covers append, completion, and progress refresh for the current session, not retroactive repair of another session's completed entry. Require the exact six identity digests and missing-key shapes in the plan's allowlist, `kind=author`, a documented current or legacy in-session target marker, null `automation_id`, the original `done:` outcome, and otherwise schema-valid identity members. A scheduled author entry, non-null ID, changed outcome, or changed missing-key shape is out of scope. Treat `progress` without authoring certification evidence as live; even progress with evidence is outside this six-entry authorization. Add only absent keys whose values follow the schema defaults or direct evidence; do not normalize outcomes, add a writer class, or add a permanent script. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Specify the values for the confirmed in-session authoring shape: null `requested_at` and `fire_at` only after the target marker and null `automation_id` are verified; null `outcome_checked_at` and `progress_mark` when exact evidence is absent; `resume_count: 0` only when there is no resume evidence; and an evidenced `outcome_reason` or the schema's null default. Preserve every existing outcome. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Before preview or any state write, run the unchanged strict verifier on the primary state as a read-only preflight. If `children[]` exceeds 20 entries or any malformed row is outside the six-entry allowlist, make no state write; report sanitized counts, the out-of-scope row kind/status, and missing keys without raw outcomes; keep this plan and its backlog origin open. The run executing this plan owns the hold and rechecks on resume. Resume only after existing maintenance leaves at most 20 entries and no malformed out-of-scope row; if broader repair is needed, obtain a separate operator decision. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Given an allowlisted completed entry, expects a read-only preview to list its privacy-safe identity digest, `kind`, `target`, `created_at`, `automation_id`, outcome class, exact missing keys, and proposed values before any write; never print raw outcome text. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Safety witness: expects exactly the six allowlisted `done:` in-session author entries with matching identity digests and missing-key shapes to appear in the preview under their outcome class, preserving each original outcome. Given any `pending` or `in_progress` entry, any `progress` entry, a scheduled author entry, non-null `automation_id`, a missing or schema-invalid identity member, a changed digest or missing-key set, or an ambiguous value, expects the repair skips it without mutation and reports why. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Re-derive the six privacy-safe identity digests from the primary state and match each only to its listed missing-key shape; require the documented in-session target marker, `kind=author`, null `automation_id`, and original `done:` outcome. Compare the exact identity and outcome internally under lock, never by array index, while reporting only digest and outcome class. If any digest is absent, any identity or missing-key shape changed, the verifier is already clean, or preflight finds an over-cap or out-of-scope malformed row, do not perform the repair write. Preserve each existing outcome verbatim. [class: IMPLEMENTATION_REQUIRED]
-- [ ] From the preview, use the existing `_targeted_state_edit` path under `scheduler_state_write_lock`; reread and recheck identity and missing keys under lock, then add only those absent values with atomic replacement. Compare the before and after records to confirm all existing values, array order and length, top-level values, and unrelated entries stayed the same. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Replace duplicate lock-acquisition and reread/replace wording in the Task 6 and Human clear instructions with references to the general locked-write contract in this section. Preserve their unique mutation and timeout semantics; delete at least as many operative bytes as the repair mode adds in `state-file.md`. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the unchanged strict verifier on the primary runtime state and expect `OUTCOME: pass`. [class: REPOSITORY_TEST]
-- [ ] Commit the tracked contract change only; keep `.ai-playbook/scheduler-state.json` unstaged. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `docs: allow bounded scheduler state repair` [class: IMPLEMENTATION_REQUIRED]
+- [x] In the existing `## State file` section, add a `completed-entry repair mode` to the Scheduler-turn writer class (landed wording cites the plan's allowlist and the questions corpus). The section owns sanctioned writer rules, but its existing in-session write pair covers append, completion, and progress refresh for the current session, not retroactive repair of another session's completed entry. Require the exact operator-approved identity digests and missing-key shapes in the plan's allowlist (the original six plus the widened five of the answered 2026-12-06 question; kinds `author` or `execute`, terminal outcomes), `kind=author` for the original six, a documented current or legacy in-session target marker, null `automation_id`, the recorded terminal outcome, and otherwise schema-valid identity members. A scheduled author or execute entry, non-null ID, changed outcome, or changed missing-key shape is out of scope. Treat `progress` without authoring certification evidence as live; even progress with evidence is outside the approved-set authorization. Add only absent keys whose values follow the schema defaults or direct evidence; do not normalize outcomes, add a writer class, or add a permanent script. [class: IMPLEMENTATION_REQUIRED]
+- [x] Specify the values for the confirmed in-session authoring shape: null `requested_at` and `fire_at` only after the target marker and null `automation_id` are verified; null `outcome_checked_at` and `progress_mark` when exact evidence is absent; `resume_count: 0` only when there is no resume evidence; and an evidenced `outcome_reason` or the schema's null default. Preserve every existing outcome. [class: IMPLEMENTATION_REQUIRED]
+- [x] Before preview or any state write, run the unchanged strict verifier on the primary state as a read-only preflight. If `children[]` exceeds 20 entries, or any verifier finding (top-level, schema, notes, or children) falls outside the operator-approved repair set's scope, make no state write; report sanitized counts and findings by class, the out-of-scope row kind/status, and missing keys without raw outcomes; keep this plan and its backlog origin open. The run executing this plan owns the hold and rechecks on resume. Resume only after existing maintenance leaves at most 20 entries and no malformed out-of-scope row; if broader repair is needed, obtain a separate operator decision. [class: IMPLEMENTATION_REQUIRED]
+- [x] Given an allowlisted completed entry, expects a read-only preview to list its privacy-safe identity digest, `kind`, `target`, `created_at`, `automation_id`, outcome class, exact missing keys, and proposed values before any write; never print raw outcome text. [class: IMPLEMENTATION_REQUIRED]
+- [x] Safety witness: expects exactly the operator-approved completed entries with matching identity digests and missing-key shapes to appear in the preview under their outcome class, preserving each original outcome. Given any `pending` or `in_progress` entry, any `progress` entry, a scheduled author entry, non-null `automation_id`, a missing or schema-invalid identity member, a changed digest or missing-key set, or an ambiguous value, expects the repair skips it without mutation and reports why. [class: IMPLEMENTATION_REQUIRED]
+- [x] Re-derive the operator-approved privacy-safe identity digests from the primary state and match each only to its listed missing-key shape; require the documented in-session target marker, the approved kind and terminal outcome per set member, null `automation_id`, and schema-valid identity members. Compare the exact identity and outcome internally under lock, never by array index, while reporting only digest and outcome class. An approved digest absent from the live array is already resolved: it neither blocks the write nor joins the preview. Repair proceeds on every still-present entry whose exact approved digest and missing-key shape match. A changed identity or missing-key shape, the verifier already clean, or a preflight finding outside the approved scope still aborts the write. Preserve each existing outcome verbatim. [class: IMPLEMENTATION_REQUIRED]
+- [x] From the preview, use the existing `_targeted_state_edit` path under `scheduler_state_write_lock`; reread and recheck identity and missing keys under lock, then add only those absent values with atomic replacement. Compare the before and after records to confirm all existing values, array order and length, top-level values, and unrelated entries stayed the same. [class: IMPLEMENTATION_REQUIRED]
+- [x] Replace duplicate lock-acquisition and reread/replace wording in the Task 6 and Human clear instructions with references to the general locked-write contract in this section. Preserve their unique mutation and timeout semantics; delete at least as many operative bytes as the repair mode adds in `state-file.md`. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the unchanged strict verifier on the primary runtime state and expect `OUTCOME: pass`. [class: REPOSITORY_TEST]
+- [x] Commit the tracked contract change only; keep `.ai-playbook/scheduler-state.json` unstaged. [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `docs: allow bounded scheduler state repair` [class: IMPLEMENTATION_REQUIRED]
 
 ## Residual findings
 
-Round r4 ended `ready=no`; the review cap permits no further round. These blocking findings remain for operator disposition:
+Round r4 ended `ready=no`; the review cap permits no further round. Operator disposition (2026-12-06, the answered widen + round-extend question): the round cap is extended for one fold re-review (r5), the repair set widens to the five drifted entries, and all three findings fold into the plan text and Task 2 steps above:
 
 - **Repair permission pin:** the validation command searches for `completed-entry repair mode` anywhere in `state-file.md`, so it can pass without confirming the Scheduler-turn writer-class paragraph. **Consequence:** Task 2 may appear validated while no sanctioned repair permission exists.
 - **Partial fingerprint aging:** Task 2 aborts every repair when any approved fingerprint is absent, even if other exact allowlisted entries remain malformed. **Consequence:** the verifier can stay red until every remaining candidate ages out.

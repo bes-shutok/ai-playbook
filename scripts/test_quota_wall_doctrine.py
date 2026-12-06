@@ -872,6 +872,16 @@ SANCTIONED_LANDING_SHAS = (
     # and repaired by this row's execution (row 2026-12-05-quota-
     # wall-doctrine-suite-red-sanctioned-shas-stale).
     "181e1ca2e604e86ae7053f44730a3ad40737647a",
+    # 65dd5eecf (d18-directive-block-reformat execution landing,
+    # squash-landing "docs: reformat D-18 directive body into bulleted
+    # exit-token structure"): rewrote record D-18 (the directive value
+    # rendered as the bulleted exit-token structure). Lesson 473 join
+    # committed in the same change-set, not missed at landing; the sha
+    # named here is the branch tip because a squash landing's mainline
+    # sha does not exist pre-landing, and the same run's archive rider
+    # corrects this entry to that mainline squash sha (precedent: the
+    # post-landing rider entries above).
+    "65dd5eecfc7676a92e84fae64e66fa6cee4118eb",
 )
 
 

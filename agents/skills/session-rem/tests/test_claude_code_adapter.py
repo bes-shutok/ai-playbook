@@ -241,6 +241,11 @@ class TranscriptBuilder:
         self.lines.append(text)
         return self
 
+    def with_uuid(self, uuid):
+        """Attach a record uuid to the last built line (copied history)."""
+        self.lines[-1]["uuid"] = uuid
+        return self
+
     def write(self, case, name, project="proj-demo", mtime=INSIDE, subagents=False):
         folder = case.store / project / ("subagents" if subagents else "")
         folder.mkdir(parents=True, exist_ok=True)
@@ -1158,7 +1163,8 @@ class ThreeStoreAssemblyTests(ClaudeFixtureCase):
 
 
 class MergeTests(ClaudeFixtureCase):
-    """Transcript files that share a session ID merge into one record."""
+    """Transcript files that share a session ID merge into one record; so
+    do files whose records share record identity across session IDs."""
 
     SID = "cc-merged"
 
@@ -1291,6 +1297,218 @@ class MergeTests(ClaudeFixtureCase):
     def test_codex_and_zcode_records_carry_no_earlier_endings_key(self):
         self.assertNotIn("earlier_endings", sd.SessionRecord(agent="codex", session_id="x").to_json_dict())
         self.assertNotIn("earlier_endings", sd.SessionRecord(agent="zcode", session_id="y").to_json_dict())
+
+    def linked_pair(self):
+        """The witnessed shape: two files with different first-record
+        session IDs whose copied history shares record uuids and one
+        failing tool_use_id; the copy carries the shared records under its
+        own session ID and ends later than the original."""
+        original = TranscriptBuilder("cc-orig")
+        original.user_ask("2026-11-25T06:00:00Z", "original early ask").with_uuid("uuid-0")
+        original.user_ask("2026-11-25T07:30:00Z", "shared ask").with_uuid("uuid-1")
+        original.bash_tool_use("2026-11-25T07:40:00Z", "git status", tool_use_id="toolu-shared")
+        original.tool_result("2026-11-25T07:45:00Z", "toolu-shared", True, "shared boom").with_uuid("uuid-2")
+        original.assistant_text("2026-11-25T08:00:00Z", "original ending").with_uuid("uuid-3")
+        original.write(self, "file-original")
+        copy = TranscriptBuilder("cc-copy")
+        copy.user_ask("2026-11-25T07:30:00Z", "shared ask").with_uuid("uuid-1")
+        copy.bash_tool_use("2026-11-25T07:40:00Z", "git status", tool_use_id="toolu-shared")
+        copy.tool_result("2026-11-25T07:45:00Z", "toolu-shared", True, "shared boom").with_uuid("uuid-2")
+        copy.assistant_text("2026-11-25T09:00:00Z", "copy ending").with_uuid("uuid-4")
+        copy.write(self, "file-copy")
+
+    def test_files_sharing_record_identity_merge_across_session_ids(self):
+        self.linked_pair()
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(skipped, 0)
+        record = records[0]
+        self.assertEqual(record.session_id, "cc-orig")  # earliest-start file's
+        self.assertEqual(record.tool_failures, ["toolu-shared: shared boom"])
+        signals = sd.friction_signals([record])
+        self.assertEqual(sum(count for _, _, count, _ in signals), 1)
+        self.assertEqual(record.last_outcome, "copy ending")
+        self.assertEqual(record.end, "2026-11-25T09:00:00+00:00")
+        self.assertEqual(record.earlier_endings,
+                         ["2026-11-25T08:00:00+00:00: original ending"])
+        rc, _, _ = run_main(self.digest_argv())
+        self.assertEqual(rc, 0)
+        text = self.digest_text()
+        self.assertIn("## Sessions (1 listed)", text)
+        self.assertNotIn("uuid-1", text)
+        day = self.tmp / "out" / "session-rem" / "2026-11-25T180000Z"
+        saved = json.loads((day / "records.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        self.assertNotIn("record_identity", saved)
+        self.assertNotIn("uuid-1", json.dumps(saved))
+
+    def test_identity_link_is_transitive_across_three_files(self):
+        first = TranscriptBuilder("cc-link-a")
+        first.user_ask("2026-11-25T07:00:00Z", "a ask").with_uuid("uuid-m1")
+        first.assistant_text("2026-11-25T08:00:00Z", "ending a")
+        first.write(self, "file-a")
+        bridge = TranscriptBuilder("cc-link-b")
+        bridge.user_ask("2026-11-25T07:30:00Z", "bridge ask").with_uuid("uuid-m1")
+        bridge.assistant_text("2026-11-25T08:30:00Z", "ending b").with_uuid("uuid-m2")
+        bridge.write(self, "file-b")
+        third = TranscriptBuilder("cc-link-c")
+        third.user_ask("2026-11-25T09:00:00Z", "c ask").with_uuid("uuid-m2")
+        third.assistant_text("2026-11-25T09:30:00Z", "ending c")
+        third.write(self, "file-c")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(records[0].session_id, "cc-link-a")
+
+    def test_disjoint_identity_keeps_two_sessions(self):
+        one = TranscriptBuilder("cc-one")
+        one.user_ask("2026-11-25T08:00:00Z", "one ask").with_uuid("uuid-p1")
+        one.tool_result("2026-11-25T08:10:00Z", "toolu-one", True, "boom one").with_uuid("uuid-p2")
+        one.assistant_text("2026-11-25T08:30:00Z", "ending one").with_uuid("uuid-p3")
+        one.write(self, "file-one")
+        two = TranscriptBuilder("cc-two")
+        two.user_ask("2026-11-25T08:00:00Z", "two ask").with_uuid("uuid-q1")
+        two.tool_result("2026-11-25T08:10:00Z", "toolu-two", True, "boom two").with_uuid("uuid-q2")
+        two.assistant_text("2026-11-25T08:30:00Z", "ending two").with_uuid("uuid-q3")
+        two.write(self, "file-two")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual([record.session_id for record in records], ["cc-one", "cc-two"])
+        self.assertEqual(skipped, 0)
+
+    def test_identity_free_files_keep_todays_merge_behavior_and_bytes(self):
+        early = TranscriptBuilder("cc-noid")
+        early.user_ask("2026-11-25T08:00:00Z", "early ask"
+                       ).assistant_text("2026-11-25T08:10:00Z", "early end")
+        early.write(self, "file-noid-early")
+        late = TranscriptBuilder("cc-noid")
+        late.user_ask("2026-11-25T08:20:00Z", "late ask"
+                      ).assistant_text("2026-11-25T09:00:00Z", "late end")
+        late.write(self, "file-noid-late")
+        solo = TranscriptBuilder("cc-noid-solo")
+        solo.user_ask("2026-11-25T08:00:00Z", "solo ask")
+        solo.write(self, "file-noid-solo")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(skipped, 0)
+        self.assertEqual([record.session_id for record in records], ["cc-noid", "cc-noid-solo"])
+        self.assertEqual(records[0].to_json_dict(), {
+            "agent": "claude-code",
+            "session_id": "cc-noid",
+            "parent_id": None,
+            "project_dir": PROJECT_DIR,
+            "start": "2026-11-25T08:00:00+00:00",
+            "end": "2026-11-25T09:00:00+00:00",
+            "asks": ["early ask", "late ask"],
+            "last_outcome": "late end",
+            "tool_failures": [],
+            "turn_count": 1,
+            "commands": [],
+            "head_text": ["early ask", "early end"],
+            "tail_text": [],
+            "earlier_endings": ["2026-11-25T08:10:00+00:00: early end"],
+        })
+        self.assertEqual(list(records[1].to_json_dict()), list(sd.RECORD_KEYS))
+
+    def test_merged_record_json_carries_no_identity_key(self):
+        self.linked_pair()
+        solo = TranscriptBuilder("cc-solo-ident")
+        solo.user_ask(iso(INSIDE), "solo ask").with_uuid("uuid-s1")
+        solo.write(self, "cc-solo-ident")
+        records, _, _, _, _ = self.read()
+        merged_data = records[0].to_json_dict()
+        self.assertEqual(list(merged_data)[:len(sd.RECORD_KEYS)], list(sd.RECORD_KEYS))
+        self.assertEqual(set(merged_data), set(sd.RECORD_KEYS) | {"earlier_endings"})
+        self.assertEqual(set(records[1].to_json_dict()), set(sd.RECORD_KEYS))
+
+    def test_same_session_id_files_sharing_identity_stay_one_record(self):
+        first = TranscriptBuilder("cc-same")
+        first.user_ask("2026-11-25T08:00:00Z", "first ask").with_uuid("uuid-same-1")
+        first.assistant_text("2026-11-25T08:10:00Z", "first end")
+        first.write(self, "file-same-a")
+        second = TranscriptBuilder("cc-same")
+        second.user_ask("2026-11-25T08:20:00Z", "second ask").with_uuid("uuid-same-1")
+        second.assistant_text("2026-11-25T09:00:00Z", "second end")
+        second.write(self, "file-same-b")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual([record.session_id for record in records], ["cc-same"])
+        self.assertEqual(skipped, 0)
+
+    def test_shared_tool_call_id_alone_links_two_session_ids(self):
+        one = TranscriptBuilder("cc-tool-one")
+        one.user_ask("2026-11-25T08:00:00Z", "one ask")
+        one.tool_result("2026-11-25T08:10:00Z", "toolu-only", True, "boom")
+        one.assistant_text("2026-11-25T08:30:00Z", "end one")
+        one.write(self, "file-tool-a")
+        two = TranscriptBuilder("cc-tool-two")
+        two.tool_result("2026-11-25T08:10:00Z", "toolu-only", True, "boom")
+        two.assistant_text("2026-11-25T08:40:00Z", "end two")
+        two.write(self, "file-tool-b")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].tool_failures, ["toolu-only: boom"])
+        self.assertEqual(skipped, 0)
+
+    def test_shared_uuid_on_out_of_window_records_still_links(self):
+        original = TranscriptBuilder("cc-old-orig")
+        original.user_ask("2026-11-23T10:00:00Z", "old shared ask").with_uuid("uuid-old-shared")
+        original.user_ask("2026-11-25T08:00:00Z", "original new ask")
+        original.assistant_text("2026-11-25T08:30:00Z", "orig end")
+        original.write(self, "file-old-orig")
+        copy = TranscriptBuilder("cc-old-copy")
+        copy.user_ask("2026-11-23T10:01:00Z", "old shared ask").with_uuid("uuid-old-shared")
+        copy.user_ask("2026-11-25T09:00:00Z", "copy new ask")
+        copy.assistant_text("2026-11-25T09:30:00Z", "copy end")
+        copy.write(self, "file-old-copy")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(skipped, 0)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].session_id, "cc-old-orig")
+
+    def test_error_result_without_tool_use_id_keeps_failure_text(self):
+        builder = TranscriptBuilder("cc-noid-tool")
+        builder.user_content_items(iso(INSIDE), [{"type": "tool_result", "is_error": True}])
+        builder.assistant_text("2026-11-25T08:30:00Z", "end")
+        builder.write(self, "file-noid-tool")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(skipped, 0)
+        self.assertEqual(records[0].tool_failures, ["None: error"])
+
+    def test_cross_project_shared_identity_links(self):
+        one = TranscriptBuilder("cc-proj-one")
+        one.user_ask("2026-11-25T08:00:00Z", "one ask").with_uuid("uuid-cross-1")
+        one.write(self, "file-cross-one", project="proj-a")
+        two = TranscriptBuilder("cc-proj-two")
+        two.user_ask("2026-11-25T08:10:00Z", "two ask").with_uuid("uuid-cross-1")
+        two.write(self, "file-cross-two", project="proj-b")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual(len(records), 1)
+        self.assertEqual(skipped, 0)
+
+    def test_oversize_lines_contribute_no_identity(self):
+        oversized = {"type": "user", "sessionId": "cc-big", "timestamp": "2026-11-25T08:00:00Z",
+                     "uuid": "uuid-over", "message": {"role": "user", "content": "x" * 100000}}
+        one = TranscriptBuilder("cc-big-one")
+        one.raw_line(json.dumps(oversized))
+        one.user_ask(iso(INSIDE), "ask one").with_uuid("uuid-small-one")
+        one.write(self, "file-big-one")
+        two = TranscriptBuilder("cc-big-two")
+        two.raw_line(json.dumps(oversized))
+        two.user_ask(iso(INSIDE), "ask two").with_uuid("uuid-small-two")
+        two.write(self, "file-big-two")
+        records, _, skipped, oversize, _ = self.read()
+        self.assertEqual(len(records), 2)
+        self.assertEqual(oversize, 2)
+
+    def test_blank_identity_values_never_link(self):
+        one = TranscriptBuilder("cc-blank-one")
+        one.user_ask("2026-11-25T08:00:00Z", "one ask").with_uuid("")
+        one.user_content_items("2026-11-25T08:10:00Z", [{"type": "tool_result", "tool_use_id": "", "is_error": True}])
+        one.write(self, "file-blank-one")
+        two = TranscriptBuilder("cc-blank-two")
+        two.user_ask("2026-11-25T08:00:00Z", "two ask").with_uuid("")
+        two.user_content_items("2026-11-25T08:10:00Z", [{"type": "tool_result", "tool_use_id": "", "is_error": True}])
+        two.write(self, "file-blank-two")
+        records, _, skipped, _, _ = self.read()
+        self.assertEqual([record.session_id for record in records], ["cc-blank-one", "cc-blank-two"])
+        self.assertEqual(skipped, 0)
 
 
 if __name__ == "__main__":

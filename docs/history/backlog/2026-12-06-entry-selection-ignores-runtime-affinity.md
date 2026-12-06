@@ -73,3 +73,9 @@ ready=yes review verdicts, and the operator's stop directive naming the
 dedication (the plan is for the specific agent that can get all needed
 details, in this time Claude); the probe work binds to
 `mcp__ccd_session_mgmt__get_usage` per the claude.md overlay header.
+
+2026-12-06 the operator answered the selection question ok (accepting the
+recommended option 1): the selection sentence package is approved as small
+priced net growth; the approving record with the admission fields is
+docs/history/questions/2026-12-06-entry-selection-runtime-affinity-duty.md,
+and the authoring plan cites it with `Resolution: operator`.

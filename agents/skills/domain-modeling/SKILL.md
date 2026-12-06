@@ -17,10 +17,10 @@ Before writing, resolve where domain docs live:
 2. If the repo is **doc-hierarchy migration-complete** (`doc-hierarchy` skill signal), use:
    - **Glossary (terms only):** `docs/maintenance/glossary.md`
    - **Domain narrative (workflows, entities, invariants):** `docs/architecture/domain-model.md` via `doc-hierarchy-upkeep` when behavior changes; during design sessions, note gaps but do not duplicate full domain-model content into the glossary
-   - **Architectural decisions:** `docs/maintenance/project-decisions.md` (append numbered `## ADR-NNNN` sections; create file lazily)
+   - **Architectural decisions:** one file per ADR under `docs/maintenance/adr/` (`adr-NNNN-short-slug.md`); `docs/maintenance/project-decisions.md` is the one-line index (create both lazily)
 3. **Legacy layouts** (no migration-complete signal): prefer existing files on disk in this order:
    - Glossary: `docs/maintenance/glossary.md`, then `docs/glossary.md`, then root `CONTEXT.md`
-   - Decisions: `docs/maintenance/project-decisions.md`, then `docs/project-decisions.md`, then existing numbered files under `docs/adr/` (append new entries to `project-decisions.md` when that file exists; do not start a parallel ADR tree)
+   - Decisions: keep the existing authoritative ADR home until migration; an existing `docs/adr/` tree receives new ADR files there, and an inline decisions log (`docs/maintenance/project-decisions.md`, then `docs/project-decisions.md`) keeps inline entries; do not start a parallel ADR tree
 4. If none exist, create the glossary file for the active layout when the first term is resolved (doc-hierarchy: `docs/maintenance/glossary.md`; small/legacy repos: root `CONTEXT.md` is acceptable).
 
 Do not introduce root `CONTEXT.md` on migration-complete company service repos; use `docs/maintenance/glossary.md`.
@@ -31,7 +31,7 @@ Do not introduce root `CONTEXT.md` on migration-complete company service repos; 
 |------|-------|---------------|
 | Glossary (`glossary.md` or `CONTEXT.md`) | Ubiquitous language: term definitions, `_Avoid_` aliases | Implementation detail, specs, scratch notes |
 | `domain-model.md` | Workflows, entities, invariants, boundaries (doc-hierarchy) | Ad-hoc term definitions (link to glossary) |
-| `project-decisions.md` | Irreversible or surprising trade-offs as `## ADR-NNNN` entries | Obvious or easily reversed choices; do not create `maintenance/decisions/` or other parallel ADR trees |
+| ADR files (`docs/maintenance/adr/adr-NNNN-*.md`) with the `project-decisions.md` index | Irreversible or surprising trade-offs, one file per ADR; the index holds one line each | Obvious or easily reversed choices; do not create `maintenance/decisions/` or other parallel ADR trees |
 
 Glossary format: [glossary-format.md](glossary-format.md). ADR format: [adr-format.md](adr-format.md).
 
@@ -59,12 +59,12 @@ When a term is resolved, update the glossary file right there. Do not batch thes
 
 ### Offer ADRs sparingly
 
-Only offer to append an ADR section to `project-decisions.md` when the three criteria in [adr-format.md](adr-format.md) (When to offer an ADR) all hold. If any is missing, skip the ADR.
+Only offer to write a new ADR file (and its index line) when the three criteria in [adr-format.md](adr-format.md) (When to offer an ADR) all hold. If any is missing, skip the ADR.
 
 ## Integration Points
 
 ### With `doc-hierarchy` / `doc-hierarchy-upkeep`
-On migration-complete repos, glossary and `project-decisions.md` belong under `docs/maintenance/`; domain narrative belongs in `docs/architecture/domain-model.md`. Canonical paths: `doc-hierarchy/migration-map.md`. After a design session that changes behavior or contracts, invoke `doc-hierarchy-upkeep` in the same PR when applicable.
+On migration-complete repos, glossary, the ADR tree (`docs/maintenance/adr/`), and its index (`project-decisions.md`) belong under `docs/maintenance/`; domain narrative belongs in `docs/architecture/domain-model.md`. Canonical paths: `doc-hierarchy/migration-map.md`. After a design session that changes behavior or contracts, invoke `doc-hierarchy-upkeep` in the same PR when applicable.
 
 ### With `rfc-design` skill
 RFC `# Terminology` is reader-facing design vocabulary for one feature. This skill maintains the **project** glossary and decisions. When grilling or designing an RFC, update the repo glossary for new ubiquitous terms; keep RFC Terminology scoped to that document.

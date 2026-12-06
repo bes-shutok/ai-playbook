@@ -1,3 +1,27 @@
+## 2026-12-07
+
+This release lands eighteen days of maintenance-loop work (2026-11-20 to 2026-12-07): the loop keeps working through quota pauses and carrier ceilings, plan ceremony got cheaper, and review language now follows a plain technical English standard.
+
+### Planning and reviews
+- Plan authoring and execution gained a root-cause gate: a cause pass before new machinery, a lean check at landing, and a question standard for operator asks.
+- Landing ceremonies absorbed riders (origin rows, dispatch entries, question for-lists) directly into plan front matter, and the amendment flow promotes absorbed rows into the plan header block.
+- Review skills now bind their language to the ASD-STE100 plain technical English standard, require verified direct contract consumers and decisive witnesses, and single-home restated rules.
+- The answer skill landed: it records operator answers verbatim, shows the recommended option with its rationale in questions, and disposes served question files.
+
+### Scheduling and automation
+- The maintenance loop now continues through queue and quota pauses, self-resumes after a quota wall, and works to the wall instead of idling at turn boundaries.
+- Carrier machinery gained ceiling dispatch, budget-pause lean carries, a 30-minute start floor for usage-only pauses, state-writer lock guards, and census reconciliation of stale carrier liveness.
+- The session-REM skill records, digests, and merges recurring patterns across daily-active session stores, with streaming audits that keep memory bounded.
+
+### Scripts, tests, and gates
+- Every agent-run Python process now runs under a memory guard (1 GiB default, operator-ack-gated raise, spawn-storm bound), with review-panel remediation pins.
+- The required-suite runner gained retry and duration-cap evidence handling, and sharded-runner tests fabricate process boundaries so they stay deterministic.
+- The lessons corpus moved to a sharded family layout, and the lessons index gate now runs under the memory guard.
+
+### Docs and records
+- The catalog re-synced the i-have-adhd fork under a fork-preserving recipe, upstream skill syncs gained a supply-chain threat assessment, and the pet-project threat model documents the honest race-window guards.
+- The docs/history archive absorbed eighteen days of plans, reviews, lessons, and operator questions; a repo-local git identity override that stamped commits since 2026-11-20 was diagnosed, restored, and recorded.
+
 ## 2026-11-20
 
 This release lands two more weeks of maintenance-loop work (2026-11-09 to 2026-11-20): the largest planning and execution skills became easier to read, the required test suite now runs under strict time caps, and scheduling, release, and review tooling gained new guardrails.

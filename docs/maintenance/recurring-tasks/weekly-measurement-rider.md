@@ -10,7 +10,7 @@ You are running the `recurring task weekly-measurement-rider lane` in the reposi
 
 ## Run procedure
 
-Cost-question rule (added 2026-10-10; origin `docs/history/backlog/2026-10-10-landing-cost-telemetry.md`): per-landing ceremony cost questions answer from `.ai-playbook/metrics/landing-costs.jsonl` (a local read) - the passes below stay scoped to their non-cost sources, byte-untouched.
+Cost-question rule: single-homed in `friction-audit.md` (Cost-question rule, added 2026-10-10); this body's passes stay scoped to their non-cost sources, byte-untouched.
 
 Weekly gate (the task's own due-read): when the newest prior report under the report home (`tool-runtime-stats/` under the resolved tmp directory, newest = lexicographically greatest run-stamped filename) is absent or at least 7 days old, run `scripts/py_guard.sh python3 scripts/tool_runtime_stats.py` (offline; the store path resolves from the `session_store_path` facts key, fallback `$HOME/.zcode/cli/db/db.sqlite`).
 

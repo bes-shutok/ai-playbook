@@ -57,7 +57,7 @@ No `examples/` folder in target schema. Classify per file; never bulk `git mv` t
 | Source | Target |
 |--------|--------|
 | `project-guidelines.md` | `maintenance/project-guidelines.md` |
-| `project-decisions.md` | `maintenance/project-decisions.md` |
+| `project-decisions.md` | `maintenance/project-decisions.md` (one-line ADR index; ADR bodies live in `maintenance/adr/adr-NNNN-short-slug.md`) |
 | `glossary.md` | `maintenance/glossary.md` |
 | `facts.md` (legacy root) | **Step 5b:** promote durable FACT bodies → Layer 2 `architecture/*.md`; index stubs → `.ai-playbook/facts.md`; `git rm` committed `maintenance/facts.md` if present |
 | `company-guidelines.md` | `maintenance/company-guidelines.md` |

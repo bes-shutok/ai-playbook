@@ -755,3 +755,43 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-06 (playbook repo, an answer-flow survey): a chain opened with `grep -l pattern docs/history/prompts/plan/*.md` against an empty directory. The shell refused the line with `no matches found`, and the three later commands never ran. The re-run split the glob command out, and each probe answered on its own.
 
 **See also:** 330 (an unquoted `=` token kills the chain the same way), 43 (state re-derivation per call); no instruction-file citation, corpus-side discoverability only.
+
+## 623. Delete a Plan's Origin Row at the Archive Commit, Never as a Pre-Landing Rider, When Its Cause Evidence Names That Row
+
+**Principle:** Family B (landing mechanics compose each artifact at the boundary whose checks can still see its inputs).
+
+**Trigger:** landing a lean plan whose header carries a `Cause evidence:` line resolving to its own backlog origin row. The row's deletion is staged as a branch rider.
+
+**Rule:** keep the `Executed:` flip as the only pre-landing rider. Delete the origin row in the same run's post-landing archive commit, after the executed evidence exists. The landing duty's "same landing" reads as the landing sequence, not the same commit.
+
+**Why:** witnessed 2026-12-06 (playbook repo). The pre-landing rider deleted the row, and land_squash's test-cmd readiness run refused with `needs-operator: Cause evidence ... does not resolve`. The bounded remedy restored the row on the branch and landed. The row deletion then moved into the archive commit that carried the plan to `completed/`. The open gap row `docs/history/backlog/2026-12-05-plan-readiness-oracle-misses-header-execution-dependency.md` witnesses the oracle side.
+
+**See also:** #55 (the archive rider composition beside the landing critical section).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 628. An Authoring Lane Landing Stays an Open Plan; the Archive Step Belongs to the Execution Closeout
+
+**Principle:** Family B (archive-rider ordering: the archive move, the Executed flip, and the origin-row deletion are the execution closeout's riders, and no other lane may run them; a landing that leaves them undone is complete, not truncated).
+
+**Trigger:** landing a plan authored in the authoring lane, when executor-shaped closeout machinery (archive-and-cleanup, the archive commit recipe) is at hand in the same session.
+
+**Rule:** After the landing helper passes on an authoring branch, stop at the open-plan state: the plan stays at the plans root with Executed: no, origin rows stay on disk, and only the consumed prompt entry is deleted. Run the archive move, the flip, and the row deletions only when an execution run owns the plan's closeout, inside that run's archive commit.
+
+**Why:** witnessed 2026-12-06 (playbook repo). An authoring run archive-committed a freshly landed plan: completed-directory move, an Executed yes flip, and three origin-row deletions, before any execution existed. The executor-shaped archive step pattern-matched because both lanes share the same landing helper and cleanup toolbox. Corrective commits restored the open state; the plan's own lifecycle docs pin which lane owns the archive.
+
+**See also:** #623 (the row deletion rides the archive commit; this lesson pins which run owns that commit), #432 (verify the committed blob after the move).
+
+No instruction-file citation: corpus-side discoverability only.
+## 635. A Walk Decline Route Resolves Through the Owning Skill's Remedy Table
+**Principle:** Family B (single source of truth: when a selection walk declines on a concept owned by another skill, that skill owns the remedy routing, and the entry's trigger flag is only a proxy signal for consulting it).
+
+**Trigger:** a walk carries a decline rule keyed on another skill's trigger taxonomy, and an entry carries the trigger flag while its own cause pass resolved to a lean remedy with no ask condition.
+
+**Rule:** before declining on the referenced concept, read the owning skill's routing text and apply its remedy for the flag's case. A trigger that "does not by itself ask the operator" never declines on its flag alone; a repeat-offender surface never asks by itself, and a passing lean fix goes ahead. Decline only when the entry's own pass ends in the owning skill's ask conditions. Record the resolved reading in the run report so the next walk does not re-derive it blind.
+
+**Why:** witnessed 2026-12-07 (playbook repo). An unattended authoring carrier walked a single plan-lane entry whose cause check fired the recurrence trigger far past its threshold while the entry's verdict resolved lean with no ask condition. The walk's decline rule reads as "recurrence: write a question file instead of a fix". A literal reading deletes the entry and its origin rows and files an operator question. The owning skill states a trigger starts a cause pass and never asks by itself. The entry stayed queued behind a named skip and no question file was written. The wrong reading is destructive: it deletes queued work on a proxy flag.
+
+**See also:** #622 (declare the Triggers line from the counted inputs; the flag-declaration sibling), #565 (a disposition keys on transmitted text; the same single-source shape one layer out).
+
+No instruction-file citation: corpus-side discoverability only.

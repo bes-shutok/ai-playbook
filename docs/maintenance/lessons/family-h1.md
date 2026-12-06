@@ -625,6 +625,8 @@ repair had to satisfy).
 
 **Why:** witnessed 2026-10-19 (playbook repo): a resumed session landed its resume-state section with the correct content but a section stamp two days stale, inherited from a superseded same-session turn's clock; the repair was a follow-up citation-only corrective commit whose message names the mechanism (e418023c2). Re-witnessed 2026-10-19 (same repo, hours after this lesson landed): a backlog row's Filed header and its commit message carried the operator-direction date quoted from an earlier conversation turn's context instead of the write-time date; the misstamp was removed with the row itself when the row was deleted as superseded (517c4e4d7). Re-witnessed 2026-10-19 (same repo, execution lane): an implement worker stamped both of its pins re-aim provenance comments with the plan slug's filename date instead of the write-time date; the Step 1.2b intermediate review caught it and the fix folded before the task 1 boundary commit of the skill-monolith-module-extraction execution run (2026-10-19).
 
+**See also:** #533, #545 (witness copies).
+
 ## 126. Verify a Folded Artifact by Running the Committed Bytes, Not a Transcription
 
 **Principle:** Family H (verify the real thing, not the abstraction: the bytes as committed, not a hand-typed equivalent of them).
@@ -1377,6 +1379,8 @@ worktree, after restore-based reconciliation).
 
 **See also:** #290 (verify the real thing's commit arm), the land-worktree help text naming the source-worktree anchor.
 
+**Superseded (2026-12-06):** this entry keyed its landing-gate steps on the retired `land-worktree` helper and its `check-archive` evidence leg; lesson #99's 2026-11-22 simplification (`e7abdec40`) retired both while keeping helper-routed landings mandatory through `scripts/land_squash.sh`. Lesson #287 owns the reviews-home mirror rule against the live landing route; this entry's witnesses stand as history under that owner.
+
 ## 407. A Carrier Run's Ledger Outcome Is Not Evidence of Mandate Execution
 
 **Principle:** Family H (verify the real thing: an outcome claim is re-derived from the artifacts the outcome implies, never trusted from the ledger that recorded it). **Shape trigger:** a harvest, verification, or resume pass reading a scheduled run's outcome field to decide what executed.
@@ -1813,7 +1817,7 @@ corpus-side discoverability only.
 
 **Why:** witnessed 2026-11-25 (playbook repo, a maintenance exec session): narrative timestamps in the session's ephemeral reporting ran roughly 90 minutes ahead of the real clock and produced a false missed-fire alarm against a healthy recurring carrier; a fresh carrier listing (its recorded last-run and next-fire times) refuted the alarm. The durable artifacts carried dates only, which confined the error to ephemeral surfaces; any consumer keying on the drifted stamps (a liveness alarm, a scheduler arming decision) would have parked or double-fired work.
 
-**See also:** #140 (pin the emitter's real output shape, not an assumed one). No instruction-file citation: the trigger is run-bookkeeping narration; corpus-side discoverability only.
+**See also:** #140 (pin the emitter's real output shape, not an assumed one). No instruction-file citation: the trigger is run-bookkeeping narration; corpus-side discoverability only, #124 (owner).
 
 ## 534. Measure a Resource-Fit Claim at the Boundary of Use
 
@@ -1923,7 +1927,7 @@ No sibling See-also: the constraint is module-local to the lane's shared state. 
 
 **Why:** witnessed 2026-11-27 (playbook repo): a resumed scheduler turn hand-typed a registry's last_run_at and next_due twelve minutes into the future; the next command's date cross-check exposed the drift and both fields were corrected in the same turn, with real-time derivation moved into every later write script.
 
-**See also:** #126 (run the committed bytes, not a transcription - the same anti-transcription discipline applied to verification inputs there and to recorded clock values here), #423 (re-derive every precision-critical value from disk).
+**See also:** #126 (run the committed bytes, not a transcription - the same anti-transcription discipline applied to verification inputs there and to recorded clock values here), #423 (re-derive every precision-critical value from disk), #124 (owner).
 
 ## 547. Retry a Failed Suite from Clean Scratch with a Base-Branch Control
 
@@ -2049,8 +2053,22 @@ No sibling See-also: the constraint is module-local to the lane's shared state. 
 
 ## 607. A one-shot automation armed from a session fires back into that session
 
+**Principle:** Family H
+
 **Rule:** arming a one-shot carrier from a bound session does not produce fresh context on this runtime. The fire recycles into the arming session's own conversation as a new turn. Route fresh-context continuation through a fresh chat or the recurring parent's fire instead. Never arm a one-shot successor expecting a new session to receive it.
 
 **Why:** witnessed twice on 2026-12-05 in `sess_38162aab`. `automation-e91c9644` fired 18:04 and `automation-1be58ceb` fired 18:28. Both delivered their payloads as turns in the same conversation that armed them. Earlier witness: 2026-12-02, `automation-f9c9b344` (fire delivered into the arming session). A context-wall successor walk that takes the fresh-chat clocked create from a bound session therefore gets no fresh context. The bound session must end at its boundary and leave the durable handoff for the parent's fire or an operator fresh chat.
 
 **See also:** #339 (armed resume payload delivered into a second session makes a two-owner race), #564 (re-derive every carried pointer from disk).
+
+## 638. Derive an Exact Site Inventory by Exhaustive Sweep, Not Targeted Greps Seeded by the Origin Row
+
+**Principle:** Family H (verify the real thing: an inventory claimed as exact is a measurement over the surface files, not a restatement of the row's named forms).
+
+**Trigger:** authoring a plan whose scope or Assumptions claims a complete site list (for example "the sites are exactly lines N and M") on a basis of targeted greps for the forms the origin row names.
+
+**Rule:** before claiming an exact site inventory, run one exhaustive mechanical enumeration over each surface file (every interpreter start, command line, or defect-form instance, pattern-class wide rather than form-specific), and derive the validation battery's presence pins and forbidden needles from that sweep's output so every enumerated site flips; a grep that only confirms the row's named forms verifies nothing beyond the row, siblings inside the same must-fix files stay invisible, and a battery built on the partial inventory under-verifies the plan's own absolute claims.
+
+**Why:** witnessed 2026-12-07 (playbook repo, the lessons-index guard authoring run): the plan claimed "exactly" four bare-invocation sites from greps seeded by the origin row's named forms; the r1 review panel's full interpreter-start enumeration found three sibling bare invocations inside the same two must-fix files (a sharded-corpus dup-check alternative and both migrate procedure commands), falsifying the plan's correctness criterion, Outcome sentence, and inventory bullet while every Done-when grep still passed; the fold widened the plan from four to seven sites and extended the battery from four pins and two needles to seven pins and five needles.
+
+**See also:** #571 (the same verify-the-live-surface principle applied to the Triggers header's count source), #7 (re-derive the edit inventory from live bytes at execution start; this is the authoring-side species).

@@ -224,6 +224,8 @@ class SessionRecord:
     computed during growth) and skipped whole records over the per-record
     ceiling before building this record. earlier_endings is set only by the
     Claude Code merge; to_json_dict adds its key only when the list is not empty.
+    record_identity is the Claude Code scan's internal per-file record
+    identity, held only for the merge pass; to_json_dict never emits it.
     """
 
     agent: str
@@ -242,6 +244,10 @@ class SessionRecord:
     codex_failure_classes: list[str] = field(default_factory=list)  # aligned with tool_failures
     # Endings of merged Claude Code transcript files other than the latest one.
     earlier_endings: list = field(default_factory=list)
+    # Per-file record identity the Claude Code scan collects to link copied
+    # history (the records' uuids and the tool_result tool call ids); internal
+    # to the reader pass, never serialized, printed, or persisted.
+    record_identity: set = field(default_factory=set)
 
     def to_json_dict(self) -> dict:
         data = {key: getattr(self, key) for key in RECORD_KEYS}
@@ -881,7 +887,10 @@ class _ClaudeShapeError(Exception):
 
 
 # Every transcript file under the store root: <project>/<file>.jsonl,
-# with child-run transcripts also under <project>/subagents/.
+# with child-run transcripts also under <project>/subagents/. A copied
+# history file can carry a fresh first-record session ID; files whose
+# records share record identity merge across session IDs (the Claude
+# Code store's own part: only this adapter collects identity).
 CLAUDE_TRANSCRIPT_GLOB = "*.jsonl"
 
 
@@ -916,12 +925,16 @@ def _claude_session_record(path, start, end, oversize_box):
     record of the transcript carries a timestamp inside [start, end);
     sidechain says the transcript belongs to a child run: any record
     carrying isSidechain true, or a file under a subagents subfolder.
+    The record's record_identity collects the uuid of every record that
+    carries one and the tool_use_id of every tool_result item, so files
+    sharing copied history link in the merge; it is never serialized.
     """
     path_name = path.name
     chain = BoundedChain()
     asks: list = []
     commands: list = []
     failures: list = []
+    identity: set = set()
     first_moment = None
     last_moment = None
     in_window = False
@@ -942,6 +955,9 @@ def _claude_session_record(path, start, end, oversize_box):
                 raise _ClaudeShapeError(f"transcript line is not JSON in {path_name}") from None
             if not isinstance(record, dict):
                 raise _ClaudeShapeError(f"transcript record is not an object in {path_name}")
+            record_uuid = record.get("uuid")
+            if isinstance(record_uuid, str) and record_uuid:
+                identity.add(record_uuid)
             if record.get("isSidechain") is True:
                 sidechain = True
             kind, stamp = record.get("type"), record.get("timestamp")
@@ -984,10 +1000,13 @@ def _claude_session_record(path, start, end, oversize_box):
                         item_type = item.get("type")
                         if item_type == "tool_result":
                             has_tool_result = True
+                            tool_use_id = item.get("tool_use_id")
+                            if isinstance(tool_use_id, str) and tool_use_id:
+                                identity.add(tool_use_id)
                             if item.get("is_error") is True:
                                 detail = item.get("content")
                                 detail_text = detail if isinstance(detail, str) and detail else "error"
-                                failures.append(f"{item.get('tool_use_id')}: {detail_text}")
+                                failures.append(f"{tool_use_id}: {detail_text}")
                         elif item_type == "text":
                             has_text_item = True
                             text = item.get("text")
@@ -1043,6 +1062,7 @@ def _claude_session_record(path, start, end, oversize_box):
         commands=commands,
         head_text=head,
         tail_text=tail,
+        record_identity=identity,
     )
     return record, in_window, sidechain
 
@@ -1067,7 +1087,10 @@ def _ordered_union(lists):
 
 
 def _merge_claude_group(group):
-    """One merged record for the (record, path) pairs of one session ID."""
+    """One merged record for the (record, path) pairs of one session ID,
+    or of one identity-linked group of session IDs: a copied history file
+    can carry a fresh first-record session ID, and files sharing record
+    identity merge through this same group merge."""
     if len(group) == 1:
         return group[0][0]
     walk = sorted(group, key=lambda pair: (pair[0].start, str(pair[1])))
@@ -1099,11 +1122,37 @@ def _merge_claude_group(group):
 
 
 def _merge_claude_sessions(pairs):
-    """Group (record, path) pairs by session ID and merge each group."""
+    """Group (record, path) pairs by session ID, link the groups whose
+    files share record identity (a copied history file can carry a fresh
+    first-record session ID; the link is transitive), and merge each
+    linked group as one."""
     groups: dict = {}
     for pair in pairs:
         groups.setdefault(pair[0].session_id, []).append(pair)
-    return [_merge_claude_group(group) for group in groups.values()]
+    keys = list(groups)
+    parent = list(range(len(keys)))
+
+    def find(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    # A shared record uuid or tool call id links the first holder's group
+    # with this group; records with no collected identity never link.
+    seen: dict = {}
+    for index, key in enumerate(keys):
+        for record, _path in groups[key]:
+            for id_ in record.record_identity:
+                holder = seen.get(id_)
+                if holder is None:
+                    seen[id_] = index
+                else:
+                    parent[find(index)] = find(holder)
+    linked: dict = {}
+    for index, key in enumerate(keys):
+        linked.setdefault(keys[find(index)], []).extend(groups[key])
+    return [_merge_claude_group(group) for group in linked.values()]
 
 
 def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int, int]:
@@ -1112,9 +1161,13 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
 
     The store is a folder tree with one folder per project holding
     JSON-lines transcript files; a resumed or forked session writes a new
-    file that copies the earlier records under the same session ID, so
-    the files of one session ID merge into one record (earlier endings
-    kept on it). Files are filtered by
+    file that copies the earlier records, so the files of one session ID
+    merge into one record (earlier endings kept on it); the copy can also
+    carry a fresh first-record session ID, so files whose records share
+    record identity (the records' uuid and the tool_result tool_use_id,
+    collected during the scan) merge into one record across session IDs;
+    that identity stays internal to the reader pass and is never
+    serialized. Files are filtered by
     modification time first: a file modified before the window start is
     never read. Among the files read, a session is listed when any of its
     records carries a timestamp inside the window; a child run (records

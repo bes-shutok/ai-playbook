@@ -9,7 +9,7 @@ This standing trigger carries the 30-day read-layer redesign trigger for `script
 
 ## Trigger rule
 
-A seventh defect row on `scripts/maintenance_fire_outcomes.py` landing within 30 days of the fix starts the read-layer redesign without a new question. The 30-day horizon reads as before 2026-12-24, the date the question file's Examples section pinned. Measure the recurrence counter with `scripts/py_guard.sh python3 scripts/cause_check.py seen --repo . scripts/maintenance_fire_outcomes.py` (it counts the defect rows and plans naming the surface in the last 60 days; a new defect row must land inside the window for the trigger to fire, so the raw count alone never meets the trigger).
+A seventh defect row on `scripts/maintenance_fire_outcomes.py` landing within 30 days of the fix starts the read-layer redesign without a new question. The 30-day horizon reads as before 2026-12-24, the date the removed question file's Examples section pinned (recovery: docs/history/plans/completed/2026-11-28-question-file-disposal-regrowth-stop.md Task 5). Measure the recurrence counter with `scripts/py_guard.sh python3 scripts/cause_check.py seen --repo . scripts/maintenance_fire_outcomes.py` (it counts the defect rows and plans naming the surface in the last 60 days; the newest counted defect row must land inside the 30-day horizon for the trigger to fire, so the raw count alone never meets the trigger).
 
 ## Decision record
 

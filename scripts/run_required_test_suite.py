@@ -1800,12 +1800,16 @@ class RequiredTestSuiteRunner:
             if not worker:
                 outcome = "accounting_error"
             elif worker.get("failures") or worker.get("errors"):
-                # A worker that reported exact counts with real failures or
-                # errors failed on content, whatever its exit code: classify
-                # the truth before any accounting verdict.
+                # Real failures or errors failed on content: classify the
+                # truth before any accounting verdict.
                 outcome = "failed"
             elif not worker.get("ok") or not exact or not executed_exact or not counts_exact:
-                outcome = "accounting_error"
+                load_flap = (
+                    worker.get("ok") and not worker.get("failures") and not worker.get("errors")
+                    and collected_count_valid and executed_count_valid
+                    and actual_executed < expected and raw_executed == len(actual_executed)
+                )
+                outcome = "load_flap" if load_flap else "accounting_error"
             elif worker.get("skipped") == worker.get("collected"):
                 outcome = "skipped"
             else:
@@ -1846,18 +1850,17 @@ class RequiredTestSuiteRunner:
         """Return True when a shard record matches the unit-level zero-failure flap shape.
 
         Composes with (and never re-keys) the suite-level signature: zero
-        failures and zero errors, with either an accounting_error carrying
-        intact exactness flags or a timeout stop (including routine silence).
+        failures/errors with an accounting_error carrying intact exactness
+        flags, a timeout stop, or a load_flap (zero failures by construction).
         """
         if record.get("failures") or record.get("errors"):
             return False
         outcome = record.get("outcome")
-        if outcome == "timeout":
+        if outcome in ("timeout", "load_flap"):
             return True
         if outcome == "accounting_error":
             return bool(
-                record.get("collection_exact")
-                and record.get("execution_exact")
+                record.get("collection_exact") and record.get("execution_exact")
                 and record.get("counts_exact")
             )
         return False
@@ -2013,8 +2016,7 @@ class RequiredTestSuiteRunner:
             return self._cancelled_suite(path, queued_at, classification, evidence)
         started_at = time.monotonic()
         # Routine contexts re-base the per-script wall onto the run-level
-        # deadline so a slow but healthy suite rolls up on its own merits;
-        # strict contexts keep the wall byte-equivalent.
+        # deadline so a slow healthy suite rolls up; strict ones keep it exact.
         if self.timeout_context == "strict":
             source_deadline = min(
                 started_at + self.per_script_timeout, self.global_deadline - self.report_reserve,
@@ -2040,8 +2042,7 @@ class RequiredTestSuiteRunner:
         }
         try:
             # Bootstrap the per-run-unique registration directory before any
-            # worker of this suite can spawn; the run-down finally removes it
-            # after the semaphore and gate releases, in their existing order.
+            # worker spawns; the run-down finally removes it after the releases.
             registration_directory = Path(tempfile.mkdtemp(prefix="required-suite-registrations-"))
             _registration_dir_var.set(registration_directory)
             if self.cancelled.is_set():
@@ -2113,10 +2114,8 @@ class RequiredTestSuiteRunner:
             )
             if classification == "unknown-serial" and has_safe_groups and has_multi_id_serial_groups:
                 # Reserve one process slot for whole-class serial work while
-                # isolated methods are sharded, avoiding an internal queue tail
-                # behind a potentially long multi-test class. Singleton whole
-                # classes remain intact and may use the spare time while those
-                # batches run.
+                # isolated methods are sharded, avoiding a queue tail behind a
+                # long class; singleton whole classes keep their spare time.
                 shard_workers = max(1, self.workers - 1)
             shards = _source_shards(collection, policy, shard_workers)
             suite["shard_ids"] = [shard["shard_id"] for shard in shards]

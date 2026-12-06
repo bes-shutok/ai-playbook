@@ -1077,7 +1077,7 @@ When verification needs private registry or cloud credentials (for example AWS S
 
 ## 62. Implementation Plan Checklists Contain Executable Tasks Only
 
-Implementation-plan checklists contain executable plan tasks only. Keep deployed, cross-team, and human-owned conditions under **Ship when** as narrative prose. Checklist exceptions and optional Jira tracking require user confirmation; follow the `plans`, `review-plan`, and `execute-plan` skills for the authoring, review, and execution procedures. Completed history remains immutable under `docs/maintenance/project-decisions.md` ADR-0001.
+Implementation-plan checklists contain executable plan tasks only. Keep deployed, cross-team, and human-owned conditions under **Ship when** as narrative prose. Checklist exceptions and optional Jira tracking require user confirmation; follow the `plans`, `review-plan`, and `execute-plan` skills for the authoring, review, and execution procedures. Completed history remains immutable under `docs/maintenance/adr/adr-0001-immutable-completed-history.md`.
 
 ## 63. Agent-agnostic execute-plan runtime boundary
 

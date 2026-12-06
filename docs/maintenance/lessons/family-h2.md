@@ -92,6 +92,8 @@ before every measurement, the surface a hand probe must copy.
 
 ## 618. Prove a Content Gate's Green Polarity Against the File's Real Wrap Shape
 
+**Principle:** Family H
+
 An authoring-time red run proves only the failing side of a pinned content
 gate: the span count was zero. The gate exited one as designed. The gate's
 matcher is line-based, and the target file soft-wraps its rule text. A
@@ -139,5 +141,101 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-06 (playbook repo, a lean authoring run). The authoring count ran un-excluded from the branch worktree and returned 3. It counted the plan itself, its origin row, and one prior row; the canonical both-origins-excluded computation returned 1, below the threshold. The r2 review recomputed it, flipped the header to no, and un-armed the landing lean check that the plan's byte-based receipt would have failed.
 
 **See also:** #571 (the opposite direction: the gate's no-exclusion count outranking the origin census when it refuses a false no).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 624. Pass the State File Path to scheduler_state_write_lock, Never the Checkout Directory
+
+**Principle:** Family H (verify the real thing: a lock's exclusion domain is the caller-passed file path). Every writer must resolve to the same inode.
+
+**Trigger:** a targeted scheduler-state edit wrapping `scheduler_state_write_lock` for `.ai-playbook/scheduler-state.json`.
+
+**Rule:** the helper's first argument is the state file path; the lock file is the sibling of that path. A cwd argument such as `.` scatters a second lock file at the repo root. Two writers holding different inodes lose mutual exclusion until new acquisitions converge on the canonical path again.
+
+**Why:** witnessed 2026-12-06 (playbook repo). A `.` argument created `scheduler-state.lock` at the repo root while a peer session held the canonical `.ai-playbook/scheduler-state.lock`. Relocating the stray file overwrote the peer's metadata inode. One write window ran serialized against nothing. Re-derive state fields after any such window.
+
+**See also:** #620 (locating shared-state records by identity fields).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 625. A Readiness-Oracle Gate Line Is a Token Grammar, Not Prose
+
+**Principle:** Family H (verify the real thing: run the gate early and read its refusal as a grammar error first).
+
+**Trigger:** authoring a `Resolution: lean` plan whose readiness oracle refuses with `needs-operator` over a header line the author believes is prose.
+
+**Rule:** the oracle parses header gate lines mechanically. Every `Cause evidence:` token must split, on whitespace and commas, into a repo path that exists (a `path:line` suffix is stripped first) or a commit that resolves; connecting words, semicolons, and parenthetical prose each become unresolved tokens. Keep the line to bare comma-separated resolvable tokens and carry the narrative in a separate note line or the Why section. Sibling-plan header values are not derivations: copy the entry's own machinery verdict into the Triggers line, because lean plus a yes on the machinery trigger is itself a needs-operator refusal.
+
+**Why:** witnessed 2026-12-06 (playbook repo). A lean plan authoring run copied `T2 yes` from a sibling header and wrote a narrative Cause evidence line; the readiness oracle refused twice at certification time, after both review rounds had already certified the body. Two header-only correction commits and an oracle re-run followed; the reviewed body never changed.
+
+**See also:** #622 (declaring the Triggers line from the both-origins-excluded count).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 626. Fabricate a Sharded-Runner Test's Process Boundary, Never a Live Subprocess
+
+**Principle:** Family H (verify the real thing: the fabricated artifact is derived from a real captured instance so it carries the parser's full contract, while the process seam stays patched so the test never rolls environment dice).
+
+**Trigger:** writing or repairing an end-to-end test for a sharded runner whose worker and collection stages emit machine-parsed result markers.
+
+**Rule:** patch the seams (the worker launcher and the per-shard run) and return fabricated result objects; never let the test spawn the real subprocess to produce them. A real subprocess re-introduces exactly the load nondeterminism the runner machinery exists to control, and a timeout margin bump only narrows the window. Derive the fabricated marker from a real captured instance so every key a downstream parser reads is present: a hand-minimal marker passes the assertion, then crashes the grouping stage with a classification-shaped failure that reads as a code defect, not a fixture defect.
+
+**Why:** witnessed 2026-12-06 (playbook repo). An end-to-end test for the suite-red shard classification drove a real collection subprocess. Under fleet load it flaked a collection error into a classification the test never exercised; the first landing attempt refused while the same test passed in isolation. A per-script timeout raise did not fix it. The deterministic form patched both seams and fabricated the collection marker from a captured real one (the shards grouper requires its groups key); five consecutive runs passed and the landing went green.
+
+**See also:** #503 (run-side: a landing refuses a red only after the uncapped rerun classifies it; this lesson is the fixture-side authorship discipline), #543 (record collection counts per attempt).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 627. Diff a Vendored Pin Advance Against the Review-Observed Upstream Sha, Not Only the Recorded Pin
+
+**Principle:** Family H (verify the real thing: the honest claim behind a pin advance is "nothing unreviewed was adopted", and the only sha that can prove it is the one the review state observed, not the older recorded pin).
+
+**Trigger:** advancing a vendored skill's catalog pin at adoption time when a review round previously held that skill against a named upstream sha.
+
+**Rule:** before recording the advanced pin, fetch the file at both the recorded pin's successor review sha and the fetched commit and byte-diff the adopted file between them; compare the fetched commit against the review-observed sha, not just against the recorded pin, and classify every folder delta as (adopted now, consciously not adopted with the reason recorded, or new since the review). A diff scoped only to the recorded pin conflates "delta since pin" with "delta since the reviewed state", so a pin advance can silently cover concurrent upstream changes nobody reviewed, and the catalog's adoption row would over-claim. The three-way check (pin, review-observed sha, fetched) also dates each residual not-adopted delta precisely, which is what the next sync needs.
+
+**Why:** witnessed 2026-12-06 (playbook repo). The domain-modeling ADR-lifecycle adoption re-fetched upstream main at `c31e1691` while the recorded pin was `2b7ab8c` and the 2026-12-05 holding review had observed `f72828b1`. The compare API showed a SKILL.md delta inside the pin-to-fetched range that the adoption did not cover; the byte-diff against `f72828b1` proved it already existed at the review-observed sha, so the delta set was unchanged since the review and the pin advance to `c31e1691` adopted nothing unreviewed. Without the middle sha the delta reads as new and the adoption must stop or over-claim.
+
+**See also:** #623 (the same discipline's landing-side sibling: the origin row deletion rides the archive commit).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 629. Read a Prose Gate's Split Regex Before Fighting Its Findings
+
+**Principle:** Family H (verify the real thing: a checker's tokenizer is the contract, and findings fought under an assumed sentence model burn rounds; read the regex and the findings explain themselves).
+
+**Trigger:** a plain-language sentence-length gate reports stubborn over-limit sentences that look already short, or resist every split.
+
+**Rule:** Before the second splitting attempt, read the gate's constants: the sentence-break regex and the word regex. This repo's sentence gate splits a period only when whitespace plus an uppercase letter, quote, opening bracket, or backtick follows, so a period directly before a numbered reference (for example a lesson or issue anchor) never ends a sentence, and path or slug tokens split on punctuation inside the word regex. Fix the prose to place a word after each period before such a reference.
+
+**Why:** witnessed 2026-12-06 (playbook repo). Plan sentences containing a period followed by a numbered anchor resisted two splitting passes under an assumed model; reading the gate's break and word regexes explained every residual line at once, and the mechanical fix landed the gate green on the first try after it.
+
+**See also:** #599 (the same gate counts checkbox ticks as words), #618 (prove a content gate's green polarity against the real wrap shape).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 630. Gate Each Mutation on the Prior Step's Exit Status; a Newline Sequence After a Heredoc Runs Regardless
+
+**Principle:** Family H (verify the real thing: the committed bytes are the record, and a failed in-line edit does not stop newline-sequenced successors; chain the sequence so failure aborts it).
+
+**Trigger:** a scripted edit followed by staging and commit in one shell block, especially a heredoc block followed by git commands.
+
+**Rule:** Chain edit, stage, and commit with and-exist chaining or an errexit setting, so a failed edit aborts the whole sequence. Never separate a heredoc block from its successor commands with a bare newline: the block's exit status gates nothing that follows. Keep the post-commit blob verification as the independent net over any scripted edit and commit sequence.
+
+**Why:** witnessed 2026-12-06 (playbook repo). A quoted heredoc edit failed its pre-image assertion while the newline-separated staging and commit after it still ran, landing a commit whose recorded flip the failed edit was supposed to make. The post-commit blob check caught the wrong bytes and a corrective commit repaired history; the sequencing defect itself was the root cause.
+
+**See also:** #572 (multi-step shell workflows out of compounded one-liners), #608 (gate on the captured exit code, never a pipeline tail), #432 (verify the committed blob after the move).
+
+No instruction-file citation: corpus-side discoverability only.
+## 634. Adjudicate Freshness Against a Server-Verified Epoch, Not Peer-Written Clock Stamps
+**Principle:** Family H (verify the real thing: a timestamp another session's clock wrote is a claim, not evidence; the authoritative epoch is the one a server round-trip returns, and identity binds through ids the server returned, not through recorded times).
+
+**Trigger:** a freshness, liveness, or ordering call that gates a mutation and reads timestamps from a shared state file or record other sessions wrote.
+
+**Rule:** re-derive the current time from a server-authoritative source (a quota probe's verified window, an API echo) and decide from lifecycle states and server-returned ids; treat peer-written stamp deltas as scheduling hints only, never as evidence that a carrier expired, fired, or is stale.
+
+**Why:** witnessed 2026-12-06 (playbook repo). Peer session stamps on shared state records ran ahead of the server-verified true time. Adjudicating a pending dispatch and an armed child against those stamps would have mis-consumed a permit and duplicated a dispatch. Keying the same decisions on server ids and the probe's verified epoch resolved both correctly.
+
+**See also:** #569 (probe claim surfaces for a detached leg; poll keys on position and presence, not dates).
 
 No instruction-file citation: corpus-side discoverability only.

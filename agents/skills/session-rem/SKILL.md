@@ -21,7 +21,9 @@ One skill reads every agent's past sessions through one bundled digest reader, f
 - **manual window:** an operator ask whose named window differs from the default daily window (for example a seven-day review); a run for one is a manual run.
 - **manual root:** the root a manual run resolves for both readers: `<output root>/session-rem/manual/<start-date>_to_<end-date>/` (UTC dates), span-keyed so the folder name carries both window dates.
 - **digest:** the three files of a day folder: `digest.md` (the reading surface), `records.jsonl` (one common session record per line), and `coverage.json` (the coverage lines as data).
-- **merged record:** the one record the reader lists for all Claude Code transcript files that share one session ID (a resumed or forked session writes a new file that copies the earlier records).
+- **record identity:** the per-record `uuid` and the `tool_result` item's `tool_use_id` in a Claude Code transcript; a copy keeps them unchanged; the reader collects them only to link files.
+- **identity link:** two Claude Code transcript files link when their record identities share at least one id; linked files merge into one record, and so do files that link only through other linked files (a copy of a copy).
+- **merged record:** the one record the reader lists for all Claude Code transcript files that share one session ID or are linked by shared record identity (a resumed or forked session writes a new file that copies the earlier records, and the copy can carry a fresh first-record session ID).
 - **earlier endings:** the list on a merged record that holds the endings (last time and last assistant text) of its merged files other than the latest one; the latest ending is the record's outcome.
 - **coverage line:** one line per store stating how many sessions were listed, skipped, or could not be read, and why.
 - **unrecognized shape:** a store whose records no longer match what its adapter expects (a renamed field, a record of an unexpected kind, or a line that is not JSON).
@@ -41,7 +43,7 @@ Every location resolves in the same order: the command-line override, then the f
 | --- | --- | --- |
 | `session_store_path` | the ZCode session store, one SQLite database of sessions and their transcripts | `$HOME/.zcode/cli/db/db.sqlite` |
 | `codex_sessions_dir` | the Codex session store, one JSON-lines rollout file per session under dated folders | `$HOME/.codex/sessions` |
-| `claude_projects_dir` | the Claude Code session store, JSON-lines transcript files under a folder per project (a resumed or forked session writes a new file; files with one session ID merge into one record) | `$HOME/.claude/projects` |
+| `claude_projects_dir` | the Claude Code session store, JSON-lines transcript files under a folder per project (a resumed or forked session writes a new file; files with one session ID merge into one record, and files sharing record identity merge into one record across session IDs; the identity collection is the Claude Code store's own part) | `$HOME/.claude/projects` |
 | `session_rem_window_hours` | the length in hours of the sliding window the remember pass fixes each run | 24 |
 | `metrics_dir` | the output root, the folder that holds the day folders, the monthly folders, the harvest-owned output directory, and the manual subtree under `session-rem/manual/` | `.ai-playbook/metrics` |
 

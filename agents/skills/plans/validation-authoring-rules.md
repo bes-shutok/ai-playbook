@@ -17,14 +17,12 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
 
 3. **Contract-removal checks:**
    A task can remove or rename a dependency. The dependency can be a module, an env var, a path key, a CLI flag, or a workflow step.
-   When it does, include at least one command that searches the explicit must-fix set.
-   That command also searches the other surfaces where stale references would break plan goals.
+   When it does, include at least one command that searches the explicit must-fix set. That command also searches the other surfaces where stale references would break plan goals.
 
 4. **Validation minimality still applies:**
    Prefer the narrowest command that proves the task. Never go narrower than the two-tier Review Scope requires.
    A passing check that ignores plan-implied follow-on surfaces is a plan defect.
-   Remove a redundant command only when another invocation covers the same check, paths, and failure mode.
-   Retain commands that prove distinct obligations.
+   Remove a redundant command only when another invocation covers the same check, paths, and failure mode. Retain commands that prove distinct obligations.
 
 5. **Boolean mutator negative paths:**
    A task can add or change a public method. The method returns `boolean` / `Optional` success from a **multi-row SQL CTE or multi-statement write**.
@@ -32,14 +30,12 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
    When a task adds such a method, the plan **must** include at least one RED→GREEN IT in `given/expects` form.
    That IT covers a call that **returns false / empty** (missing row, wrong status, stale id).
    It also asserts **no destructive side effects** on unrelated rows (for example prior ACTIVE not superseded; other keys untouched).
-   Happy-path and concurrent-success ITs alone are not enough.
-   execute-plan Phase 3 will still require a mutator failure-mode matrix.
+   Happy-path and concurrent-success ITs alone are not enough. execute-plan Phase 3 will still require a mutator failure-mode matrix.
 
 6. **Zero-match assertions must negate the search command:**
    A validation command can expect zero matches. Its stated success condition is "no remaining hits" / "returns empty", or a stale-reference sweep with zero matches expected.
    When it does, the command itself must assert that explicitly (`! grep ...`, `grep -L`, or equivalent).
-   A bare `grep`/`rg` search exits non-zero when there are zero matches.
-   That exit is the **opposite** of what "no remaining hits" means as a pass condition.
+   A bare `grep`/`rg` search exits non-zero when there are zero matches. That exit is the **opposite** of what "no remaining hits" means as a pass condition.
 
 7. **Dedicated greps per structural obligation (no context spillover):**
    Validation Commands can assert that several structural obligations exist. The obligations can be Hard Gates, anti-pattern rows, Recovery order, or named Step subsections.
@@ -53,15 +49,13 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
 8. **Full chain for ordered sequences:**
    Validation Commands can assert an N-step order, for example marker → mark → Launch done.
    When they do, require the full chain (`a < b < c`), not only each step before the last (`a < c` and `b < c`).
-   Pairwise-before-last checks stay green on a middle swap.
-   After writing the check, simulate the swapped adjacent pair and confirm it fails (see `development_lessons.md` #188).
+   Pairwise-before-last checks stay green on a middle swap. After writing the check, simulate the swapped adjacent pair and confirm it fails (see `development_lessons.md` #188).
 
 9. **Character order when phrases can share a line:**
    Validation Commands can assert a phrase order inside one step. Phrase A must precede phrase B.
    When they do, do not rely on presence-only greps or `a_ln <= b_ln`. A same-line inversion stays green under those checks.
    Assert character order inside the matched window, for example a `case` pattern `*A*B*`.
-   Simulate same-line reverse order and two-sentence reverse order.
-   Both must fail (see `development_lessons.md` #190).
+   Simulate same-line reverse order and two-sentence reverse order. Both must fail (see `development_lessons.md` #190).
 
 10. **Explicit abort on every required check (fail-closed block):**
     A multi-check Validation Commands block must abort on a miss or a forbidden match.
@@ -138,8 +132,7 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     When it does, derive the probe set from the deleted source, not from the destination's new prose.
     Inventory every enforceable obligation in the source before deletion, for example with `git show <rev>^:<path>`.
     Give each obligation a dedicated probe that fails when absent (rule 7).
-    Make prose remnant sweeps case-insensitive (`grep -niE` with lowercased alternatives).
-    An obligation named only in plan prose is unpinned (see `development_lessons.md` #207).
+    Make prose remnant sweeps case-insensitive (`grep -niE` with lowercased alternatives). An obligation named only in plan prose is unpinned (see `development_lessons.md` #207).
 
 18. **Probe pattern distinctiveness and scope congruence:**
     A dedicated grep is dedicated only if deleting the guarded sentence breaks it.
@@ -192,8 +185,7 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     In multi-task RED-to-GREEN plans, every task's Run-expect line must describe the whole-suite outcome AT THAT TASK POINT.
     It names which checks fail, which pass, and what the exit code is. It must not inherit the previous task's expectation.
     A gate that says "expect GREEN" while a later task's fix is still pending is unsatisfiable. It invites pulling the later fix forward.
-    When any sequencing defect surfaces in review, sweep every gate line and acceptance criterion in one pass.
-    Do not patch them one round at a time.
+    When any sequencing defect surfaces in review, sweep every gate line and acceptance criterion in one pass. Do not patch them one round at a time.
 
 22. **Mechanically re-verify exact-text contracts after every fold:**
     A plan can pin literal validation spans against prescribed task text. This is the pin/text contract of rules 18-20.
@@ -221,8 +213,7 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     A witness differing in other dimensions too passes under both the bound and the unbounded regression.
     One differing dimension is unrelated text in the gap. Such a witness discriminates nothing.
     Verify the bound numeric itself against its rationale. A bound like `\s{1,3}` still matches two newlines.
-    Simulate the witness under the unbounded form once at authoring time.
-    Record that it flips (see user-level lesson #263).
+    Simulate the witness under the unbounded form once at authoring time. Record that it flips (see user-level lesson #263).
 
 24. **Generate exact-string expectations by running the prescribed transform:**
     A task can embed an exact expected literal. The literal can be a command line, a rendered string, or a serialized form.
@@ -236,15 +227,13 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     The same rule binds every exact-content claim in the plan body, not only validation literals.
     A prose gloss of what code returns is generated by reading or running the real helper at authoring time.
     The gloss can be an envelope shape, a status pair, or a rendered example. Never generate it from a naming convention remembered from a sibling.
-    Witnessed 2026-09-24: a task item glossed an abort outcome helper as returning success status.
-    The helper returns the aborted status. A re-cert round caught the contradiction.
+    Witnessed 2026-09-24: a task item glossed an abort outcome helper as returning success status. The helper returns the aborted status. A re-cert round caught the contradiction.
 
 25. **Task-coupling sweep at authoring and after every fold:**
     A task's checklist may only call helpers, signatures, and flags. Only EARLIER tasks can have created them.
     A call needing a signature born in a later task belongs in that later task. Otherwise its own GREEN gate is unsatisfiable as written.
     Any fold that renumbers or moves tasks must update every textual step-number cross-reference in the SAME edit.
-    The cross-references live in Review Scope, Gist, and other tasks.
-    Sweep the whole plan for both coupling defects whenever a fold touches task boundaries.
+    The cross-references live in Review Scope, Gist, and other tasks. Sweep the whole plan for both coupling defects whenever a fold touches task boundaries.
     Do not sweep only the edited task. The project lesson says it: a task's GREEN gate must pass against the tree that task creates.
 
 26. **Positive-control forbidden-match and count greps in the execution shell:**
@@ -280,8 +269,7 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     Execute every forbidden-pattern command against today's tree at authoring to prove the scope.
     A gate that fires on content no task touches is mis-scoped, not effective.
     Witness: an em-dash sweep covered two validators. They carried 15 and 23 legacy hits in frozen regions.
-    The sweep blocked an otherwise clean plan as a blocking r1 finding.
-    Whole-file modes are for files the plan leaves whole-file clean.
+    The sweep blocked an otherwise clean plan as a blocking r1 finding. Whole-file modes are for files the plan leaves whole-file clean.
     A validation gate may need to bind a file whose committed bytes carry known pre-existing violations in frozen spans.
     The maintenance skill before Task 1 is the standing example. That gate selects `added-lines --base REF` over the prescribed insertions.
     Authors inspect every task-declared edited file's committed baseline directly before picking a scan mode.
@@ -312,8 +300,7 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
 30. **Derive mutation-probe failing sets empirically, not by prediction:**
     A task can prescribe a temporary mutation probe. The probe can come with an expected failing-test set.
     When it does, sweep the whole selector for every assertion that observes the mutated call.
-    Include PRE-EXISTING witnesses in sibling tests.
-    Or execute the probe once at authoring time and paste the observed set.
+    Include PRE-EXISTING witnesses in sibling tests. Or execute the probe once at authoring time and paste the observed set.
     A prediction that covers only the new test's assertions misses siblings the selector already runs.
     The probe's RED expectation is then wrong on arrival.
     Witness: a guard plan's probe predicted two failing tests.
@@ -513,3 +500,15 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     The numbers carry rule 39's provenance form.
     Then an execution-time mismatch is provable as source drift.
     The re-pin runs through a plan correction. Never through an edit of the landed text to chase the count.
+
+48. **Delta expectation for threshold checks on baseline-failing files:**
+    A validation command can run a threshold checker against a file whose whole-file baseline already fails.
+    A threshold checker is a validation command whose exit reports counted violations against a limit, for example `scripts/check_sentence_length.py`.
+    The whole-file baseline is the checker's exit status on the untouched file at the base commit.
+    The baseline fails when the checker exits nonzero on that untouched file.
+    When it does, the validation block pins the delta expectation: net-new violations within the limit and zero added, never a bare exit-0.
+    The authoring session probes the named file's baseline once at authoring time and records the probed baseline exit in the block.
+    The boundary with rule 29: rule 29 owns the authoring-time reporter run over branch-point and edited bytes and the recorded disposition; rule 48 owns the pinned expectation form; rule 29's extend-the-task alternative applies only once the extension lifts the unsatisfiable-baseline predicate.
+    A threshold-checker block whose file baseline passes keeps the bare exit-0 form.
+    A zero-match stale-reference sweep keeps its no-remaining-hits success condition under the existing rules, not under this one.
+    Witnessed adjudication: docs/history/backlog/2026-12-06-plans-validation-threshold-baseline-expectation.md.

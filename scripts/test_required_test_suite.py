@@ -857,9 +857,6 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "collected": 2, "executed": 2, "failures": 0, "errors": 0, "skipped": 0,
         }
         cases = {
-            "omitted execution ID": {
-                **complete, "executed_ids": expected[:1], "executed": 1,
-            },
             "duplicated execution ID": {
                 **complete, "executed_ids": [expected[0], expected[0]],
             },
@@ -878,6 +875,53 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                 )
                 self.assertEqual(record["returncode"], 0)
                 self.assertEqual(record["outcome"], "accounting_error")
+
+    def test_load_flap_under_load_shape_admitted_and_protected_shapes_stay(self):
+        from types import SimpleNamespace
+        import run_required_test_suite as runner_module
+
+        source = self.write_suite("test_load_flap.py", "# synthetic shard source\n")
+        runner = runner_module.RequiredTestSuiteRunner(self.repo, workers=1)
+        expected = [
+            "test_load_flap.TestCase.test_one",
+            "test_load_flap.TestCase.test_two",
+        ]
+        shard = {"shard_id": "test_load_flap.TestCase", "test_ids": expected}
+        process = SimpleNamespace(
+            outcome="completed", returncode=0, stdout="", stderr="",
+            started_at=1.0, ended_at=2.0,
+        )
+        complete = {
+            "ok": True, "collected_ids": expected, "executed_ids": expected,
+            "collected": 2, "executed": 2, "failures": 0, "errors": 0, "skipped": 0,
+        }
+        # Witnessed under-load shape: missing executed ids only, no drift.
+        under_load = {**complete, "executed_ids": expected[:1], "executed": 1}
+        record = runner._shard_record(
+            source.resolve(), shard, "read-only", {}, 0.9, process, under_load,
+        )
+        self.assertEqual(record["outcome"], "load_flap")
+        self.assertFalse(record["execution_exact"])
+        self.assertTrue(runner_module.RequiredTestSuiteRunner._is_zero_failure_flap(record))
+
+        not_admitted = {
+            "foreign executed id": {
+                **complete,
+                "executed_ids": [expected[0], "test_load_flap.TestCase.test_foreign"],
+            },
+            "count drift": {**complete, "executed_ids": expected[:1], "executed": 2},
+            "not-ok worker with empty executed ids": {
+                "ok": False, "collected_ids": [], "executed_ids": [],
+                "collected": 0, "executed": 0, "failures": 0, "errors": 0, "skipped": 0,
+            },
+        }
+        for name, worker in not_admitted.items():
+            with self.subTest(name=name):
+                record = runner._shard_record(
+                    source.resolve(), shard, "read-only", {}, 0.9, process, worker,
+                )
+                self.assertEqual(record["outcome"], "accounting_error")
+                self.assertFalse(runner_module.RequiredTestSuiteRunner._is_zero_failure_flap(record))
 
     def test_shard_record_classifies_real_failures_before_accounting_checks(self):
         from types import SimpleNamespace
@@ -912,21 +956,24 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         )
         self.assertEqual(error_record["outcome"], "failed")
 
-        # Broken shards stay accounting_error: missing worker JSON or zero-failure count drift.
+        # Broken shards stay accounting_error: missing worker JSON.
         no_json_record = runner._shard_record(
             source.resolve(), shard, "read-only", {}, 0.9, failing_process, None,
         )
         self.assertEqual(no_json_record["outcome"], "accounting_error")
-        drift_worker = {
+        # The witnessed under-load zero-failure subset (missing executed ids,
+        # no drift) classifies load_flap and enters the retry path (table
+        # extension below).
+        load_flap_worker = {
             "ok": True, "collected_ids": expected, "executed_ids": expected[:1],
             "collected": 2, "executed": 1, "failures": 0, "errors": 0, "skipped": 0,
         }
-        drift_record = runner._shard_record(
+        load_flap_record = runner._shard_record(
             source.resolve(), shard, "read-only", {}, 0.9,
             SimpleNamespace(outcome="completed", returncode=0, stdout="", stderr="", started_at=1.0, ended_at=2.0),
-            drift_worker,
+            load_flap_worker,
         )
-        self.assertEqual(drift_record["outcome"], "accounting_error")
+        self.assertEqual(load_flap_record["outcome"], "load_flap")
 
         # Healthy baselines stay passed or skipped.
         ok_process = SimpleNamespace(
@@ -1175,6 +1222,60 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.assertEqual(attempts[1]["attempt"], 2)
         self.assertAlmostEqual(attempts[1]["delay"], 0.05)
         self.assertEqual(attempts[1]["outcome"], "passed")
+
+    def test_unrecovered_load_flap_keeps_suite_red(self):
+        import run_required_test_suite as runner_module
+        self.write_suite(
+            "test_load_flap_red.py",
+            "import unittest\n"
+            "class TestOne(unittest.TestCase):\n"
+            "    def test_one(self): self.assertTrue(True)\n",
+        )
+        runner = runner_module.RequiredTestSuiteRunner(
+            self.repo, workers=1, per_script_timeout=30, suite_timeout=90,
+            cleanup_grace=0.1, retry_budget=0.0, retry_base_delay=0.05,
+            focused_suites=["test_load_flap_red.py"], json_report=self.report,
+        )
+        # The shard record is fabricated; the real collection subprocess is
+        # bypassed so the test cannot flake on collection under fleet load.
+        collection_marker = {
+            "ok": True,
+            "test_ids": ["test_load_flap_red.TestOne.test_one"],
+            "groups": [{
+                "shard_id": "test_load_flap_red.TestOne",
+                "test_ids": ["test_load_flap_red.TestOne.test_one"],
+                "method_shardable": True,
+            }],
+        }
+
+        async def fake_worker(mode, path, policy, deadline, *args, **kwargs):
+            return runner_module._ProcessResult(
+                "completed", 0,
+                runner_module.MARKER + json.dumps(collection_marker, sort_keys=True, separators=(",", ":")),
+                "", 0.0, 0.01, None,
+            )
+
+        async def always_load_flap(path, policy, shard, classification, evidence, source_deadline, queued_at):
+            return {
+                "shard_id": shard["shard_id"], "source_suite": "scripts/test_load_flap_red.py",
+                "scheduling_class": classification, "scheduling_evidence": evidence,
+                "source_sha256": None, "test_ids": list(shard["test_ids"]),
+                "collected_ids": list(shard["test_ids"]), "executed_ids": [],
+                "queued_at": queued_at, "started_at": queued_at, "ended_at": queued_at + 0.01,
+                "duration": 0.01, "queue_wait": 0.0, "collected": 1, "executed": 0,
+                "failures": 0, "errors": 0, "skipped": 0, "outcome": "load_flap",
+                "returncode": 0, "collection_exact": True, "execution_exact": False,
+                "counts_exact": False, "stdout_sha256": "", "stderr_sha256": "", "output_tail": "",
+            }
+
+        with patch.object(runner, "_worker", side_effect=fake_worker), \
+                patch.object(runner, "_run_shard_once", side_effect=always_load_flap):
+            report = runner.run()
+        suite = report["suites"][0]
+        self.assertEqual(suite["outcome"], "accounting_error")
+        self.assertFalse(suite["accounting_exact"])
+        self.assertEqual(suite["shards"][0]["outcome"], "load_flap")
+        self.assertEqual(len(suite["shards"][0]["attempts"]), 1, "retry_budget=0 admits no retry")
 
     def test_flap_retry_scales_waits_respects_budget_and_skips_real_failures(self):
         import run_required_test_suite as runner_module
@@ -2475,7 +2576,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
 
         # Cap threading: every round-level runner construction receives the
         # configured per-script timeout unchanged, whatever the evidence
-        # block carries — a cap relaxed or dropped in the per-round
+        # block carries; a cap relaxed or dropped in the per-round
         # construction must fail here.
         self.assertTrue(constructions["per_script_timeouts"])
         self.assertEqual(

@@ -1,7 +1,6 @@
 ---
 asked: 2026-12-05
-for:
-  - docs/history/backlog/2026-12-05-g2-alert-freezes-loop-dispatch-fleet-wide.md
+for: []
 answer: "Lane-scoped freeze (Recommended)"
 ---
 

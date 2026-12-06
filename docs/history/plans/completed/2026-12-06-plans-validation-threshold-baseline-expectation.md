@@ -12,7 +12,7 @@ Cause evidence: docs/history/backlog/2026-12-06-plans-validation-threshold-basel
 Lean claim: no machinery; one rule-text amendment paid line-for-line in the same file; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-06-plan-review-plans-validation-threshold-baseline-expectation-r*.md (the highest rN is authoritative, including any residual-findings list)
 Execution budget: 0.5h total, largest task 0.5h
-Executed: no
+Executed: yes (40222dfdc)
 
 ## Terms
 
@@ -119,9 +119,9 @@ Files:
 Primary class anchors:
 - `Authoring rules` numbered list in `agents/skills/plans/validation-authoring-rules.md` (rules 1 through 47; the new rule appends as 48)
 
-- [ ] Rule 48 lands with the delta-expectation content: given a validation command that runs a threshold checker against a file whose whole-file baseline already fails (the checker exits nonzero on the untouched file at the base commit), expects the validation block to pin the delta expectation, net-new violations within the limit and zero added, never a bare exit-0, and expects the authoring session to probe the named file's baseline once at authoring time and record the probed baseline exit in the block; the rule names its boundary with rule 29 in one cross-reference sentence: rule 29 owns the authoring-time reporter run over branch-point and edited bytes and the recorded disposition, rule 48 owns the pinned expectation form, and rule 29's extend-the-task alternative applies only once the extension lifts the unsatisfiable-baseline predicate; the rule cites the origin row's witnessed adjudication in one line. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Safety witness: given a threshold-checker block whose file baseline passes, expects the rule to leave the bare exit-0 form intact; given a zero-match stale-reference sweep, expects its no-remaining-hits success condition to stay governed by the existing rules, not by rule 48. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Byte-budget payment per the `## Standing constraints`. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Harness-line payment per the `## Standing constraints`; the branch diff's net non-test harness lines measure at or below zero. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the Validation Commands; expect exit 0 on the touched set. [class: REPOSITORY_TEST]
+- [x] Rule 48 lands with the delta-expectation content: given a validation command that runs a threshold checker against a file whose whole-file baseline already fails (the checker exits nonzero on the untouched file at the base commit), expects the validation block to pin the delta expectation, net-new violations within the limit and zero added, never a bare exit-0, and expects the authoring session to probe the named file's baseline once at authoring time and record the probed baseline exit in the block; the rule names its boundary with rule 29 in one cross-reference sentence: rule 29 owns the authoring-time reporter run over branch-point and edited bytes and the recorded disposition, rule 48 owns the pinned expectation form, and rule 29's extend-the-task alternative applies only once the extension lifts the unsatisfiable-baseline predicate; the rule cites the origin row's witnessed adjudication in one line. [class: IMPLEMENTATION_REQUIRED]
+- [x] Safety witness: given a threshold-checker block whose file baseline passes, expects the rule to leave the bare exit-0 form intact; given a zero-match stale-reference sweep, expects its no-remaining-hits success condition to stay governed by the existing rules, not by rule 48. [class: IMPLEMENTATION_REQUIRED]
+- [x] Byte-budget payment per the `## Standing constraints`. [class: IMPLEMENTATION_REQUIRED]
+- [x] Harness-line payment per the `## Standing constraints`; the branch diff's net non-test harness lines measure at or below zero. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the Validation Commands; expect exit 0 on the touched set. [class: REPOSITORY_TEST]
 - Commit: `feat: pin delta expectation for baseline-failing threshold checks in validation authoring rules`

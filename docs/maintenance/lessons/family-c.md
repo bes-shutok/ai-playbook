@@ -320,3 +320,51 @@ authorized growth the payment made unnecessary.
 
 **See also:** #242 (size a byte payment before drafting), #528 (backfill the
 backing question file), #532 (lean-check active path).
+
+## 631. A Pipe Inside a Code Span Still Splits a GFM Table Cell
+
+**Principle:** Family C (contract coherence between the writer and the reader of a shared artifact: the table grammar is the reader's contract, and cell content must honor the delimiter rules even inside markup spans).
+
+**Trigger:** writing or reviewing a markdown table row whose cell text quotes an enumeration, a set, or any pipe-shaped token inside backticks.
+
+**Rule:** Never leave an unescaped pipe inside a table cell, even within a code span: the table parser splits cells on every pipe and code spans do not shield it. Reword the enumeration with slashes or words, or escape the pipe. Verify after writing that every row of the table parses to the header's column count.
+
+**Why:** witnessed 2026-12-06 (playbook repo). An upstream-catalog adoption row quoted a status enumeration inside a code span; the row rendered as four cells against a three-column table, caught by review and repaired by rewording the enumeration with a slash.
+
+No instruction-file citation: corpus-side discoverability only.
+## 632. An In-Chat Sanction Routes to Payment or an Ack-Surface Plan
+**Principle:** Family C (payment coherence: a growth gate's verdict consumes only what its counter reads; an approval no flag, file, or record carries leaves the verdict unchanged, so the sanction must route into a form the gate already accepts or into a plan that adds the input).
+
+**Trigger:** an operator approves net growth in chat for a lane whose lean or byte gate has no operator-ack surface, while the lane is blocked on that gate.
+
+**Rule:** treat the in-chat approval as routing, not payment. Land only by paying the growth in the same commit in the units the gate counts, or park the landing and open a small plan that adds an explicit ack surface mirroring an existing operator-ack pattern. Never edit the gate mid-lane. Record the approval verbatim on the run's durable state surfaces so the consuming carrier can act on it.
+
+**Why:** witnessed 2026-12-06 (playbook repo). The operator approved a one-line net growth for a parked landing, but the lean-check counter reads only diff lines and carries no ack flag or ack file, so no mechanical input path existed; the gate stayed unedited under bounded repair, the approval was recorded verbatim on the state surfaces, and the landing routed to the next carrier pending byte payment or the ack mechanism.
+
+**See also:** #242 (size a byte payment before drafting), #532 (lean-check active path).
+
+No instruction-file citation: corpus-side discoverability only.
+## 633. Measure a Payment Locus's Removable Budget Before Pinning the Wording
+**Principle:** Family C (payment coherence: a byte-payment clause binds the wording to a locus only if that locus's meaning-preserving removal budget covers the addition; the budget is measured from the bytes, never assumed from the region's apparent size).
+
+**Trigger:** drafting or folding an anti-growth payment clause that names where the payment comes from (a region, an example block, a file), especially when the addition lands inside semantic JSON or a worked example.
+
+**Rule:** before pinning a locus into the payment wording, measure the locus's meaning-preserving removable bytes against the addition's cost; a semantic JSON or example region carries near-zero slack. Split the locus when the region is semantic: pay the line half by an in-region meaning-preserving physical-line merge, and the byte half by meaning-preserving deletion anywhere in the same file, or widen the locus to file-wide. Verify the folded wording with fixtures in both directions: a payment that removes nothing must fail the net counter, and a conforming payment must pass it.
+
+**Why:** witnessed 2026-12-06 (playbook repo). A plan's payment clause pinned both halves to a canonical-example JSON region whose removable budget sat far below the added key line's cost; the focused review round refused it, and the fold split the locus into an in-region line merge plus a file-wide byte clause, which direction probes then verified payable with margin.
+
+**See also:** #242 (size a byte payment before drafting), #532 (lean-check active path).
+
+No instruction-file citation: corpus-side discoverability only.
+## 637. A Fold Runs the Verification It Adds
+**Principle:** Family C adjacent (evidence and restatement: a fold that adds a verification command writes a runtime-behavior claim, and a claim about how a command behaves is verified by executing it, never by reading it).
+
+**Trigger:** a review fold or plan edit adds or reshapes a validation command, gate line, or probe, and the folder certifies the change by static reasoning (source reads, predicted pass and fail counts) instead of running the command in the environment the certification describes.
+
+**Rule:** before certifying such a fold, execute the added command once and record the observed exit status and counts; a source read verifies static structure only and is never evidence for a runtime-behavior premise. When the command can fail for reasons outside the change's scope, the same edit scopes the invocation to the surfaces the change binds, or names the expected-red state and its parked repair, so the consumer's run is not the first execution.
+
+**Why:** witnessed 2026-12-07 (playbook repo, a plan-review fold): a fold added a focused-suite leg to a plan's validation block and certified it by reading the suite's source; the next round's blind probe executed it and found the suite red at base on an out-of-scope directives record, so the closeout gate could not exit 0. The repair scoped the invocation to the two tests that read the touched surface and named the base-red cause beside it.
+
+**See also:** #423 (a fold verifies each imported finding premise against the source; that lesson owns premise re-derivation by read, this one owns added-verification execution), #421 (a fold that moves a contract re-derives the far side), #633 (measure a payment locus before pinning the wording).
+
+No instruction-file citation: corpus-side discoverability only.

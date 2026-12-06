@@ -1,5 +1,7 @@
 # Review metrics log
 
+Status: DORMANT (retired 2026-11-22 by e7abdec40, which removed the producing pass and its `summarize_review_stats.py` script from the weekly-measurement-rider); nothing appends to this log anymore, and the entries below are historical aggregates only.
+
 Aggregates only; per-run reports live under ~/.ai-playbook/review-telemetry/reports/ (gitignored).
 
 ## ai-playbook 2026-10-12T132741 (weekly rider, sess_9f5841ba)

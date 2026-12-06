@@ -2,6 +2,7 @@
 asked: 2026-12-05
 for:
   - docs/history/backlog/2026-12-05-skill-review-domain-modeling-adr-lifecycle-upstream-hold.md
+  - docs/history/plans/2026-12-06-domain-modeling-adr-lifecycle-fork-adaptation.md
 answer: "I like the idea of keeping ADRs as separate files as in origin and removing superseded ones. It's a bad idea to force agent analyze the history of change each time when it only needs the specific relevant active ADR. Maybe we should plan migration to that system. But not necessarily verbatim (e.g. I still want ASD-STE to be prevailing and at the same time use domain language if is widely spread and de facto standard in the industry). You can use grilling with docs skill if we need to discuss details"
 ---
 

@@ -148,13 +148,13 @@ the rule.
 - `i-have-adhd`: vendored from [ayghri/i-have-adhd](https://github.com/ayghri/i-have-adhd) (MIT; `metadata.upstream` set).
 - Scope: shape replies for ADHD-friendly actionability (lead with next action, numbered steps, no preamble/closers). Opt-in: `/i-have-adhd`; off with "stop adhd mode".
 - Runtime: shared registry covers Cursor, Claude skills path, Gemini/Antigravity skills symlink. Claude Code / Codex / Antigravity also use their native plugin installs when configured on the host.
-- Re-sync: sparse-copy upstream `skills/i-have-adhd/` (drop `agents/`); refresh `LICENSE.txt` from upstream `LICENSE`; run `public_hygiene_scan_script` before commit.
+- Re-sync (fork-preserving; this row is the pointer, the recipe is single-homed): follow the ayghri/i-have-adhd Re-sync recipe in `projects/.ai-playbook/skill-upstream-catalog.md` (never `rsync --delete` over this forked skill; re-apply the recorded fork from git history or record the drop decision); refresh `LICENSE.txt` from upstream `LICENSE`; run `public_hygiene_scan_script` before commit.
 
 ### Productivity and domain skills (vendored from [mattpocock/skills](https://github.com/mattpocock/skills))
 - **License:** copy [upstream LICENSE](https://github.com/mattpocock/skills/blob/main/LICENSE) verbatim into each skill's `LICENSE.txt` (`Copyright (c) 2026 Matt Pocock`). Do not use the first-party `plans/LICENSE.txt` copyright for vendored copies.
 - `grilling`: one-question-at-a-time decision interview before acting; complements `premortem` (failure modes) and `plans` Phase 1.
 - `grill-with-docs`: combo of `grilling` + inline `domain-modeling` (glossary and ADRs during the interview); user-invoked, and invoked by the `plans` Phase 1 confidence gate for low-confidence unclear points.
-- `domain-modeling`: active ubiquitous-language and ADR discipline; paths aligned with doc-hierarchy (`docs/maintenance/glossary.md`, `docs/maintenance/project-decisions.md`, `docs/architecture/domain-model.md`); legacy `CONTEXT.md` / `docs/adr/` read-only fallback only.
+- `domain-modeling`: active ubiquitous-language and ADR discipline; paths aligned with doc-hierarchy (`docs/maintenance/glossary.md`, `docs/maintenance/project-decisions.md` as the one-line ADR index with one file per ADR under `docs/maintenance/adr/`, `docs/architecture/domain-model.md`); a repo keeps its existing authoritative ADR home until it migrates (an existing `docs/adr/` tree receives new ADR files there; an inline-only log keeps inline entries).
 - `handoff`: user-invoked session handoff doc for fresh agents; output under `{tmp_dir}/handoff/` when repo facts exist; aligned with `agents-best-practices` compaction handoff format.
 - **Skill design vocabulary** (formerly `writing-great-skills`): merged into `how-to-write-skills/references/skill-design-principles.md` and `skill-design-vocabulary.md`; do not re-vendor as a separate skill.
 - Re-sync: sparse-clone upstream skill folders; refresh `LICENSE.txt` from upstream root `LICENSE`; drop vendor `agents/` folders (Codex-specific); run `public_hygiene_scan_script` before commit.

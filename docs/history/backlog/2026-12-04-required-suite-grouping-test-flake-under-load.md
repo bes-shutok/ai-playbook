@@ -5,6 +5,7 @@ where: scripts/test_required_test_suite.py (test_safe_unittest_methods_are_group
 added: 2026-12-04
 seen: 3
 level: cause
+plan: docs/history/plans/2026-12-06-required-suite-under-load-accounting-flake.md
 ---
 
 # Backlog: required-suite grouping test flakes under full-suite load
@@ -26,6 +27,10 @@ Phase 2 validation minutes later churned two more red full runs under the same l
 ## Witness (landing-gate churn, 2026-12-04)
 
 The duration-evidence landing gate refused four runs in one hour. Host load averages sat at 17 to 24 throughout. Attempt one failed three tests: test_flap_retry_scales_waits_respects_budget_and_skips_real_failures. It also failed test_pytest_mixed_suite_reports_each_node_id_and_counts_failures_and_skips. It also failed test_zero_failure_flap_recovers_with_recorded_attempts_and_exact_accounting. Attempt two failed test_child_timeout_kills_a_term_ignoring_descendant_and_writes_failure_report. It also failed test_flap_retry_scales_waits_respects_budget_and_skips_real_failures again. It also failed test_global_deadline_and_signal_cancellation_write_complete_partial_reports. Attempt three failed the spawn-registration bootstrap test and one other timing test not captured by name. Attempt four failed test_pytest_mixed_suite_reports_each_node_id_and_counts_failures_and_skips alone. Every named test passed in isolation in under three seconds. Attempt five ran green with the host load falling (74 passed, 25 subtests, 55.84s) and the landing merged. The code under test was byte-identical across all five attempts.
+
+## Witness (third recurrence, 2026-12-06)
+
+Captured during the under-load-accounting-flake plan's Task 2 reproduction: eight induced-load full-file runs (26 CPU hogs, load 7-13, 65-73 seconds each, byte-identical code shas across all runs). The grouping self-test itself never failed (0 mentions in any run log). Run 7 failed instead: test_load_tests_entrypoint_uses_unittest_protocol plus one more test, both passing in isolation and in the surrounding runs; runs 1-6 and 8 were green. Same rotating timing class under load; the specific grouping assertion did not reproduce within the 8 attempts the plan's stop arm prescribes.
 
 ## Why it keeps happening
 

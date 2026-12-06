@@ -85,14 +85,14 @@ The operator-input digest (added 2026-12-06, the indefinite-operation idle cause
 
 ## Module dispatch (the router contract)
 
-The scheduler turn's operative text lives in per-concern modules beside this router; each step's dispatch entry below is the one-paragraph contract plus the module pointer, and the child (or the turn) loads the named module's whole text before executing the step. No rule is restated here; the module's headings are byte-verbatim and its bodies are the moved originals (plan docs/history/plans/2026-10-10-maintenance-skill-size-refactor.md Task 3).
+The scheduler turn's operative text lives in per-concern modules beside this router; load each step's module before performing it. After the survey and fixed-order guards, load decisions before choosing a lane, then load only the other downstream modules needed for that lane. If an empty or claim-held survey resolves D3, record the Step 1 quota snapshot's `status`, `percent_used`, and `minutes_to_reset` in `quota_at_decision` without loading quota-policy text solely for that record. Otherwise, load quota-policy before quota-aware lane decisions or work. Dispatch loads scheduling; in-session execution or authoring loads its serving module after survey classification and before work. Dispatch-only turns do not load a serving module. No rule is restated here; headings and bodies remain the moved originals (plan docs/history/plans/2026-10-10-maintenance-skill-size-refactor.md Task 3).
 
-- **Step 1: survey** - load `agents/skills/maintenance/survey-arms.md` (the `### Step 1: survey` heading and its ~25 arms, byte-verbatim) before executing the survey; the router keeps only the ordering invariant: the survey runs after Step 0's context load and feeds Step 2's guards.
-- **Step 2: guards (fixed order)** - load `agents/skills/maintenance/guards.md` (the `### Step 2: guards (fixed order)` heading and its fixed-order gate set) before executing the guards; the fixed order is the module's own text, never re-derived here.
-- **Step 3: decision** - load `agents/skills/maintenance/decisions.md` (which also carries the `### Trigger verbs (schedule vs execute vs resume)` and `### Blocker recovery` headings beside the D1-D4 decision machinery) before any dispatch decision or blocker recovery.
-- **Step 4: quota leg** - load `agents/skills/maintenance/quota-policy.md` (the `### Step 4: quota leg` heading and its budget/reset rules).
-- **Step 5: scheduling** - load `agents/skills/maintenance/scheduling.md` (the `### Step 5: scheduling` heading and its fill-to-cap and clocked-child rules; see also that file's changelog citation for the five-minute floor).
-- **Step 6: state update** - load `agents/skills/maintenance/state-file.md` (the `## State file` schema and the `### Step 6: state update` procedure, together in one module).
+- **Step 1: survey** - load `agents/skills/maintenance/survey-arms.md` before the survey; it runs after Step 0 and feeds Step 2.
+- **Step 2: guards (fixed order)** - load `agents/skills/maintenance/guards.md` before the guards; keep the module's fixed order.
+- **Step 3: decision** - load `agents/skills/maintenance/decisions.md` before dispatch decisions or blocker recovery.
+- **Step 4: quota leg** - when a quota-aware lane decision or work remains, load `agents/skills/maintenance/quota-policy.md` (the `### Step 4: quota leg` heading and its budget/reset rules); empty or claim-held D3 records the Step 1 snapshot directly.
+- **Step 5: scheduling** - before dispatch, load `agents/skills/maintenance/scheduling.md`; for in-session work, load `agents/skills/maintenance/template-execution.md` or `agents/skills/maintenance/template-authoring.md` after survey classification and before work.
+- **Step 6: state update** - load `agents/skills/maintenance/state-file.md` before the state update.
 - **Step 7: weekly measurement rider** - stays in this router (the report step; no module owns it).
 ### Step 7: weekly measurement rider
 
