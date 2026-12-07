@@ -131,3 +131,19 @@ Lower bound over the scheduler state file's last-20 children[] retention window 
 - Recorded terminal-positive entries: authoring 6, execution 7 (target plans archived per their completion adjudications), audit 2; recorded outcomes are counted as landed, not re-verified at report time.
 - Failure/park proxy: three failed children in the window (the two stale 09:08Z dispatches adjudicated this turn, plus the ceiling-bound interrupted weekly-skill-review delivery at 15:44Z); zero explicit parked-outcome entries; standing state at report time: turn_error null, pending_dispatch null, pending_rearm null, alert SET (child-cap tripped 15:46Z, scheduling children stopped until human clear), consecutive_failures 3. Proxy decision: the state file keeps no per-turn error ledger, so retention-window failure and park entries stand in for the manual-interventions measure.
 - Queue depth at report time: ready prompt-log entries 3 (unclaimed eligible plan entries), plan-uncovered open backlog items 21, open top-level plans 1 (live counts, no retention bound).
+
+## Run 20261207T144907 (weekly rider 2026-12-07)
+
+- Report: `docs/tmp/tool-runtime-stats/tool-runtime-stats-20261207T144907.md` (+ JSON); 57 active days, 2026-10-12 through 2026-12-07. The worktree report home had no prior pair, so trend comparison starts here.
+- Time ranking: Agent 3,080,728 s across 7,254 calls (54,047.9 s/day; 6.1 percent errors; judgment required); TaskOutput 502,808 s; Bash/other 328,734 s; Bash/py_guard.sh 50,308 s; CreateWorkflow 1,801 s.
+- Token ranking: Bash/other 12.77B; Read 4.74B; Edit 2.47B; Bash/py_guard.sh 1.40B; Bash/validate_review_staging.py 1.25B.
+- Error ranking (calls >= 50): OffPeakCreate 63.2 percent (55/87), TaskStop 14.4 percent (13/90), ReadSession 12.6 percent (12/95), CronCreate 12.1 percent (91/754), CronUpdate 10.7 percent (11/103).
+- Scriptable candidates: none cleared the filing threshold. No-action: no backlog item filed; top row Agent requires judgment and has no scriptable replacement.
+
+### Throughput
+
+- Retention bound: the scheduler state file keeps the last 20 `children[]` entries; counts are a lower bound over that window.
+- By kind: adhoc 5, audit 1, author 4, execute 10. By recorded outcome: succeeded 14, progress 2, completed 2, done 1, landed 1.
+- Evidenced completions: authoring 2 (both entries cite certified, landed plans); execution 10 (each target plan is archived in `docs/history/plans/completed/`).
+- Failure/park proxy: failed entries 0, parked-outcome entries 0; standing state at report time: `turn_error=null`, `pending_dispatch=null`, `pending_rearm=null`, `alert=null`. The state file keeps no per-turn error ledger, so retained outcomes are a proxy, not a direct manual-intervention measure.
+- Queue depth at report time: ready prompt entries 0 (both plan prompt entries had existing plan-claim branches); uncovered open backlog rows 17 (23 open rows, 6 with plan pointers); open top-level plans 1. These are live counts without a retention bound.

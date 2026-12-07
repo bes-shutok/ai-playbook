@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-06
-for:
-  - docs/history/backlog/2026-12-06-parent-ceiling-reads-cumulative-transcript-loop-stands-down.md
-  - docs/history/plans/2026-12-07-ceiling-walk-rebind-leg.md
+for: []
 answer: "Option 1, but it is only valid for ZCode. Other agents should not use this."
 ---
 # Question: which shape should lift the parent carrier's permanent context-ceiling refusal?

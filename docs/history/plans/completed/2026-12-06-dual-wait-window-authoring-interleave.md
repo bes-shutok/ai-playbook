@@ -6,12 +6,13 @@ Driving force: efficiency
 Surface: agents/skills/maintenance/decisions.md (Step 3, one duty bullet beside the in-session authoring chaining bullet)
 Fix level: cause
 Triggers: T1 yes, T2 no, T3 no, T4 no
-Resolution: lean
+Resolution: operator
+Operator decision: docs/history/questions/2026-12-07-dual-wait-lean-net-growth.md
 Cause evidence: docs/history/backlog/2026-12-06-dual-session-wait-windows-idle-authoring-lane.md, docs/history/plans/completed/2026-09-24-p57-per-execution-worktree-isolation.md, agents/skills/maintenance/decisions.md:15
 Lean claim: no machinery. The duty clause reorders existing duties (it re-runs the existing authoring lane decision at wait-window boundaries) and adds no gate, validator, lock, ledger, carrier primitive, or scheduler surface; the interleaved unit is the existing in-session authoring child entry shape and passes the full authoring guard set unchanged.
 Execution budget: 1h total, largest task 30m
 Plan review record: the review series .ai-playbook/reviews/2026-12-06-plan-review-dual-wait-window-authoring-interleave-r*.md
-Executed: no
+Executed: yes (24ee9bdf9; plan review r2 ready=yes 0 blocking at acf1b2b4c; exec review r1 ready=yes 0 blocking at aa6c690aa; the landing lean-check net +1 sanctioned by the operator answer of 2026-12-07, question docs/history/questions/2026-12-07-dual-wait-lean-net-growth.md)
 
 ## Terms
 
@@ -110,13 +111,23 @@ Context surface: the plan Terms and Standing constraints; referenced, never rest
 Files:
 - `agents/skills/maintenance/decisions.md`
 
-- [ ] Before the first edit, record the pre-edit byte census of agents/skills/maintenance/decisions.md in the run log. [class: REPOSITORY_TEST]
-- [ ] Insert one bullet in Step 3, immediately after the In-session authoring chaining bullet, named `Wait-window authoring interleave`, carrying: the wait-window trigger (an exec-lane background validation span inside an in-session execution serving unit), the full authoring lane decision re-run at the window's start (urgency ordering, D2, guards, never a shortcut), the in-session service of the most urgent eligible entry under the existing in-session authoring child entry shape, completion before the execution unit's landing phase, the unchanged holds (merge landing lock, done lock, audit-lane exclusivity, the picked entry's own guard set), and the deferral recording for a window whose decision defers. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the validation block; all gates pass. [class: REPOSITORY_TEST]
-- [ ] Commit: `docs: interleave authoring service into exec-lane wait windows (Step 3 duty)` [class: IMPLEMENTATION_REQUIRED]
+Pre-edit byte census (run log): agents/skills/maintenance/decisions.md 46 lines, 76169 bytes, md5 082259e87703c06b429959a993a2febc; post-edit 46 lines +1 bullet (77124 bytes, measured), insertion at line 38 immediately after the In-session authoring chaining bullet.
+
+- [x] Before the first edit, record the pre-edit byte census of agents/skills/maintenance/decisions.md in the run log. [class: REPOSITORY_TEST]
+- [x] Insert one bullet in Step 3, immediately after the In-session authoring chaining bullet, named `Wait-window authoring interleave`, carrying: the wait-window trigger (an exec-lane background validation span inside an in-session execution serving unit), the full authoring lane decision re-run at the window's start (urgency ordering, D2, guards, never a shortcut), the in-session service of the most urgent eligible entry under the existing in-session authoring child entry shape, completion before the execution unit's landing phase, the unchanged holds (merge landing lock, done lock, audit-lane exclusivity, the picked entry's own guard set), and the deferral recording for a window whose decision defers. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the validation block; all gates pass. [class: REPOSITORY_TEST]
+- [x] Commit: `docs: interleave authoring service into exec-lane wait windows (Step 3 duty)` [class: IMPLEMENTATION_REQUIRED]
 
 ## Rejected alternatives
 
 - Rejected: a blocking gate that forbids an exec unit from starting while eligible authoring entries wait. Its witnesses are inside this repository only, which the admission protocol refuses (docs/history/plans/completed/2026-10-10-machinery-admission-protocol.md).
 - Rejected: dispatching a clocked authoring child per wait window instead of interleaving in-session. Each dispatch costs an armed automation and an authoring child cannot serve prompt entries, which the entry duties bind in-session: agents/skills/maintenance/decisions.md
 - Rejected: shortening exec-lane validations so waits disappear. The plan under execution prescribes the run counts as flake evidence; thinner proofs weaken the landing gate the rows witnessed failing (docs/history/backlog/2026-12-04-required-suite-grouping-test-flake-under-load.md).
+
+## Disposition of question file
+
+- Question file: docs/history/questions/answered/2026-12-07-dual-wait-lean-net-growth.md (asked and answered 2026-12-07; disposed to answered/ in this commit with its for: list pruned).
+- Resolution: operator (header flipped from lean at the operator's answer of 2026-12-07); the operator's answer, verbatim: "Option 1 is fine, but we also have plans to reduce the file by extracting adr decisions to different files, yes?"
+- Why the question existed: the landing lean check refuses any net non-test harness growth for a plan declared lean, and this plan's entire payload is one operative bullet in agents/skills/maintenance/decisions.md, so the refusal was by construction. The operator sanctioned the +1 growth (option 1); the header carries Resolution: operator with the question file as the Operator decision record, and the gate itself is untouched.
+- Deciding commits: 86d9d237b (question recorded, header flipped) and this archive commit.
+- Operator's aside, answered: the landed file-per-ADR extraction covers docs/maintenance/project-decisions.md (now a 12-line index over the docs/maintenance/adr/ tree), not agents/skills/maintenance/decisions.md, so it does not offset the +1 this plan adds; an extraction plan for decisions.md itself would be a separate authoring decision.

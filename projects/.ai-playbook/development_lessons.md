@@ -9429,3 +9429,23 @@ the same run-report discipline family).
 **Why:** witnessed 2026-12-05 (playbook repo): a run's manifest lines written mid-run carried times estimated from worker durations and launch arithmetic; they drifted roughly 45 minutes fast with no in-run signal, because every derived time was internally consistent with the next derived time. After the run landed and tore down, a peer session re-registered the same-named worktree, and the peer's commit dates contradicted the manifest's account of the landing and teardown sequence; reconciling the two cost a forensic detour through commit metadata before the true order was established. The run's clocks were never wrong; only the derived record was.
 
 **See also:** #590 (the Family H sibling from the same run family: a retention cap needs its stamp and every append site), #480 (probe the live window rather than trusting a stated boundary).
+## 593. Attribution-Carrying Squashes Propagate Metadata Corruption Past Content Gates
+**Principle:** Family H (verify the real thing: a publish result includes identity fields, and content gates do not read them).
+
+**Trigger:** squashing or rewriting history for publication when the pile's commits carry attribution from their original authors, while every content gate (blob, subject, byte scans) is green.
+
+**Rule:** before publishing squashed or rewritten history, census the identity distribution of the delta (git log --format='%an %ae' over the range, sorted unique) and confirm it matches the intended identity. An attribution-preserving squash faithfully re-stamps whatever the pile carries, so a metadata defect passes every content gate, reaches the remote, and costs a force-push cycle to repair.
+
+**Why:** witnessed 2026-12-07 (playbook repo, a release): nine hundred seventy-five commits carried a placeholder identity from a local config override; the release squashed the pile into 11 feature commits and the author-carry moved the placeholder onto them, so the first publish carried it; a mailmap filter-repo pass re-attributed every stamped commit (tree bytes, dates, and subjects preserved) and a lease-bound force push published the repair.
+
+**See also:** the project lesson "A Lighter Scan Mode's Pass Does Not Predict a Stricter Gate's Verdict" (the same arc: the gate layer scans content, not identities).
+## 594. Pipe Answers to Run-State Prompts in Non-TTY Shells
+**Principle:** Family H (verify the real thing: an aborted tool run's state is verified, not assumed).
+
+**Trigger:** a history-rewrite or migration tool refuses in an agent shell because a state marker from a previous run triggers an interactive continuation prompt and stdin has no TTY.
+
+**Rule:** feed the answer on stdin (printf 'N\n' piped into the tool) and answer N unless this run truly continues the earlier filtering; after any such abort, verify the repository state (tip, commit count, tree hash) before retrying, and expect the state marker to make every later non-TTY run of that tool in that repo need the piped answer.
+
+**Why:** witnessed 2026-12-07 (playbook repo, a commit re-attribution run): git-filter-repo died with EOFError at its already-ran continuation check because an earlier sweep's marker was older than a day; the aborted run changed nothing (tip, count, and tree hash identical), and the piped answer completed the rewrite cleanly in under a second.
+
+**See also:** #593 (the same arc's other finding: census identities before publishing rewritten history).

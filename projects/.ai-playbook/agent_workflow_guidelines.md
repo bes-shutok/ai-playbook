@@ -522,15 +522,15 @@ When a Kubernetes (or other declarative) resource is managed by a reconciler suc
 - If the deployment is reconciler-managed, confirm the change reached git (commit log of the helm-values repo / kustomize overlay / etc.), not just the live cluster.
 - Pod creation timestamps and reconciler "missing replicas" panels show the revert pattern: count briefly increases (new ReplicaSet started) then returns to baseline (reverted).
 
-## 33. Follow the Project PR Template When Automation Depends on It
+## 33. Follow the Project PR Template
 
-Many config-only repos gate CI behaviour on PR-template fields (a `[x]` checkbox in a "Restart Required?" section, machine-readable metadata `isRestartRequired: true`, region/service lists). Custom PR descriptions that bypass the template can silently disable that automation. When opening a PR against a repo with a configured template (`.github/pull_request_template.md` or visible default when the new-PR page loads), either use the template directly or, if a custom description is necessary for clarity, retain the template's machine-readable metadata block.
+Many config-only repos gate CI behaviour on PR-template fields (a `[x]` checkbox in a "Restart Required?" section, machine-readable metadata `isRestartRequired: true`, region/service lists). Custom PR descriptions that bypass the template can silently disable that automation. When opening a PR against a repo with a configured template (`.github/pull_request_template.md` or visible default when the new-PR page loads), use the template with all its sections kept and, if a custom description is necessary for clarity, still retain the template's machine-readable metadata block.
 
 33.1. The failure mode this rule prevents: a custom PR description that reads well but omits `isRestartRequired: true`. The downstream pipeline silently sees the default (`false`) and skips the restart step. The PR merges, "nothing happens", and the discrepancy is invisible until someone notices the live state is stale.
 
 33.2. Discipline:
 - Before writing a custom PR description against an unfamiliar repo, read `.github/pull_request_template.md` (and any wiki/README about CI behaviour).
-- Preserve template metadata blocks even when rewriting the human-readable sections.
+- Keep every template section and metadata block; add the five sections per `github-pr-workflow` instead of rewriting the template.
 - If the template's intent is unclear, search for the repo's wiki/runbook (see rule 34) for the pipeline that consumes those fields.
 
 33.3. Squash-merge with a cleaned commit body is the second failure mode of the same rule. Many CI pipelines that read PR-template fields fetch them from the merge commit body, not from the PR body via API. When a user squash-merges and clears the body in the GitHub merge dialog, the metadata block disappears and the pipeline silently defaults to "no action". When opening a PR against a repo with PR-metadata-driven automation, warn the user explicitly at PR creation time AND if they signal they are about to merge: do not squash-merge with a cleaned commit message body. Either use a regular merge, or leave the body intact in the squash-merge dialog so the metadata survives.

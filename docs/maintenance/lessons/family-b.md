@@ -795,3 +795,17 @@ No instruction-file citation: corpus-side discoverability only.
 **See also:** #622 (declare the Triggers line from the counted inputs; the flag-declaration sibling), #565 (a disposition keys on transmitted text; the same single-source shape one layer out).
 
 No instruction-file citation: corpus-side discoverability only.
+
+## 641. A Guard Enforced by Statement Order Needs a Test That Pins the Order
+
+**Principle:** Family B (discriminating power: when a check guards by statement ORDER instead of a second explicit check, the suite must combine the reordered shape's inputs into one case; behavior-only cases all pass under the reorder).
+
+**Trigger:** implementing a lean guard whose safety comes from one statement running before another (a containment check preceding a fallback rebind, a validation preceding a mutation), with no second check that would catch a swap.
+
+**Rule:** add one case whose inputs make BOTH statements matter at once: the early statement's refusal target must be reachable while the late statement's path also resolves. A case that writes the early target alone (or the late target alone) passes under either ordering and pins nothing.
+
+**Why:** witnessed 2026-12-07 (playbook repo). The cert-leg relocation fallback guards containment purely by statement order (the containment refusal precedes the answered/ rebind; the plan deliberately spends no second containment call to stay lean). The review's mutation pass showed a reordered implementation, containment after the rebind, passed all six prescribed cases: each case exercised one side only. One added case, an out-of-tree recorded path beside an existing answered copy, failed under the reorder and passed pristine, closing the blind spot for six changed lines.
+
+**See also:** #55 (composition ordering beside a landing; the same ordering-is-the-guard shape one layer out).
+
+No instruction-file citation: corpus-side discoverability only.

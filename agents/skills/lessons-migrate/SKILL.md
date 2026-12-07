@@ -220,7 +220,7 @@ subcommand (`"$script" migrate ...`), never a direct module invocation.
 ### Step 1: Dry-run first (audit before destructive write)
 
 ```bash
-python "$script" migrate --dry-run docs/maintenance/development_lessons.md
+scripts/py_guard.sh python3 "$script" migrate --dry-run docs/maintenance/development_lessons.md
 ```
 
 Review the emitted classification + review list (the untagged-retained tail
@@ -242,7 +242,7 @@ them).
 ### Step 3: Run the migration
 
 ```bash
-python "$script" migrate docs/maintenance/development_lessons.md
+scripts/py_guard.sh python3 "$script" migrate docs/maintenance/development_lessons.md
 ```
 
 Confirm the summary counts, that the self-check gate passed (exit 0), and that
@@ -300,11 +300,11 @@ first.
 After a run, confirm:
 
 - The user corpus passes the strict gate:
-  `python ~/.ai-playbook/scripts/lessons.py index <user_corpus>` exits 0.
+  `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py index <user_corpus>` exits 0.
 - The gate's own contract still holds (the gate-behavior cases - duplicate,
   invalid-family, fenced pseudo-tag, taxonomy table, unbalanced fence - live
   in the gate's in-memory selftest, NOT in any adopting repo's pytest):
-  `python ~/.ai-playbook/scripts/lessons.py selftest index` exits 0. Run
+  `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py selftest index` exits 0. Run
   this once per migration so a regression in the gate (the authority the
   migrated corpus is validated against) is caught at the run, not later.
 - No tracked reference to `principle-index.md` survives anywhere it could hide

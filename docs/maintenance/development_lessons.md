@@ -676,3 +676,6 @@ operations. Use the current execute-plan skill and runtime contract for runs.
 #636: No Claim Alone Makes an Entry Available for the Pick (family-a.md)
 #637: A Fold Runs the Verification It Adds (family-c.md)
 #638: Derive an Exact Site Inventory by Exhaustive Sweep, Not Targeted Greps Seeded by the Origin Row (family-h1.md)
+#639: A Lighter Scan Mode's Pass Does Not Predict a Stricter Gate's Verdict (family-h2.md)
+#640: Re-verify the Branch Base Still Sits on the Base Branch Before Re-invoking a Stopped land_squash (family-unclassified.md)
+#641: Exclude the Actor's Own State Record from a Re-derivation Predicate That Authorizes the Actor's Terminal Action (family-unclassified.md)

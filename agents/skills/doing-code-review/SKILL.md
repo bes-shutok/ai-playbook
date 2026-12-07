@@ -130,6 +130,7 @@ Read `user_facts_path` (`~/.ai-playbook/facts.md`), then when under `company_pro
 | `shared_docs_dir` | Shared **language** guidelines (`java_guidelines.md`, `jvm_guidelines.md`, `kotlin_guidelines.md`, `python_guidelines.md`, `coding_guidelines.md`, …) |
 | `company_guidelines_master` | Canonical **company** engineering guidelines (under `company_ownership_docs_dir`, for example `…/<company-root>/.ai-playbook/company-guidelines.md`). Prefer this master over any repo `company_guidelines_repo_mirror_rel` copy. |
 | `project_guidelines_rel` | **Project** guidelines in the current repo (often `docs/maintenance/project-guidelines.md`) |
+| Repo instruction files | The reviewed repository's own instruction files (`CLAUDE.md`, `AGENTS.md` at the repo root): workers read them for rule lines that match the diff; posted comments never cite them as rule sources (Step 4.9.1; Step 4.9.2 governs a tracked copy in the diff) |
 
 ### Company + project together
 
@@ -152,24 +153,16 @@ When the workspace is under `company_projects_root` (company-scoped):
 
 Do **not** bulk-paste entire guideline files into every worker prompt.
 
-1. List absolute paths for the language overlay (already loaded) plus the shared language files, and when company-scoped the **pair** `company_guidelines_master` + `project_guidelines_rel` (each if present on disk).
+1. List absolute paths for the language overlay (already loaded) plus the shared language files, and when company-scoped the **pair** `company_guidelines_master` + `project_guidelines_rel` (each if present on disk), plus the repo instruction files (`CLAUDE.md`, `AGENTS.md`) when they exist.
 2. Add **section / rule hints** by worker lens and Domains. Prefer each file's own index when present (company numbered rules; project "Testing patterns" / rule-number tables). Examples for the testing worker: company test naming; project MockMvc / integration-runner / harness rules.
 3. Instruct workers: open only the hinted sections on demand; apply abstract patterns from the lens catalog; for concrete harness names, class suffixes, and runner commands, read **company and project guidelines together** plus sibling tests in this repo. Do not invent a convention that contradicts either file.
 
-The shared changed-scope trigger surfaces for every language overlay are enumerated once, here: shared conversion or persistence helpers reused across callers when the reuse adds a caller or changes an existing caller outcome, feature-flag and configuration wiring when the change alters readiness gating, timeout or scheduled-executor boundaries, and living-documentation status claims. This list is the single canonical enumeration for the review cycle; review-panel-selection.md and execute-plan reference it instead of restating it.
+The shared changed-scope trigger surfaces for every language overlay are enumerated once, here: shared conversion or persistence helpers reused across callers when the reuse adds a caller or changes an existing caller outcome, timeout or scheduled-executor boundaries, living-documentation status claims, and feature-flag and configuration wiring when the change alters readiness gating, adds or changes a configuration property, adds or changes a feature toggle or opt-in switch. This list is the single canonical enumeration for the review cycle; review-panel-selection.md and execute-plan reference it instead of restating it.
 
-For Java/Spring reviews, the Guideline Pack is incomplete unless it includes
-the shared `java_guidelines.md`, `jvm_guidelines.md`, and
-`coding_guidelines.md` paths. Add rule hints for the Java rules the
-`java-spring.md` overlay's Review-wide Java checks list names,
-when the diff contains Java, Maven, Spring configuration, generated request
-models, outbound HTTP clients, downstream error mapping, or changed dependency coordinates, or when a shared trigger surface from the paragraph above is present. Workers must open the relevant hinted sections during
-their lens pass, and staging metadata must record the applied Java rule hints.
+For every language overlay, the Guideline Pack is incomplete unless it includes the shared files the overlay map above lists for that overlay.
+Add rule hints for the rules the overlay maps to the changed scope: the shared trigger surfaces from the paragraph above plus the overlay-specific signals the overlay names in its guideline trigger table, or in its Review-wide checks list where the overlay carries one.
+Workers must open the relevant hinted sections during their lens pass, and staging metadata must record the applied rule hints.
 Do not treat a path-only listing as evidence that the guidance was applied.
-
-For Kotlin/Spring reviews, the Guideline Pack is incomplete unless it includes the shared `kotlin_guidelines.md`, `jvm_guidelines.md`, and `coding_guidelines.md` paths. Add rule hints for the Kotlin rules the `kotlin-spring.md` trigger table maps to the changed scope: the shared trigger surfaces from the paragraph above plus the Kotlin-specific signals the table names. Workers must open the relevant hinted sections during their lens pass, and staging metadata must record the applied Kotlin rule hints. Do not treat a path-only listing as evidence that the guidance was applied.
-
-For Python reviews, the Guideline Pack is incomplete unless it includes the shared `python_guidelines.md` and `coding_guidelines.md` paths. Add rule hints for the Python rules the `python.md` trigger table maps to the changed scope: the shared trigger surfaces from the paragraph above plus the Python-specific signals the table names. Workers must open the relevant hinted sections during their lens pass, and staging metadata must record the applied Python rule hints. Do not treat a path-only listing as evidence that the guidance was applied.
 
 Record in staging Metadata under the `Guideline pack:` field (the field name `review-staging` requires; do not use a snake_case key) with overlay id and the guideline paths actually attached (not the full file bodies), including whether company and project were both present, and the applied rule hints for each attached file that carries its own numbered index (shared language, company, and project files alike).
 
@@ -216,7 +209,7 @@ Launch all selected review worker agents **in parallel** using your agent's sub-
 
 Each worker receives:
 1. **`severity-calibration.md`** (always; tier definitions and decision procedure)
-2. Its assigned lens catalogs from `review-panel-selection.md`
+2. Its assigned lens catalogs from `review-panel-selection.md`, plus the repository's `priority_order` facts first entry, passed as a priority lens, not a scope filter
 3. The language overlay content
 4. The **Guideline Pack** index from Step 2.5 (paths + section/rule hints for this worker). Instruction: "Lens catalogs are language/project-agnostic. Use the overlay for stack triggers. For naming, runners, and harness conventions, read Guideline Pack sections on demand: when company-scoped, use **company guidelines and project guidelines together** (company baseline, project deltas); mirror sibling tests in this repo. Do not require a project-specific test-class suffix unless those guidelines or siblings establish it. Prefer `company_guidelines_master` over a repo company-guidelines mirror."
 5. Instructions to run `git diff <base>...<head>` (or read `{tmp_dir}/.../diff-r<R>.patch` / `src-diff-r<R>.patch` when the orchestrator materialized snapshots under `{tmp_dir}/`) and read source files for full context
@@ -335,7 +328,7 @@ Performance, scale, and race findings require concrete evidence:
 - Scalability: state a realistic upper bound for the domain. **Exception:** do not drop a finding solely because current N is small when a loop issues per-item repository/persistence reads over a config, catalog, allowlist, or similar bounded list and a bulk/batch read already exists on the same port or mapper. Flag as missing batch use (`quality#catalog-loop-n-plus-one`); severity may stay Low when N is small today.
 - Suggested fix cost: when proposing "add fallback" or "add guard", state the cost (extra I/O per call, lock contention, memory) and confirm the failure scenario being guarded against is reachable given the lifecycle. A "fix" that adds N DB reads per tick for a scenario that cannot occur is worse than the "problem".
 
-Drop findings where the impact is negligible even if technically correct (e.g. a log line might be off by 1 second, a counter might briefly disagree with another counter). Review comments should surface risks that affect users, correctness, or operability, not theoretical imprecisions with no practical consequence.
+Drop findings whose impact is not on users, correctness, or operability even if technically correct (e.g. a log line might be off by 1 second, a counter might briefly disagree with another counter); review comments should surface risks that affect users, correctness, or operability, not theoretical imprecisions with no practical consequence. **Exception (structure, ownership, readability alternatives):** do not drop such an alternative solely for negligible impact; stage it as a Low, non-blocking finding when (1) a repository rule makes it relevant, (2) the worker notes a new pattern that the repository rules say needs discussion, or (3) the repository's `priority_order` facts key has the literal value `readability` as its first entry (only this literal first entry changes behavior; other values keep today's handling). When the Low budget is full, stage further credible non-blocking candidates in the compact overflow manifest per the Finding budget section of `review-agents/severity-calibration.md` instead of dropping.
 
 ### 4.5 Dedup Against Existing Comments and Own Findings
 Use `github-pr-workflow` existing-review-comments primitive. Drop findings already raised.

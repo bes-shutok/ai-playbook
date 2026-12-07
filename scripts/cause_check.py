@@ -616,10 +616,6 @@ def _diff_entries(repo, base, head):
     return [tuple(e) for e in entries]
 
 
-def _show(repo, ref, path):
-    return _git(repo, "show", "%s:%s" % (ref, path))
-
-
 def first_commit(repo, ref, path):
     """The committer time of the commit that first added `path` (None when no commit did).
 
@@ -674,11 +670,14 @@ def evidence_problem(repo, value: str):
 
 
 def decision_problem(repo, plan_rel: str, decision: str):
-    """None when the named question file exists, lists the plan, and is answered; else the reason."""
+    """None when the named question file (or its answered/ relocation) exists, lists the plan,
+    and is answered; else the reason. The exact path takes precedence over the relocated copy."""
     decision = _norm(decision)
     path = (Path(repo) / decision).resolve()
     if not path.is_relative_to((Path(repo) / QUESTIONS_DIR).resolve()):
         return "question file %s is not under %s" % (decision, QUESTIONS_DIR)
+    if not path.is_file():
+        path = (Path(repo) / ANSWERED_DIR / Path(decision).name).resolve()
     if not path.is_file():
         return "question file %s does not exist" % decision
     data = parse_front_matter(_read(path)) or {"for": [], "answer": None}
@@ -702,10 +701,10 @@ def lean_check(repo, base, head, plan):
             head_path = new
         elif status == "D" and old == plan:
             deleted = True
-    text = _show(repo, base, plan) if deleted else _show(repo, head, head_path)
+    text = _git(repo, "show", "%s:%s" % (base, plan)) if deleted else _git(repo, "show", "%s:%s" % (head, head_path))
     header = plan_header(text)
     has_readme = bool(_git(repo, "ls-tree", "--name-only", head, README).strip())
-    readme = _show(repo, head, README) if has_readme else None
+    readme = _git(repo, "show", "%s:%s" % (head, README)) if has_readme else None
     if not in_gate_scope(plan, header, _first_commit_date(repo, head, plan), readme):
         return [], "out of Gate scope"
     triggers = parse_triggers(header.get("Triggers", ""))

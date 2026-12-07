@@ -17,6 +17,7 @@ quota_window_probe.py
 rearm_on_touch.py
 scheduler_state_lock.py
 lessons.py
+lessons_shard.py
 #
 # Evidence-integrity helpers (born by the evidence-integrity-fences plan;
 # the done skill Step 3 and the landing tail resolve the deployed copy when

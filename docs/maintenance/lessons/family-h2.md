@@ -239,3 +239,13 @@ No instruction-file citation: corpus-side discoverability only.
 **See also:** #569 (probe claim surfaces for a detached leg; poll keys on position and presence, not dates).
 
 No instruction-file citation: corpus-side discoverability only.
+## 639. A Lighter Scan Mode's Pass Does Not Predict a Stricter Gate's Verdict
+**Principle:** Family H (verify the real thing: run the check the way the gate runs it, not the way a lighter sibling runs it).
+
+**Trigger:** staging release-bound content (rows, docs, records) after it passed the default hygiene scan, before the release privacy gate sees it.
+
+**Rule:** the release privacy gate runs the same scanner with every deny-pattern hit blocking, while the default scan treats hits outside the skills and shared-project trees as report-only; before staging content for a release, either run the scan the way the gate runs it or keep deny-class tokens (especially personal addresses) out of tracked files entirely. A green default scan is not evidence about the gate.
+
+**Why:** witnessed 2026-12-07 (playbook repo, the 2026-12-07 release): a backlog row citing a personal email address passed the default scan in the landing worktree, then failed the release gate on the same file and line; the release aborted before publish, the row was reworded to a role description, and the release re-ran from the draft step with the gate passing.
+
+**See also:** #488 (the same gate's intermediate-tree scan arm), #489 (release-machinery sibling: range-scoped filter-repo).

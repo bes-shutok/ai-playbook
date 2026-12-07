@@ -10,7 +10,7 @@ Cause evidence: agents/skills/learn/step-6-instruction-updates.md:92
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-07-plan-review-lessons-index-memory-guard-r*.md (the highest rN is authoritative, including any residual-findings list)
 Execution budget: 0.75h total, largest task 0.25h
-Executed: no
+Executed: yes (6a01872aa)
 
 ## Terms
 
@@ -130,11 +130,11 @@ Context surface: the plan's Terms, this task, and `## Standing constraints` when
 Files:
 - `agents/skills/learn/step-6-instruction-updates.md`
 
-- [ ] In the Step 6.6 guards list, reword the Adopted (blocking) step's command in place so the step reads run, backtick, `scripts/py_guard.sh python3 "$script" index "$user_corpus"`, backtick; the line count and the surrounding recovery recipe stay unchanged [class: IMPLEMENTATION_REQUIRED]
-- [ ] In the same file's script bullet, reword the command description in place so the gate runs `scripts/py_guard.sh python3 "$script" index "$user_corpus"`, keeping the never-a-direct-module clause and the override note intact [class: IMPLEMENTATION_REQUIRED]
-- [ ] In the project-tier dup check paragraph, reword the sharded alternative in place so it reads through `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py index docs/maintenance`, keeping the concatenated-shard rationale and the never-against-the-index-file clause intact [class: IMPLEMENTATION_REQUIRED]
-- [ ] Verify all three edits by the learn greps in Validation Commands; `git diff --numstat` reads net 0 added-minus-removed lines for the file [class: REPOSITORY_TEST]
-- [ ] Commit: `docs: run the learn corpus gate under the memory guard`
+- [x] In the Step 6.6 guards list, reword the Adopted (blocking) step's command in place so the step reads run, backtick, `scripts/py_guard.sh python3 "$script" index "$user_corpus"`, backtick; the line count and the surrounding recovery recipe stay unchanged [class: IMPLEMENTATION_REQUIRED]
+- [x] In the same file's script bullet, reword the command description in place so the gate runs `scripts/py_guard.sh python3 "$script" index "$user_corpus"`, keeping the never-a-direct-module clause and the override note intact [class: IMPLEMENTATION_REQUIRED]
+- [x] In the project-tier dup check paragraph, reword the sharded alternative in place so it reads through `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py index docs/maintenance`, keeping the concatenated-shard rationale and the never-against-the-index-file clause intact [class: IMPLEMENTATION_REQUIRED]
+- [x] Verify all three edits by the learn greps in Validation Commands; `git diff --numstat` reads net 0 added-minus-removed lines for the file [class: REPOSITORY_TEST]
+- [x] Commit: `docs: run the learn corpus gate under the memory guard`
 
 ### Task 2: guard the lessons-migrate procedure and validation commands
 
@@ -143,13 +143,13 @@ Context surface: the plan's Terms, this task, and `## Standing constraints` when
 Files:
 - `agents/skills/lessons-migrate/SKILL.md`
 
-- [ ] In the Procedure Step 1 fenced command, reword the dry-run in place so it reads `scripts/py_guard.sh python3 "$script" migrate --dry-run docs/maintenance/development_lessons.md`, keeping the hub-subcommand form and the override note intact [class: IMPLEMENTATION_REQUIRED]
-- [ ] In the Procedure Step 3 fenced command, reword the run command in place so it reads `scripts/py_guard.sh python3 "$script" migrate docs/maintenance/development_lessons.md` [class: IMPLEMENTATION_REQUIRED]
-- [ ] In the Validation section, reword the strict-gate command in place so it reads `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py index <user_corpus>` exits 0 [class: IMPLEMENTATION_REQUIRED]
-- [ ] In the same section, reword the selftest command in place so it reads `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py selftest index` exits 0, keeping the run-once-per-migration rationale intact [class: IMPLEMENTATION_REQUIRED]
-- [ ] Recheck the Additional resources gate pointer (the line naming `lessons.py index` as the gate): it is a read-only library pointer with no command grammar, takes no edit, and records no change [class: REPOSITORY_TEST]
-- [ ] Verify all four edits by the lessons-migrate greps in Validation Commands; `git diff --numstat` reads net 0 added-minus-removed lines for the file [class: REPOSITORY_TEST]
-- [ ] Commit: `docs: run the lessons-migrate validation commands under the memory guard`
+- [x] In the Procedure Step 1 fenced command, reword the dry-run in place so it reads `scripts/py_guard.sh python3 "$script" migrate --dry-run docs/maintenance/development_lessons.md`, keeping the hub-subcommand form and the override note intact [class: IMPLEMENTATION_REQUIRED]
+- [x] In the Procedure Step 3 fenced command, reword the run command in place so it reads `scripts/py_guard.sh python3 "$script" migrate docs/maintenance/development_lessons.md` [class: IMPLEMENTATION_REQUIRED]
+- [x] In the Validation section, reword the strict-gate command in place so it reads `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py index <user_corpus>` exits 0 [class: IMPLEMENTATION_REQUIRED]
+- [x] In the same section, reword the selftest command in place so it reads `scripts/py_guard.sh python3 ~/.ai-playbook/scripts/lessons.py selftest index` exits 0, keeping the run-once-per-migration rationale intact [class: IMPLEMENTATION_REQUIRED]
+- [x] Recheck the Additional resources gate pointer (the line naming `lessons.py index` as the gate): it is a read-only library pointer with no command grammar, takes no edit, and records no change [class: REPOSITORY_TEST]
+- [x] Verify all four edits by the lessons-migrate greps in Validation Commands; `git diff --numstat` reads net 0 added-minus-removed lines for the file [class: REPOSITORY_TEST]
+- [x] Commit: `docs: run the lessons-migrate validation commands under the memory guard`
 
 ### Task 3: verification battery and runtime twin sync
 
@@ -159,10 +159,10 @@ Files:
 - `agents/skills/learn/step-6-instruction-updates.md` *(review-only)*
 - `agents/skills/lessons-migrate/SKILL.md` *(review-only)*
 
-- [ ] Run the Validation Commands battery; expect every grep green and the budget check green with `OUTCOME: pass`, no new breach line, and no ceiling breach [class: REPOSITORY_TEST]
-- [ ] Run the lean-check against the run diff (`scripts/cause_check.py lean-check --repo <repo root> --base <the base ref this run started from> --head <the run head> --plan <this plan path>`); expect exit 0 [class: REPOSITORY_TEST]
-- [ ] Run `scripts/plan_readiness.py --pre-round <this plan path>`; expect exit 0 [class: REPOSITORY_TEST]
-- [ ] After this plan's landing, sync the runtime twins from the landed repo bytes: copy `agents/skills/learn/step-6-instruction-updates.md` to `~/.agents/skills/learn/step-6-instruction-updates.md` and `agents/skills/lessons-migrate/SKILL.md` to `~/.agents/skills/lessons-migrate/SKILL.md`, then verify each pair byte-equal with `cmp` [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the Validation Commands battery; expect every grep green and the budget check green with `OUTCOME: pass`, no new breach line, and no ceiling breach [class: REPOSITORY_TEST]
+- [x] Run the lean-check against the run diff (`scripts/cause_check.py lean-check --repo <repo root> --base <the base ref this run started from> --head <the run head> --plan <this plan path>`); expect exit 0 [class: REPOSITORY_TEST]
+- [x] Run `scripts/plan_readiness.py --pre-round <this plan path>`; expect exit 0 [class: REPOSITORY_TEST]
+- [x] After this plan's landing, sync the runtime twins from the landed repo bytes: copy `agents/skills/learn/step-6-instruction-updates.md` to `~/.agents/skills/learn/step-6-instruction-updates.md` and `agents/skills/lessons-migrate/SKILL.md` to `~/.agents/skills/lessons-migrate/SKILL.md`, then verify each pair byte-equal with `cmp` [class: IMPLEMENTATION_REQUIRED]
 
 ## Disposition of question file
 

@@ -243,6 +243,76 @@ class AnsweredAndHeldTests(TempRepoCase):
         self.assertEqual(outcome(proc), "OUTCOME: pass")
 
 
+class DecisionProblemTests(TempRepoCase):
+    """The cert leg: exact-path precedence and the answered/ relocation fallback."""
+
+    def setUp(self):
+        super().setUp()
+        import cause_check
+
+        self.decision_problem = cause_check.decision_problem
+
+    def write(self, rel, text):
+        path = self.repo.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def test_exact_hit_certifies_unchanged(self):
+        self.write(QDIR + "/q.md", question('"yes"'))
+        self.assertIsNone(self.decision_problem(str(self.repo.root), PLAN, QDIR + "/q.md"))
+
+    def test_relocated_answered_copy_certifies_through_the_fallback(self):
+        self.write(QDIR + "/answered/q.md", question('"yes"'))
+        self.assertIsNone(self.decision_problem(str(self.repo.root), PLAN, QDIR + "/q.md"))
+
+    def test_path_outside_the_questions_tree_still_refuses(self):
+        self.write("docs/elsewhere/q.md", question('"yes"'))
+        decision = "docs/elsewhere/q.md"
+        self.assertEqual(
+            self.decision_problem(str(self.repo.root), PLAN, decision),
+            "question file %s is not under %s" % (decision, QDIR),
+        )
+
+    def test_containment_runs_before_the_fallback_rebind(self):
+        self.write(QDIR + "/answered/q.md", question('"yes"'))
+        decision = "docs/elsewhere/q.md"
+        self.assertEqual(
+            self.decision_problem(str(self.repo.root), PLAN, decision),
+            "question file %s is not under %s" % (decision, QDIR),
+        )
+
+    def test_exact_miss_without_an_answered_copy_keeps_the_refusal(self):
+        decision = QDIR + "/q.md"
+        self.assertEqual(
+            self.decision_problem(str(self.repo.root), PLAN, decision),
+            "question file %s does not exist" % decision,
+        )
+
+    def test_open_exact_twin_decides_over_an_answered_copy(self):
+        self.write(QDIR + "/q.md", question('""'))
+        self.write(QDIR + "/answered/q.md", question('"yes"'))
+        decision = QDIR + "/q.md"
+        self.assertEqual(
+            self.decision_problem(str(self.repo.root), PLAN, decision),
+            "%s has no operator answer yet" % decision,
+        )
+
+    def test_answered_copy_failing_the_content_checks_refuses_through_the_fallback(self):
+        decision = QDIR + "/q.md"
+        cases = [
+            (
+                "for-list-miss",
+                question('"yes"', for_=["docs/history/plans/other.md"]),
+                "%s does not list %s in its for: list" % (decision, PLAN),
+            ),
+            ("placeholder-answer", question('""'), "%s has no operator answer yet" % decision),
+        ]
+        for label, text, expected in cases:
+            with self.subTest(case=label):
+                self.write(QDIR + "/answered/q.md", text)
+                self.assertEqual(self.decision_problem(str(self.repo.root), PLAN, decision), expected)
+
+
 QUESTION_LINE = "# Question: Should agents ask before they add a new rule?"
 
 GOOD = """---

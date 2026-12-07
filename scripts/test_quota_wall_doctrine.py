@@ -882,6 +882,28 @@ SANCTIONED_LANDING_SHAS = (
     # corrects this entry to that mainline squash sha (precedent: the
     # post-landing rider entries above).
     "65dd5eecfc7676a92e84fae64e66fa6cee4118eb",
+    # c239b00a8 (archive-debt-sweeps landing: "maintenance: land the
+    # archive-debt sweeps, question disposals, and work conservation"):
+    # rewrote record D-18; its lesson 473 constant join was missed at
+    # landing and repaired by this row's execution (row
+    # docs/history/backlog/2026-12-07-doctrine-suite-base-red-d11-
+    # constant-join.md).
+    "c239b00a8d6fbe6f1c2fda6c71a18aa4c8f5dd23",
+    # 11bdff6f1 (landing-riders landing: "plans: land the landing
+    # riders, archive ceremonies, and review-certification repairs"):
+    # rewrote record D-18; its lesson 473 constant join was missed at
+    # landing and repaired by this row's execution (row
+    # docs/history/backlog/2026-12-07-doctrine-suite-base-red-d11-
+    # constant-join.md).
+    "11bdff6f1695a5f36ea4dc2617471e48fa11b582",
+    # 1a7a5bfad (lane-closing landing: "maintenance: close the catalog
+    # re-sync, starved-carrier, and identity-restoration lane"):
+    # rewrote records D-11 (the suspension correction) and D-18; its
+    # lesson 473 constant join was missed at landing and repaired by
+    # this row's execution (row
+    # docs/history/backlog/2026-12-07-doctrine-suite-base-red-d11-
+    # constant-join.md).
+    "1a7a5bfad9b2ccb16c838bb1a3fc7ef7dfe5dc6a",
 )
 
 

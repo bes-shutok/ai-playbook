@@ -11,6 +11,7 @@ This release lands eighteen days of maintenance-loop work (2026-11-20 to 2026-12
 ### Scheduling and automation
 - The maintenance loop now continues through queue and quota pauses, self-resumes after a quota wall, and works to the wall instead of idling at turn boundaries.
 - Carrier machinery gained ceiling dispatch, budget-pause lean carries, a 30-minute start floor for usage-only pauses, state-writer lock guards, and census reconciliation of stale carrier liveness.
+- Stalled claims became takeable: a survey classification detects a six-hour dead holder, selection admits a takeover under a one-active-recovery-arm rule, and the takeover landing releases the stalled claim's branch and worktree under fail-closed preconditions (plan `docs/history/plans/completed/2026-12-07-claim-stall-release-arm.md`).
 - The session-REM skill records, digests, and merges recurring patterns across daily-active session stores, with streaming audits that keep memory bounded.
 
 ### Scripts, tests, and gates

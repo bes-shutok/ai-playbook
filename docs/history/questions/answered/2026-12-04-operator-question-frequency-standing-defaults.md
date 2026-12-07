@@ -3,6 +3,7 @@ asked: 2026-12-04
 for:
   - docs/history/backlog/2026-12-05-typed-resume-order-skips-parked-resume-rederivation.md
   - docs/history/plans/2026-12-05-typed-resume-order-skips-parked-resume-rederivation.md
+  - docs/history/plans/completed/2026-12-07-review-panel-misses-design-config-readability.md
 answer: "Analyze all answers so far for the patterns where I always agree to see how we can reduce the frequency of asking and delegate using the less harmful decision by AI first. Create backlog and investigate it"
 ---
 # Question: Should the agent proceed without asking when the fix is the recommended less-harmful option, and ask only for the operator-only classes?

@@ -171,6 +171,7 @@ When a large class or module is identified, suggest concrete extraction paths:
 - High coupling: class depends on many other classes (more than 5-7)
 - Feature envy: method calls more methods on other classes than its own
 - Inappropriate intimacy: reaching deep into another object's internals
+- Fact owner split: stages a Low finding when a setting, default, or switch is stated or derived in more than one artifact among those the change touches (no single fact owner), or when an artifact in the change only copies values between stores; when the change adds the second copy and the copies can drift, it raises to Medium. Warning-only: findings carry `blocking: false` at both severities, severity and blocking are independent, and the check never affects readiness. Promote only in a separate reviewed change after a true catch. For the narrow shape of a static list mirroring runtime configuration values, `implementation#config-inventory-sot` leads. Pattern: `architecture#fact-owner-split`
 
 ## Package Organization
 
