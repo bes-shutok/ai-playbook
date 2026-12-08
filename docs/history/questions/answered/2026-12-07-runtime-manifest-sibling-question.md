@@ -1,8 +1,7 @@
 ---
 asked: 2026-12-07
-for:
-  - docs/history/backlog/2026-12-07-runtime-manifest-plan-scope-gap.md
-answer: ""
+for: []
+answer: "1"
 ---
 
 # Question: Should plan tasks include runtime manifest entries when a new imported sibling must ship in the runtime home?

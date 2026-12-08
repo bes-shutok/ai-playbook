@@ -59,6 +59,12 @@ REPO_SKILL_SURFACES = [
     "agents/skills/execute-plan/archive-and-cleanup.md",
     "agents/skills/execute-plan/launch-rules-and-gates.md",
     "agents/skills/execute-plan/recovery-and-integration.md",
+    # Re-aimed 2026-12-08 (plan docs/history/plans/2026-12-08-config-specific-instruction-loading.md Task 1): worktree_policy split into conditional placement modules dispatched by worktree-first.md, so the absence sweeps cover them beside the resolver.
+    "agents/skills/execute-plan/placement-worktrees.md",
+    "agents/skills/execute-plan/placement-primary.md",
+    # Re-aimed 2026-12-08 (plan docs/history/plans/2026-12-08-config-specific-instruction-loading.md Task 3): test_suite_policy split into conditional suite-policy modules dispatched by run-setup.md, so the absence sweeps cover them beside the resolver.
+    "agents/skills/execute-plan/suite-policy-focused-never-full.md",
+    "agents/skills/execute-plan/suite-policy-full-before-final.md",
     "agents/skills/review-plan/SKILL.md",
     "agents/skills/review-agents/review-panel-selection.md",
     "agents/skills/review-staging/SKILL.md",

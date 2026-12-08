@@ -18,7 +18,11 @@ Expected: either the write path enforces the field list mechanically, or the con
 
 Each writer composes the entry by hand from skill text, so compliance is manual at every write site; a session holding a pre-landing module copy or composing from memory drifts. Two documentation remedies (append-site key enumeration, contract consolidation) have not held. All sanctioned writers already funnel through the `scheduler_state_write_lock` context manager (`rearm_on_touch.py`, `maintenance_fire_outcomes.py`, and the scheduler-turn Step 6 writes), which is a single existing choke point the remedies never used.
 
-## Candidate directions
+## Operator decision
+
+On 2026-12-08, the operator selected Option 1 in `docs/history/questions/answered/2026-12-08-children-writer-shape-drift-disposition.md`: refuse incomplete writes at the shared ledger write boundary and park the dispatch with a recorded reason. This approves the added machinery under the admission protocol. It supersedes the earlier candidate directions below, including normalizing missing fields inside the lock; do not implement those alternatives.
+
+## Earlier candidate directions (superseded)
 
 (a) Normalize child entries inside the lock: when a write carries a child entry, the lock context fills absent required keys with the schema defaults before the atomic replace. One choke point every writer already uses, including mid-flight stale-copy sessions. It adds a check step to existing machinery, so it needs an operator answer under the admission protocol (in-repo incidents alone never qualify).
 (b) A fourth documentation attempt: rejected by the class history, two landed doc-shaped remedies did not hold.

@@ -31,7 +31,11 @@ Seen is 9 for `scripts/runtime-scripts.list` in the 60-day window.
 Cause-level prevention would change shared plan task-design guidance. That adds a duty sentence and affects other projects.
 This repository's incident alone cannot admit that machinery. An answered operator question can.
 
-## Candidate directions
+## Operator decision
+
+On 2026-12-08, the operator approved Option 1 in `docs/history/questions/answered/2026-12-07-runtime-manifest-sibling-question.md`: add a shared task-design requirement to include the runtime manifest and deployment verification when a task adds a runtime-imported sibling. This approves the added machinery under the admission protocol. Implementation remains pending.
+
+## Candidate directions (Option 1 selected)
 
 - Add a narrow plan-design requirement. Include the manifest and deploy verification when a task adds a runtime-imported sibling. This addresses the missed complement, but adds shared machinery and needs an operator answer as its witness.
 - Keep the planning guidance unchanged. Rely on the post-landing verifier and an operator decision for positive-growth repairs. This adds no machinery but leaves the omission possible.

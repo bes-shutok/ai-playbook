@@ -679,3 +679,8 @@ operations. Use the current execute-plan skill and runtime contract for runs.
 #639: A Lighter Scan Mode's Pass Does Not Predict a Stricter Gate's Verdict (family-h2.md)
 #640: Re-verify the Branch Base Still Sits on the Base Branch Before Re-invoking a Stopped land_squash (family-unclassified.md)
 #641: Exclude the Actor's Own State Record from a Re-derivation Predicate That Authorizes the Actor's Terminal Action (family-unclassified.md)
+#642: Pin an Unattributable Repo Mutation's Actor Role-First From Run Telemetry, Then Record the Gap (family-unclassified.md)
+#643: Treat a Landing Stopped on an Off-Base Placement Root as a Foreign-Occupancy Report, Never a Self-Adjudicated Hold (family-unclassified.md)
+#644: Pick an Authoring-Lane Landing's test-cmd From Branch Content, Not the Plan's Execution Gates (family-b.md)
+#645: A Guard Enforced by Statement Order Needs a Test That Pins the Order (family-b.md)
+#646: Byte-Cap Instruction Edits Need an Execution-Walk Re-Check, Not Wording Equivalence (family-unclassified.md)

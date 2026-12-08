@@ -112,16 +112,13 @@ push at tip 1a7a5bfad. Residual watch: release squashes carry the pile's
 oldest authors by design; with the identity restored, future piles are
 gmail-authored and the carry produces gmail.
 
+Identity inspection machinery: approved Option 1 on 2026-12-08. Add a warning-only identity census to the release rewrite before the backup ref, as recorded in `docs/history/questions/answered/2026-12-07-commit-identity-inspection-machinery.md`. Implementation remains pending.
+
 Remaining, operator decision:
 
 1. Writer attribution: the deep-dive above exhausted disk evidence; closing
    this needs either a smoking-gun log or an operator recollection of what
    ran on 2026-11-20 ~21:00.
-2. Identity inspection machinery: a warning-only identity census at release
-   time and a warning-only commit-time identity guard are priced in
-   `docs/history/questions/2026-12-07-commit-identity-inspection-machinery.md`;
-   the in-repo incidents cannot qualify as admission witnesses, so the
-   operator's answer owns the net growth.
 
 Source: this ZCode session, 2026-12-07 (operator ask: analyze, create
 backlog, investigate, restore the original private email).

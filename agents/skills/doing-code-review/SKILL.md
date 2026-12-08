@@ -56,7 +56,7 @@ User args (e.g., "check for secrets", "against branch X") provide context for th
 
 ## Step 1: Gather Context
 
-This step inherits the `github-pr-workflow` scope gate: remote writes remain operator-only for personal and pet projects; explicit user direction to recover stale review context permits only read-only PR metadata queries and temporary-ref fetches.
+This step inherits the github-pr-workflow project-scope and remote-operation gate.
 
 ### Review artifact preflight and read-only boundary
 
@@ -127,7 +127,7 @@ Read `user_facts_path` (`~/.ai-playbook/facts.md`), then when under `company_pro
 
 | Key / source | Use |
 |--------------|-----|
-| `shared_docs_dir` | Shared **language** guidelines (`java_guidelines.md`, `jvm_guidelines.md`, `kotlin_guidelines.md`, `python_guidelines.md`, `coding_guidelines.md`, …) |
+| `shared_docs_dir` | Shared **language** guidelines (`java_guidelines.md`, `jvm_guidelines.md`, `kotlin_guidelines.md`, `python_guidelines.md`, `coding_guidelines.md`, …) and the matching confirmed profile module (`profile-pet.md` or `profile-company.md`) |
 | `company_guidelines_master` | Canonical **company** engineering guidelines (under `company_ownership_docs_dir`, for example `…/<company-root>/.ai-playbook/company-guidelines.md`). Prefer this master over any repo `company_guidelines_repo_mirror_rel` copy. |
 | `project_guidelines_rel` | **Project** guidelines in the current repo (often `docs/maintenance/project-guidelines.md`) |
 | Repo instruction files | The reviewed repository's own instruction files (`CLAUDE.md`, `AGENTS.md` at the repo root): workers read them for rule lines that match the diff; posted comments never cite them as rule sources (Step 4.9.1; Step 4.9.2 governs a tracked copy in the diff) |
@@ -139,6 +139,7 @@ When the workspace is under `company_projects_root` (company-scoped):
 1. Attach **both** `company_guidelines_master` and `project_guidelines_rel` to the Guideline Pack whenever each file exists. Do not treat company guidelines as optional once a project file is present, and do not skip the project file when only company rules seem relevant.
 2. Use them **together**: company rules own cross-repo conventions (for example test-class naming scope); project rules own repo deltas and indexes (for example which Failsafe patterns or MockMvc rules apply here). When both speak to the same topic, apply company baseline then project deltas; do not invent a third convention.
 3. Personal / non-company repos: omit `company_guidelines_master`; use `shared_docs_dir` + `project_guidelines_rel` (and any personal ownership guidelines facts name).
+4. **Profile module:** when `shared_docs_dir` resolves, attach `{shared_docs_dir}/profile-pet.md` for confirmed `project_type = "pet"`. Also attach it for a non-`company` personal-profile project declaring `security-hardening` in `deferred_classes`. Attach `{shared_docs_dir}/profile-company.md` for confirmed `project_type = "company"`. Attach neither for unconfirmed scope. If `shared_docs_dir` is unset or the profile file is missing, fail closed without inventing paths.
 
 ### Overlay → shared language guideline map
 
@@ -153,7 +154,7 @@ When the workspace is under `company_projects_root` (company-scoped):
 
 Do **not** bulk-paste entire guideline files into every worker prompt.
 
-1. List absolute paths for the language overlay (already loaded) plus the shared language files, and when company-scoped the **pair** `company_guidelines_master` + `project_guidelines_rel` (each if present on disk), plus the repo instruction files (`CLAUDE.md`, `AGENTS.md`) when they exist.
+1. List absolute paths for the language overlay (already loaded) plus the shared language files, and when company-scoped the **pair** `company_guidelines_master` + `project_guidelines_rel` (each if present on disk), plus the repo instruction files (`CLAUDE.md`, `AGENTS.md`) when they exist. Include the resolved profile module path (`profile-pet.md` or `profile-company.md`) when Step 2.5 attaches one.
 2. Add **section / rule hints** by worker lens and Domains. Prefer each file's own index when present (company numbered rules; project "Testing patterns" / rule-number tables). Examples for the testing worker: company test naming; project MockMvc / integration-runner / harness rules.
 3. Instruct workers: open only the hinted sections on demand; apply abstract patterns from the lens catalog; for concrete harness names, class suffixes, and runner commands, read **company and project guidelines together** plus sibling tests in this repo. Do not invent a convention that contradicts either file.
 
@@ -411,13 +412,13 @@ Posted PR comments are public and must not cite documents that do not exist on t
 Before posting each comment, scan the body for references to any of the following and rewrite or drop:
 - Project-local instruction files that are gitignored in this repo: `CLAUDE.md`, `AGENTS.md`, `.ai-playbook/facts.md`, `docs/project-guidelines.md`, `docs/company-guidelines.md`, `docs/glossary.md`, and post-migration equivalents under `docs/maintenance/` (`project-guidelines.md`, `company-guidelines.md`, `glossary.md`)
 - User-level instruction files: anything under `~/.claude/`, `~/.codex/`, `~/.agents/`
-- Cross-project shared docs that are gitignored on the target repo: files under `shared_docs_dir` in `~/.ai-playbook/facts.md` (e.g. `coding_guidelines.md`, `jvm_guidelines.md`, `kotlin_guidelines.md`, `python_guidelines.md`, `agent_workflow_guidelines.md`), company ownership docs under `company_projects_root/.ai-playbook/` (see `~/.ai-playbook/facts.md`; `facts.md`, `dictionary.md`, `company-guidelines.md`)
+- Cross-project shared docs that are gitignored on the target repo: files under `shared_docs_dir` in `~/.ai-playbook/facts.md` (e.g. `coding_guidelines.md`, `jvm_guidelines.md`, `kotlin_guidelines.md`, `python_guidelines.md`, `agent_workflow_guidelines.md`, `profile-pet.md`, `profile-company.md`), company ownership docs under `company_projects_root/.ai-playbook/` (see `~/.ai-playbook/facts.md`; `facts.md`, `dictionary.md`, `company-guidelines.md`)
 
 Quick scan command before posting (read `REVIEWS_DIR` from `.ai-playbook/facts.md` TOML per `using-skills` Step 0 first; use the exact staging path from the review session when known, otherwise resolve exactly one `${REVIEWS_DIR}/*-PR-<N>-*.md`):
 ```bash
 STAGING="${STAGING:-$(ls -1 "${REVIEWS_DIR}"/*-PR-<N>-*.md 2>/dev/null | head -1)}"
 awk '/^#### Comment/{p=1;next} /^#### Analysis/{p=0} p' "$STAGING" | \
-  grep -nE "project-guidelines|company-guidelines|docs/maintenance/|docs/glossary|\.ai-playbook/facts|coding_guidelines|jvm_guidelines|kotlin_guidelines|python_guidelines|CLAUDE\.md|AGENTS\.md|agent_workflow_guidelines|shared_docs_dir|~/\.claude|~/\.codex|~/\.agents"
+  grep -nE "project-guidelines|company-guidelines|docs/maintenance/|docs/glossary|\.ai-playbook/facts|coding_guidelines|jvm_guidelines|kotlin_guidelines|python_guidelines|CLAUDE\.md|AGENTS\.md|agent_workflow_guidelines|profile-pet|profile-company|shared_docs_dir|~/\.claude|~/\.codex|~/\.agents"
 ```
 
 Rewrite rules:

@@ -796,7 +796,7 @@ No instruction-file citation: corpus-side discoverability only.
 
 No instruction-file citation: corpus-side discoverability only.
 
-## 641. A Guard Enforced by Statement Order Needs a Test That Pins the Order
+## 645. A Guard Enforced by Statement Order Needs a Test That Pins the Order
 
 **Principle:** Family B (discriminating power: when a check guards by statement ORDER instead of a second explicit check, the suite must combine the reordered shape's inputs into one case; behavior-only cases all pass under the reorder).
 
@@ -809,3 +809,13 @@ No instruction-file citation: corpus-side discoverability only.
 **See also:** #55 (composition ordering beside a landing; the same ordering-is-the-guard shape one layer out).
 
 No instruction-file citation: corpus-side discoverability only.
+## 644. Pick an Authoring-Lane Landing's test-cmd From Branch Content, Not the Plan's Execution Gates
+**Principle:** Family B (discriminating power: an authoring lane's landing and an execution lane's landing validate different artifacts; a test-cmd copied from the plan's Validation Commands tests artifacts the branch does not yet contain).
+
+**Trigger:** landing an authored-but-unexecuted plan branch (`Executed: no`) through `scripts/land_squash.sh land`, with a `--test-cmd` copied from the plan's `## Validation Commands` block or its task checkboxes.
+
+**Rule:** derive the landing's `--test-cmd` from what the branch actually contains. An authoring lane's branch holds the plan document, lifecycle riders, and pre-existing suites; the plan's prescribed test files (a new `scripts/test_<slug>.py`, for example) and its live-corpus gates come into existence or turn green only during execution. A Validation-Command-derived test-cmd fails before the lock with `file or directory not found`, the helper keeps the branch, and the fix is a swapped test-cmd, never a branch edit.
+
+**Why:** witnessed 2026-12-08 (playbook repo): the first landing of an authoring branch ran the plan's focused-pytest test-cmd naming `scripts/test_lessons_corpus.py`, which Task 1 creates at execution time; the helper stopped (`tests failed (before the lock)`) with the branch kept, and the corrected test-cmd (the branch's real content: router dispatch suite plus lessons module selftest) landed first try.
+
+**See also:** #264 (land_squash owns the landing sequence and runs test-cmd outside the lock), #574 (amend the branch tip message before re-landing a stopped attempt).

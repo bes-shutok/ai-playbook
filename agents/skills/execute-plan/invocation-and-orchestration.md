@@ -171,5 +171,5 @@ See [agent-logs.md](agent-logs.md) for path convention, required sections, heart
 
 ## Worktree-first standard
 
-Load on demand: read agents/skills/execute-plan/worktree-first.md when a worktree setup, adoption, or closeout decision is made. Under the worktrees resolution, landing and its merge lock are owned by `scripts/land_squash.sh` (the done skill's Step 3). Under the primary resolution, closeout follows the commit-and-report closeout in `agents/skills/execute-plan/worktree-first.md`.
+Load on demand: read `agents/skills/execute-plan/worktree-first.md` at placement setup, adoption, or closeout. That choice-neutral resolver reads `worktree_policy` (or its absent-key default) and loads ONLY the matching placement module (`placement-worktrees.md` or `placement-primary.md`). The loaded module owns that resolution's setup, transfer, landing, and closeout rules.
 

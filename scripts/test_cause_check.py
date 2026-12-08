@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Behavior tests for scripts/cause_check.py (seen, answered, held, lint-question, digest, lean-check)."""
 
+import contextlib
+import io
+import json
 import os
 import shutil
 import subprocess
@@ -1056,6 +1059,306 @@ class LeanCheckTests(TempRepoCase):
         proc = run("lean-check", "--repo", str(self.repo.root), "--base", "nope", "--head", "HEAD", "--plan", PLAN)
         self.assertEqual(proc.returncode, 3)
         self.assertEqual(outcome(proc), "OUTCOME: tool_error")
+
+
+def grown(n):
+    return BODY + "".join("extra %d\n" % i for i in range(n))
+
+
+class LeanCheckAckTests(TempRepoCase):
+    """The lean-check operator ack input: flag, ack file, binding, ceilings."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo.commit(
+            {
+                QDIR + "/README.md": "# Questions\n\nenabled: 2026-11-01\n",
+                PLAN: plan_text(),
+                "scripts/foo.py": BODY,
+                "scripts/other.py": BODY,
+                "agents/skills/foo/SKILL.md": BODY,
+            },
+            date="2026-11-22T12:00:00+00:00",
+        )
+        self.ack_path = Path(self._tmp.name) / "acks.json"
+
+    def key(self, rel=PLAN):
+        return str(Path(self.repo.root).resolve() / rel)
+
+    def write_ack(self, mapping=None, raw=None):
+        if raw is not None:
+            self.ack_path.write_text(raw)
+        else:
+            self.ack_path.write_text(json.dumps(mapping))
+
+    def lean_acked(self, files, plan=PLAN, flag=True, repo=None):
+        self.repo.commit(files, date="2026-11-22T13:00:00+00:00")
+        return self.run_acked(plan=plan, flag=flag, repo=repo)
+
+    def run_acked(self, plan=PLAN, flag=True, repo=None):
+        args = ["lean-check", "--repo", str(repo or self.repo.root), "--base", "HEAD~1", "--head", "HEAD", "--plan", plan]
+        if flag:
+            args.append("--operator-ack")
+        env = dict(os.environ, AI_PLAYBOOK_LEAN_CHECK_ACK_FILE=str(self.ack_path))
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env)
+
+    def assert_default_refusal(self, proc, net):
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: fail: net non-test harness lines +%d" % net, proc.stdout)
+        self.assertNotIn("ack consumed", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def run_main_acked(self, plan=PLAN):
+        """Drive main() in-process with a non-delegating spy on the bound lookup."""
+        import cause_check
+
+        calls = []
+        original = cause_check.lean_check_ack_bound
+        saved = os.environ.pop("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE", None)
+        os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = str(self.ack_path)
+        cause_check.lean_check_ack_bound = lambda *args: calls.append(args)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                code = cause_check.main([
+                    "lean-check", "--repo", str(self.repo.root), "--base", "HEAD~1",
+                    "--head", "HEAD", "--plan", plan, "--operator-ack",
+                ])
+        finally:
+            cause_check.lean_check_ack_bound = original
+            if saved is None:
+                os.environ.pop("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE", None)
+            else:
+                os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = saved
+        return code, buf.getvalue(), calls
+
+    def bound(self):
+        import cause_check
+
+        saved = os.environ.get("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE")
+        os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = str(self.ack_path)
+        try:
+            return cause_check.lean_check_ack_bound(str(self.repo.root), PLAN, PLAN)
+        finally:
+            if saved is None:
+                os.environ.pop("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE", None)
+            else:
+                os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = saved
+
+    def worktree(self):
+        wt = Path(self._tmp.name) / "wt"
+        self.repo.git("worktree", "add", "-q", "-b", "wtbranch", str(wt))
+        return wt
+
+    def test_ack_file_default_path_is_absolute_and_overridable_by_env(self):
+        import cause_check
+
+        self.assertTrue(cause_check.LEAN_CHECK_ACK_FILE.is_absolute())
+        self.assertEqual(cause_check.LEAN_CHECK_ACK_FILE.name, "lean-check-acks.json")
+        self.assertEqual(cause_check.LEAN_CHECK_ACK_ENV, "AI_PLAYBOOK_LEAN_CHECK_ACK_FILE")
+
+    def test_ack_file_default_used_when_env_unset(self):
+        import cause_check
+
+        saved = os.environ.pop("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE", None)
+        try:
+            self.assertEqual(
+                cause_check.lean_check_ack_file(),
+                Path.home() / ".ai-playbook" / "lean-check-acks.json")
+        finally:
+            if saved is not None:
+                os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = saved
+
+    def test_repo_root_of_record_is_the_common_root(self):
+        import cause_check
+
+        self.assertEqual(cause_check.repo_root_of_record(str(self.repo.root)), Path(self.repo.root).resolve())
+
+    def test_bound_helper_reads_a_matching_entry(self):
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        self.assertEqual(self.bound(), 5)
+
+    def test_bound_helper_caps_at_the_hard_ceiling(self):
+        self.write_ack({self.key(): {"max_net_lines": 50}})
+        self.assertEqual(self.bound(), 10)
+
+    def test_bound_helper_accepts_the_rename_resolved_head_path(self):
+        import cause_check
+
+        done = "docs/history/plans/completed/2026-11-22-demo.md"
+        self.write_ack({self.key(done): {"max_net_lines": 5}})
+        saved = os.environ.get("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE")
+        os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = str(self.ack_path)
+        try:
+            self.assertEqual(cause_check.lean_check_ack_bound(str(self.repo.root), PLAN, done), 5)
+        finally:
+            if saved is None:
+                os.environ.pop("AI_PLAYBOOK_LEAN_CHECK_ACK_FILE", None)
+            else:
+                os.environ["AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"] = saved
+
+    def test_bound_helper_fails_closed(self):
+        cases = {
+            "missing-file": None,
+            "malformed-json": "not json {{{",
+            "json-array": "[]",
+            "value-not-an-object": json.dumps({self.key(): 5}),
+            "bound-missing": json.dumps({self.key(): {}}),
+            "bound-not-an-int": json.dumps({self.key(): {"max_net_lines": "5"}}),
+            "bound-boolean": json.dumps({self.key(): {"max_net_lines": True}}),
+            "bound-nonpositive": json.dumps({self.key(): {"max_net_lines": 0}}),
+        }
+        for label, raw in cases.items():
+            with self.subTest(case=label):
+                if raw is None:
+                    self.ack_path.unlink(missing_ok=True)
+                else:
+                    self.ack_path.write_text(raw)
+                self.assertIsNone(self.bound())
+
+    def test_qualified_ack_passes_with_the_pinned_consumption_line(self):
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +2 of 5" % PLAN, proc.stdout)
+        self.assertNotIn("lean-check: fail:", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_ceiling_caps_the_bound_the_pass_grants(self):
+        self.write_ack({self.key(): {"max_net_lines": 50}})
+        proc = self.lean_acked({"scripts/foo.py": grown(3)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +3 of 10" % PLAN, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_ack_leaves_the_surfaces_measure_standing(self):
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2), "scripts/other.py": BODY.replace("line 1\n", "")})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("scripts/other.py outside the plan surfaces", proc.stdout)
+        self.assertNotIn("net non-test harness lines", proc.stdout)
+        self.assertNotIn("ack consumed", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_ack_leaves_the_new_file_measure_standing(self):
+        self.repo.commit({PLAN: plan_text(files=("scripts/foo.py", "scripts/bar.py"))}, date="2026-11-22T12:30:00+00:00")
+        self.write_ack({self.key(): {"max_net_lines": 10}})
+        proc = self.lean_acked({"scripts/bar.py": "x\n", "scripts/foo.py": grown(3)})
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("adds non-test file scripts/bar.py", proc.stdout)
+        self.assertNotIn("net non-test harness lines", proc.stdout)
+        self.assertNotIn("ack consumed", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def test_default_refusal_preserved_without_the_flag(self):
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2)}, flag=False)
+        self.assert_default_refusal(proc, 2)
+
+    def test_refusal_when_no_entry_matches_this_plan(self):
+        self.write_ack({self.key("docs/history/plans/other.md"): {"max_net_lines": 5}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assert_default_refusal(proc, 2)
+
+    def test_flag_with_missing_ack_file_reads_as_no_qualifying_entry(self):
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assert_default_refusal(proc, 2)
+        self.assertNotEqual(proc.returncode, 3)
+
+    def test_malformed_ack_file_refuses_fail_closed(self):
+        self.write_ack(raw="not json {{{")
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assert_default_refusal(proc, 2)
+
+    def test_net_above_the_entry_bound_refuses(self):
+        self.write_ack({self.key(): {"max_net_lines": 1}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assert_default_refusal(proc, 2)
+
+    def test_net_above_the_hard_ceiling_refuses(self):
+        self.write_ack({self.key(): {"max_net_lines": 50}})
+        proc = self.lean_acked({"scripts/foo.py": grown(11)})
+        self.assert_default_refusal(proc, 11)
+
+    def test_net_equal_to_the_entry_bound_passes(self):
+        self.write_ack({self.key(): {"max_net_lines": 2}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +2 of 2" % PLAN, proc.stdout)
+
+    def test_net_equal_to_the_hard_ceiling_passes(self):
+        self.write_ack({self.key(): {"max_net_lines": 10}})
+        proc = self.lean_acked({"scripts/foo.py": grown(10)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +10 of 10" % PLAN, proc.stdout)
+
+    def test_empty_ack_override_reads_as_no_qualifying_entry(self):
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        self.repo.commit({"scripts/foo.py": grown(2)}, date="2026-11-22T13:00:00+00:00")
+        args = ["lean-check", "--repo", str(self.repo.root), "--base", "HEAD~1", "--head", "HEAD", "--plan", PLAN, "--operator-ack"]
+        env = dict(os.environ, AI_PLAYBOOK_LEAN_CHECK_ACK_FILE="")
+        proc = subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env)
+        self.assert_default_refusal(proc, 2)
+
+    def test_entry_for_another_repository_root_does_not_apply(self):
+        other = Path(self._tmp.name) / "other-repo"
+        other.mkdir()
+        self.write_ack({str(other / PLAN): {"max_net_lines": 5}})
+        proc = self.lean_acked({"scripts/foo.py": grown(2)})
+        self.assert_default_refusal(proc, 2)
+
+    def test_worktree_path_key_does_not_apply(self):
+        self.repo.commit({"scripts/foo.py": grown(2)}, date="2026-11-22T13:00:00+00:00")
+        wt = self.worktree()
+        self.write_ack({str(wt.resolve() / PLAN): {"max_net_lines": 5}})
+        proc = self.run_acked(repo=wt)
+        self.assert_default_refusal(proc, 2)
+
+    def test_primary_root_key_matches_a_worktree_lookup(self):
+        self.repo.commit({"scripts/foo.py": grown(2)}, date="2026-11-22T13:00:00+00:00")
+        wt = self.worktree()
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        proc = self.run_acked(repo=wt)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +2 of 5" % PLAN, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_ack_keyed_by_the_pre_move_path_applies_after_rename(self):
+        done = "docs/history/plans/completed/2026-11-22-demo.md"
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        proc = self.lean_acked({PLAN: None, done: plan_text(), "scripts/foo.py": grown(2)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +2 of 5" % PLAN, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_ack_keyed_by_the_renamed_head_path_applies(self):
+        done = "docs/history/plans/completed/2026-11-22-demo.md"
+        self.write_ack({self.key(done): {"max_net_lines": 5}})
+        proc = self.lean_acked({PLAN: None, done: plan_text(), "scripts/foo.py": grown(2)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("lean-check: ack consumed: %s net +2 of 5" % PLAN, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_skipped_plan_never_reads_the_ack(self):
+        self.repo.commit({PLAN: plan_text(resolution="operator")}, date="2026-11-22T12:30:00+00:00")
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        code, out, calls = self.run_main_acked()
+        self.assertEqual(code, 0)
+        self.assertIn("lean-check: skipped (not Resolution: lean)", out)
+        self.assertNotIn("ack consumed", out)
+        self.assertEqual(calls, [])
+
+    def test_net_at_or_below_zero_never_reads_the_ack(self):
+        self.write_ack({self.key(): {"max_net_lines": 5}})
+        self.repo.commit(
+            {"scripts/foo.py": "\n".join("line %d" % i for i in range(15)) + "\nnew\n"},
+            date="2026-11-22T13:00:00+00:00",
+        )
+        code, out, calls = self.run_main_acked()
+        self.assertEqual(code, 0)
+        self.assertNotIn("ack consumed", out)
+        self.assertEqual(calls, [])
+        self.assertEqual(out.strip().splitlines()[-1], "OUTCOME: pass")
 
 
 class HeaderParsingTests(unittest.TestCase):

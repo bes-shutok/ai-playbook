@@ -9449,3 +9449,35 @@ the same run-report discipline family).
 **Why:** witnessed 2026-12-07 (playbook repo, a commit re-attribution run): git-filter-repo died with EOFError at its already-ran continuation check because an earlier sweep's marker was older than a day; the aborted run changed nothing (tip, count, and tree hash identical), and the piped answer completed the rewrite cleanly in under a second.
 
 **See also:** #593 (the same arc's other finding: census identities before publishing rewritten history).
+
+## 595. Recursive deletion can follow a root symlink
+
+**Principle:** Family H (verify root traversal, not only child handling)
+
+**Why this matters:** A recursive remover may follow its starting path before it checks child entries. Child `lstat` or unlink behavior cannot prove a root symlink is safe.
+
+**Required behavior:** Before placing a symlink at a path passed to recursive removal, inspect the exact implementation's root and child handling. If the root follows links, keep the parent real; preserve external targets only through child links that the remover unlinks without traversal. Otherwise, refuse cleanup.
+
+**Shape trigger (when to suspect this family):** A cleanup plan redirects a recursive remover by replacing its starting directory with a symlink.
+
+**General form:** Verify root-operand and nested-entry behavior separately. A no-follow rule for children does not constrain how the root is opened.
+
+**Example (entryless claim stall release):** Git v2.56.1 calls `opendir` on the removal root, then uses `lstat` for child entries. Replacing a worktree's run directory with a symlink could therefore traverse its external target. The safe shape keeps that directory real and links only the manifest file.
+
+**See also:** [Git 2.56.1 recursive removal implementation](https://github.com/git/git/blob/v2.56.1/dir.c#L3198-L3274), [Git 2.56.1 worktree removal implementation](https://github.com/git/git/blob/v2.56.1/builtin/worktree.c#L1271-L1380).
+
+## 596. Zsh's `path` Array Is Tied to `PATH`
+
+**Principle:** Family H (verify the real thing, not the abstraction)
+
+**Why this matters:** In zsh, lowercase `path` is an array tied to exported `PATH`. Reusing it for an ordinary loop value can replace the command search path and make later commands unavailable.
+
+**Required behavior:** In zsh scripts and command blocks, do not use `path` as an ordinary variable. Choose a distinct name such as `file_path`. If command lookup disappears, inspect the shell's tied parameters before blaming a missing binary or environment.
+
+**Shape trigger (when to suspect this family):** A zsh command block loses command lookup after assigning a loop variable named `path`.
+
+**General form:** Verify an interpreter's reserved or tied names before reusing identifiers that appear ordinary.
+
+**Example (workflow closeout):** A `for path in ...` loop changed zsh's tied `PATH` array. The next `git` and `rg` calls failed; a fresh shell restored command lookup. The live declaration and zsh manual confirmed the link.
+
+**See also:** #152 (zsh and bash expansion differ).

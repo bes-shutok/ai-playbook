@@ -735,12 +735,18 @@ def load_shard_stream(root: str | os.PathLike[str]) -> str:
     return "".join(chunks)
 
 
+def _used_numbers(root_dir: Path) -> set[int]:
+    """Un-indexed shard bodies count here on purpose: derivation must see skew."""
+    used = set(read_index(root_dir))
+    if _is_sharded(root_dir):
+        used.update(lesson.number for lesson in iter_lessons(load_shard_stream(root_dir)))
+    return used
+
+
 def next_lesson_number(root: str | os.PathLike[str]) -> int:
-    """Derive the next lesson number from the index maximum (``max(N) + 1``,
-    or ``1`` for an empty corpus). Works identically on sharded and legacy
-    layouts through ``read_index``."""
-    entries = read_index(root)
-    return (max(entries) + 1) if entries else 1
+    """Return ``max(used) + 1`` across index and shards (or legacy file), or ``1`` if empty."""
+    used = _used_numbers(resolve_root(root))
+    return (max(used) + 1) if used else 1
 
 
 def format_index_line(number: int, title: str, shard_name: str) -> str:
@@ -816,23 +822,15 @@ def append_lesson(
     number: int | None = None,
     ceiling: int = SINGLE_READ_CEILING,
 ) -> tuple[int, str]:
-    """Append one lesson to the corpus under ``root`` and return
-    ``(assigned_number, target_filename)``.
+    """Append one lesson under ``root`` and return ``(assigned_number, target_filename)``.
 
-    Numbering derives from the index maximum (``max(N) + 1``) unless ``number``
-    is explicitly supplied (which refuses duplicates with LessonsIndexError).
-    Family routing uses ``lesson_family_keys`` exclusively.
-
-    Sharded layout (``lessons/`` exists): writes the body to the family shard
-    chosen by ``select_append_shard`` FIRST via ``atomic_write_text``, then
-    appends the ``#N: <title> (<shard>)`` line to the index file SECOND via
-    ``atomic_write_text``. A lesson carrying multiple distinct legal family
-    keys fails loud with LessonsShardError.
-
-    Legacy layout (``lessons/`` absent): appends the lesson block directly to
-    the single-file corpus via ``atomic_write_text`` and returns
-    ``(assigned_number, CORPUS_FILENAME)``.
-    """
+    Numbering takes ``max + 1`` across index and shards (or legacy file) unless explicit
+    ``number`` is given (duplicates raise LessonsIndexError). Routing uses
+    ``lesson_family_keys`` exclusively. Sharded (``lessons/`` exists): writes body to
+    ``select_append_shard`` FIRST via ``atomic_write_text``, then appends
+    ``#N: <title> (<shard>)`` to the index SECOND; multiple legal family keys raise
+    LessonsShardError. Legacy: appends to the single-file corpus via
+    ``atomic_write_text`` and returns ``(assigned_number, CORPUS_FILENAME)``."""
     if ceiling <= 0:
         raise ValueError(f"ceiling must be positive, got {ceiling}")
     title_clean = title.strip()
@@ -840,13 +838,13 @@ def append_lesson(
         raise ValueError(f"lesson title must be a non-empty single line: {title!r}")
 
     root_dir = resolve_root(root)
-    entries = read_index(root_dir)
+    used = _used_numbers(root_dir)
     if number is None:
-        assigned = next_lesson_number(root_dir)
+        assigned = (max(used) + 1) if used else 1
     else:
         if number <= 0:
             raise ValueError(f"lesson number must be positive, got {number}")
-        if number in entries:
+        if number in used:
             raise LessonsIndexError(
                 f"lesson #{number} already exists in corpus {root_dir}"
             )

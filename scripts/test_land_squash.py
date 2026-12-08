@@ -13,8 +13,21 @@ LAND = SCRIPTS / "land_squash.sh"
 LOCK = SCRIPTS / "done-lock.sh"
 
 
+def _isolated_git_env():
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update({
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    })
+    return env
+
+
 def git(cwd, *args):
-    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, check=True)
+    r = subprocess.run(["git", "-C", str(cwd), *args], env=_isolated_git_env(), capture_output=True, text=True, check=True)
     return r.stdout.strip()
 
 
@@ -23,9 +36,10 @@ class Repo:
         self.root = tmp_path / "primary"
         self.root.mkdir()
         self.env = {
-            **os.environ,
+            **_isolated_git_env(),
             "MERGE_LOCK_ROOT": str(tmp_path / "locks"),
             "MERGE_LOCK_POLL_SECS": "1",
+            "LAND_SQUASH_LOCK_WAIT_SECS": "300",
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
@@ -35,11 +49,14 @@ class Repo:
         self.wts = tmp_path / "wts"
         self.wts.mkdir()
 
-    def commit(self, cwd, name, text, msg):
+    def commit(self, cwd, name, text, msg, allow_empty_message=False):
         (Path(cwd) / name).parent.mkdir(parents=True, exist_ok=True)
         (Path(cwd) / name).write_text(text)
         git(cwd, "add", name)
-        git(cwd, "commit", "-q", "-m", msg)
+        args = ["commit", "-q"]
+        if allow_empty_message:
+            args.append("--allow-empty-message")
+        git(cwd, *args, "-m", msg)
 
     def branch(self, name, files):
         wt = self.wts / name
@@ -48,8 +65,9 @@ class Repo:
             self.commit(wt, fname, text, f"{name} c{i}")
         return wt
 
-    def land(self, branch, test_cmd="true", wait=False, script=None, **kw):
-        cmd = ["bash", str(script or LAND), "land", branch, "--test-cmd", test_cmd, "--primary", str(self.root)]
+    def land(self, branch, test_cmd="true", wait=False, script=None, extra_args=(), **kw):
+        cmd = ["bash", str(script or LAND), "land", branch, "--test-cmd", test_cmd,
+               "--primary", str(self.root), *extra_args]
         p = subprocess.Popen(cmd, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
         if wait:
             return p
@@ -176,7 +194,106 @@ def case_disjoint_branches_land_in_reverse_order(repo):
     case_disjoint_branches_land_in_either_order(repo, ("b", "a"))
 
 
+def case_single_wip_commit_lands_with_a_branch_derived_subject(repo):
+    branch = "plan/one-wip"
+    wt = repo.wts / "one-wip"
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "wip: checkpoint")
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "plan: one-wip"
+
+
+def case_multi_commit_all_wip_range_lands_with_a_branch_derived_subject(repo):
+    branch = "exec/multi-wip"
+    wt = repo.wts / "multi-wip"
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "wip: checkpoint one")
+    repo.commit(wt, "two.txt", "two\n", "wip: checkpoint two")
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "exec: multi-wip"
+
+
+def case_multi_commit_range_preserves_the_newest_usable_subject(repo):
+    branch = "plan/usable"
+    wt = repo.wts / "usable"
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "feat: earlier usable")
+    repo.commit(wt, "two.txt", "two\n", "fix: newest usable")
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "fix: newest usable"
+
+
+def case_multi_commit_range_skips_a_newer_wip_subject(repo):
+    branch = "plan/mixed-wip"
+    wt = repo.wts / "mixed-wip"
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "feat: earlier usable")
+    repo.commit(wt, "two.txt", "two\n", "wip: checkpoint two")
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "feat: earlier usable"
+
+
+def case_single_empty_commit_subject_gets_a_branch_derived_fallback(repo):
+    branch = "plan/empty-subject"
+    wt = repo.wts / "empty-subject"
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "", allow_empty_message=True)
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "plan: empty-subject"
+
+
+def case_multi_commit_range_skips_a_newer_empty_subject(repo):
+    branch = "feat/empty-tip"
+    wt = repo.wts / "empty-tip"
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "feat: earlier usable")
+    repo.commit(wt, "two.txt", "two\n", "", allow_empty_message=True)
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "feat: earlier usable"
+
+
+def case_repo_environment_filters_ambient_git_hooks(repo):
+    hooks = repo.root.parent / "ambient-hooks"
+    hooks.mkdir()
+    hook = hooks / "prepare-commit-msg"
+    hook.write_text("#!/bin/sh\nprintf 'ambient-hook: changed\\n' > \"$1\"\n")
+    hook.chmod(0o755)
+    with mock.patch.dict(os.environ, {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.hooksPath",
+        "GIT_CONFIG_VALUE_0": str(hooks),
+    }):
+        isolated_root = repo.root.parent / "ambient"
+        isolated_root.mkdir()
+        isolated = Repo(isolated_root)
+    branch = "plan/environment"
+    wt = isolated.wts / "environment"
+    git(isolated.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    isolated.commit(wt, "one.txt", "one\n", "wip: checkpoint one")
+    isolated.commit(wt, "two.txt", "two\n", "wip: checkpoint two")
+    rc, out = isolated.land("plan/environment")
+    assert rc == 0, out
+    assert git(isolated.root, "log", "-1", "--format=%s", "main") == "plan: environment"
+
+
+def case_single_wip_commit_without_slash_gets_a_deterministic_subject(repo):
+    branch = "plain-topic"
+    wt = repo.wts / branch
+    git(repo.root, "worktree", "add", "-q", "-b", branch, str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "wip: checkpoint")
+    rc, out = repo.land(branch)
+    assert rc == 0, out
+    assert git(repo.root, "log", "-1", "--format=%s", "main") == "land: plain-topic"
+
+
 PLAN_REL = "docs/history/plans/2026-11-23-demo.md"
+OPERATOR_PLAN_REL = "docs/history/plans/2026-11-23-skip-probe.md"
 DONE_REL = "docs/history/plans/completed/2026-11-23-demo.md"
 FOO = "".join("line %d\n" % i for i in range(20))
 
@@ -230,6 +347,7 @@ def case_operator_resolved_plan_with_growth_lands(repo):
     repo.branch("l3", {PLAN_REL: lean_plan("operator"), "scripts/new.py": "x\n"})
     rc, out = repo.land("l3")
     assert rc == 0, out
+    assert "lean-check:" not in out, out  # forwarding is ack-gated (the --operator-ack flag)
     assert "scripts/new.py" in repo.main_files()
 
 
@@ -357,6 +475,111 @@ def case_a_crashing_helper_is_a_tool_error_not_a_refusal(repo):
     rc, out = repo.land("l17", script=_scripts_copy(repo, "raise RuntimeError('crash')\n"))
     assert rc == 3 and "needs-operator" not in out, out
     assert_kept(repo, "l17", before)
+
+
+ACK_ENV = "AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"
+
+
+def net_growth_files():
+    """A lean plan whose diff grows scripts/foo.py (in its surfaces) by two net lines."""
+    return {PLAN_REL: lean_plan(), "scripts/foo.py": FOO + "extra one\nextra two\n"}
+
+
+def write_ack(repo):
+    ack = repo.wts.parent / "acks.json"
+    key = str(Path(repo.root).resolve() / PLAN_REL)
+    ack.write_text('{"%s": {"max_net_lines": 5}}' % key)
+    repo.env[ACK_ENV] = str(ack)
+
+
+def case_operator_ack_flag_reaches_lean_check_and_the_consumption_line_lands(repo):
+    gate_base(repo)
+    write_ack(repo)
+    repo.branch("l18", net_growth_files())
+    rc, out = repo.land("l18", extra_args=["--operator-ack"])
+    assert rc == 0, out
+    assert out.count("lean-check: ack consumed: %s net +2 of 5" % PLAN_REL) == 1, out
+    assert out.count("OUTCOME:") == 1 and out.rstrip().endswith("OUTCOME: pass")
+    assert PLAN_REL in repo.main_files()
+
+
+def case_net_positive_refusal_without_the_flag_stays_unchanged(repo):
+    gate_base(repo)
+    write_ack(repo)
+    repo.branch("l19", net_growth_files())
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("l19")
+    assert rc == 1, out
+    assert "needs-operator: lean-check " + PLAN_REL + " net non-test harness lines +2" in out, out
+    assert "ack consumed" not in out
+    assert out.count("OUTCOME:") == 1
+    assert_kept(repo, "l19", before)
+
+
+def case_usage_names_the_operator_ack_flag_and_ack_file(repo):
+    text = LAND.read_text()
+    usage = next(ln for ln in text.splitlines() if "usage: land <task-branch>" in ln)
+    assert "[--operator-ack]" in usage  # the runtime usage_error line, not the header
+    assert "~/.ai-playbook/lean-check-acks.json" in text  # the ack file lives in the header
+
+
+def case_acked_landing_forwards_a_skip_note_for_a_skipped_plan(repo):
+    gate_base(repo)
+    write_ack(repo)
+    files = net_growth_files()
+    files[OPERATOR_PLAN_REL] = lean_plan(resolution="operator", files=("scripts/foo.py",))
+    repo.branch("l21", files)
+    rc, out = repo.land("l21", extra_args=["--operator-ack"])
+    assert rc == 0, out
+    assert out.count("lean-check: skipped") == 1, out
+    assert out.count("lean-check: ack consumed:") == 1, out
+    assert out.count("OUTCOME:") == 1 and out.rstrip().endswith("OUTCOME: pass")
+
+
+def case_acked_retry_prints_the_consumption_line_once(repo):
+    gate_base(repo)
+    write_ack(repo)
+    repo.branch("l23", net_growth_files())
+    marker = repo.wts / "moved-acked"
+    cmd = (f"if [ ! -e {marker} ]; then touch {marker}; "
+           f"git -C {repo.root} commit -q --allow-empty -m moved; fi")
+    rc, out = repo.land("l23", test_cmd=cmd, extra_args=["--operator-ack"])
+    assert rc == 0, out
+    assert out.count("attempt 1:") == 1, out  # the one-retry notice
+    assert out.count("lean-check: ack consumed: %s net +2 of 5" % PLAN_REL) == 1, out
+    assert out.count("OUTCOME:") == 1 and out.rstrip().endswith("OUTCOME: pass")
+    assert PLAN_REL in repo.main_files()
+
+
+def case_stopped_landing_prints_no_consumption_line(repo):
+    gate_base(repo)
+    write_ack(repo)
+    repo.branch("l24", net_growth_files())
+    git(repo.root, "checkout", "-q", "-b", "other")
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("l24", extra_args=["--operator-ack"])
+    assert rc == 1 and "not on main" in out, out
+    assert "lean-check: ack consumed:" not in out, out
+    assert_kept(repo, "l24", before)
+
+
+def case_acked_landing_works_through_the_temporary_worktree_arm(repo):
+    gate_base(repo)
+    write_ack(repo)
+    repo.branch("l25", net_growth_files())
+    git(repo.root, "worktree", "remove", "--force", str(repo.wts / "l25"))
+    rc, out = repo.land("l25", extra_args=["--operator-ack"])
+    assert rc == 0, out
+    assert out.count("lean-check: ack consumed: %s net +2 of 5" % PLAN_REL) == 1, out
+    assert PLAN_REL in repo.main_files()
+
+
+def case_unknown_argument_is_a_usage_error(repo):
+    gate_base(repo)
+    repo.branch("l22", net_growth_files())
+    rc, out = repo.land("l22", extra_args=["--bogus"])
+    assert rc == 3, out
+    assert "unknown argument: --bogus" in out, out
 
 
 def _scripts_copy(repo, stub=None):

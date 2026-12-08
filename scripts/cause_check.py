@@ -24,8 +24,21 @@ Commands:
       answered question files still standing in the open folder, then malformed question
       files: top-level `.md` files in the open folder whose front matter is missing or
       unclosed.
-  lean-check --repo DIR --base REF --head REF --plan PATH
+  lean-check --repo DIR --base REF --head REF --plan PATH [--operator-ack]
       Judge a `Resolution: lean` plan against the real diff. PATH is the base-side path.
+      With --operator-ack, a matching entry in the operator-owned ack file
+      (default ~/.ai-playbook/lean-check-acks.json; AI_PLAYBOOK_LEAN_CHECK_ACK_FILE
+      overrides the path for tests) consumes the `net non-test harness lines +N`
+      measure up to the entry's max_net_lines, never more than 10, and the gate
+      passes printing `lean-check: ack consumed: <plan> net +<N> of <M>` (<M>
+      is the effective bound, the entry's max_net_lines capped at 10). An
+      entry is keyed by the repository's resolved primary-checkout path joined
+      with the plan path (or its rename-resolved head path), shaped
+      {"/primary/checkout/docs/history/plans/x.md": {"max_net_lines": 3}}. Any
+      other measure still fails, and on a positive net-growth check a missing,
+      unreadable, or malformed ack file reads as no qualifying entry (the
+      default refusal at exit 1, never the tool-error exit 3); skipped and
+      non-growing plans never read the ack file.
 
 Consumers (plan_readiness.py, land_squash.sh, the maintenance survey) call this
 script and never parse question files or diffs themselves. The pure helpers
@@ -40,6 +53,7 @@ which a caller that reads the lines (`held`) must skip.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -688,8 +702,54 @@ def decision_problem(repo, plan_rel: str, decision: str):
     return None
 
 
-def lean_check(repo, base, head, plan):
-    """Return (messages, skipped_reason). Messages are failing measures."""
+LEAN_CHECK_ACK_FILE = Path("~/.ai-playbook/lean-check-acks.json").expanduser()
+LEAN_CHECK_ACK_ENV = "AI_PLAYBOOK_LEAN_CHECK_ACK_FILE"
+LEAN_CHECK_ACK_CEILING = 10
+NET_MEASURE_RE = re.compile(r"net non-test harness lines \+(\d+)\Z")
+
+
+def repo_root_of_record(repo):
+    """The repository's stable common root (the primary checkout, the root
+    land_squash.sh resolves as PRIMARY): the parent of git's common dir, never
+    a branch-worktree or temporary-worktree path handed as --repo."""
+    raw = _git(repo, "rev-parse", "--git-common-dir").strip()
+    common = Path(raw)
+    if not common.is_absolute():
+        common = Path(repo) / common
+    return common.resolve().parent
+
+
+def lean_check_ack_file():
+    override = os.environ.get(LEAN_CHECK_ACK_ENV)
+    return Path(override).expanduser() if override is not None else LEAN_CHECK_ACK_FILE
+
+
+def lean_check_ack_bound(repo, plan, head_path):
+    """The net-line bound an operator ack grants for this plan in this repository,
+    or None when nothing qualifies. Reads the operator-owned ack file (the gate
+    never writes it) and fails closed: a missing, unreadable, or malformed file,
+    a non-object document, and a malformed entry all read as no qualifying entry.
+    The key is the repository root of record joined with the plan path or its
+    rename-resolved head path; the returned bound never exceeds the hard ceiling."""
+    try:
+        data = json.loads(lean_check_ack_file().read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    root = repo_root_of_record(repo)
+    for rel in dict.fromkeys((plan, head_path)):
+        entry = data.get(str(root / rel))
+        bound = entry.get("max_net_lines") if isinstance(entry, dict) else None
+        if isinstance(bound, int) and not isinstance(bound, bool) and bound > 0:
+            return min(bound, LEAN_CHECK_ACK_CEILING)
+    return None
+
+
+def lean_check(repo, base, head, plan, operator_ack=False):
+    """Return (messages, skipped_reason, ack_consumed). Messages are failing
+    measures; ack_consumed is (net, bound) when the operator ack consumed the
+    net-growth measure."""
     _check_repo(repo)
     plan = _norm(plan)
     for ref in (base, head):
@@ -706,12 +766,12 @@ def lean_check(repo, base, head, plan):
     has_readme = bool(_git(repo, "ls-tree", "--name-only", head, README).strip())
     readme = _git(repo, "show", "%s:%s" % (head, README)) if has_readme else None
     if not in_gate_scope(plan, header, _first_commit_date(repo, head, plan), readme):
-        return [], "out of Gate scope"
+        return [], "out of Gate scope", None
     triggers = parse_triggers(header.get("Triggers", ""))
     if not triggers or "yes" not in triggers.values():
-        return [], "no trigger"
+        return [], "no trigger", None
     if header.get("Resolution", "").split(" ")[0] != "lean":
-        return [], "not Resolution: lean"
+        return [], "not Resolution: lean", None
     surfaces = plan_surfaces(header, text)
 
     def covered(path):
@@ -732,13 +792,26 @@ def lean_check(repo, base, head, plan):
             net -= removed
     if net > 0:
         messages.append("net non-test harness lines +%d" % net)
-    return messages, None
+    consumed = None
+    if operator_ack:
+        for message in messages:
+            match = NET_MEASURE_RE.fullmatch(message)
+            if match:
+                bound = lean_check_ack_bound(repo, plan, head_path)
+                if bound is not None and int(match.group(1)) <= bound:
+                    messages = [m for m in messages if m != message]
+                    consumed = (int(match.group(1)), bound)
+                break
+    return messages, None, consumed
 
 
 def cmd_lean_check(args):
-    messages, skipped = lean_check(args.repo, args.base, args.head, args.plan)
+    messages, skipped, consumed = lean_check(args.repo, args.base, args.head, args.plan, args.operator_ack)
     if skipped:
         print("lean-check: skipped (%s)" % skipped)
+        return 0
+    if consumed and not messages:
+        print("lean-check: ack consumed: %s net +%d of %d" % (args.plan, consumed[0], consumed[1]))
         return 0
     for message in messages:
         print("lean-check: fail: %s" % message)
@@ -773,6 +846,7 @@ def build_parser():
     p = sub.add_parser("lean-check")
     for flag in ("--repo", "--base", "--head", "--plan"):
         p.add_argument(flag, required=True)
+    p.add_argument("--operator-ack", action="store_true")
     p.set_defaults(fn=cmd_lean_check)
     return parser
 

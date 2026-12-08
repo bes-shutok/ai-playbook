@@ -2,7 +2,7 @@
 """Smoke check for the execute-plan Transfer-in implementation recipe.
 
 Smoke check that the Transfer-in recipe in
-``agents/skills/execute-plan/worktree-first.md`` is load-bearing and
+``agents/skills/execute-plan/placement-worktrees.md`` is load-bearing and
 series-targeted: a linked worktree lacks the gitignored inputs the plan
 readiness gate resolves (the facts file, the reviews directory, and the
 tmp directory), and the recipe transfers the facts file, creates empty
@@ -38,12 +38,19 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-WORKTREE_FIRST_PATH = (
-    REPO_ROOT / "agents" / "skills" / "execute-plan" / "worktree-first.md"
+# Re-aimed 2026-12-08 (plan docs/history/plans/2026-12-08-config-specific-instruction-loading.md
+# Task 1): worktree_policy split out of worktree-first.md into conditional placement
+# modules, so the Transfer-in implementation recipe (and its lead-in) now lives in
+# agents/skills/execute-plan/placement-worktrees.md; the resolver only dispatches.
+PLACEMENT_WORKTREES_PATH = (
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "placement-worktrees.md"
 )
 READINESS_VALIDATOR = REPO_ROOT / "scripts" / "plan_readiness.py"
 
-BOOTSTRAP_LEAD_IN = "Transfer-in implementation"
+# Tightened to the full heading (2026-12-08 plan, Task 1): a bare
+# "Transfer-in implementation" lead-in could match prose earlier in the
+# module, so an earlier bash fence could hijack extract_transfer_in_recipe().
+BOOTSTRAP_LEAD_IN = "## Transfer-in implementation"
 
 PLAN_REL = "docs/history/plans/2026-01-01-fixture-plan.md"
 PLAN_DATE = "2026-01-01"
@@ -233,13 +240,13 @@ def run_readiness_validator(worktree: Path) -> subprocess.CompletedProcess:
 
 def extract_transfer_in_recipe() -> str:
     """Extract the first fenced bash block after the Transfer-in
-    implementation lead-in from the worktree-first standard."""
-    skill_text = WORKTREE_FIRST_PATH.read_text(encoding="utf-8")
+    implementation lead-in from the worktrees placement module."""
+    skill_text = PLACEMENT_WORKTREES_PATH.read_text(encoding="utf-8")
     start = skill_text.find(BOOTSTRAP_LEAD_IN)
     if start < 0:
         raise AssertionError(
             f"the {BOOTSTRAP_LEAD_IN!r} lead-in is missing from "
-            f"{WORKTREE_FIRST_PATH.name}"
+            f"{PLACEMENT_WORKTREES_PATH.name}"
         )
     fence_start = skill_text.find("```bash", start)
     fence_end = skill_text.find("```", fence_start + len("```bash"))

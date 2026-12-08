@@ -1,9 +1,7 @@
 ---
 asked: 2026-12-07
-for:
-  - docs/history/backlog/2026-12-07-repo-local-fixture-git-identity-override.md
-  - scripts/release-rewrite.sh
-  - agents/skills/release/SKILL.md
+for: []
+answer: "1"
 ---
 # Question: Should commit identity inspection join the release flow or the commit path?
 

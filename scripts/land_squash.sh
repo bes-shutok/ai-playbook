@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # land_squash.sh: land a task branch on the base branch with rebase, test, fast-forward.
 #
-#   land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]
+#   land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack]
 #
 # Outside the lock: squash the branch to one commit (in its own worktree), rebase
 # it onto the base, run the test command. Inside the merge lock (done-lock.sh
@@ -17,8 +17,16 @@
 # `Resolution: lean` and breaks its claim stops the landing with
 # `needs-operator: lean-check <plan> <measure>` (exit 1, branch kept). A
 # lean-check tool error, or a missing cause_check.py beside this script, is a
-# usage error (exit 3). Neither refusal enters the rebase retry. This script
-# writes no files.
+# usage error (exit 3). Neither refusal enters the rebase retry. With the
+# opt-in `--operator-ack` flag the lean-check call receives the flag too and
+# may consume an operator-approved small net growth recorded in the
+# operator-owned ack file (~/.ai-playbook/lean-check-acks.json; the operator
+# writes and maintains it, agents never edit it; see `scripts/cause_check.py`
+# for the entry key, schema, hard ceiling, non-yielding measures, and
+# fail-closed rules). Under `--operator-ack`, on a passing check the
+# `lean-check: ` lines (the pinned consumption line, a skip note) are printed
+# once, only after the merge commits; never cause_check's own contract OUTCOME
+# line. This script writes no files.
 #
 # Exit codes (scripts/OUTCOME_CONTRACT.md): 0 landed, 1 stopped (report the branch),
 # 3 usage error. Env: LAND_SQUASH_LOCK_WAIT_SECS (default 300).
@@ -31,16 +39,17 @@ outcome() { echo "OUTCOME: $1"; }
 usage_error() { echo "land_squash: $*" >&2; outcome tool_error; exit 3; }
 stop() { echo "land_squash: stopped: $*; branch '$BRANCH' is kept for the operator"; outcome fail; exit 1; }
 
-[[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main]"
+[[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack]"
 shift
 BRANCH="${1:-}"; [[ -n "$BRANCH" ]] || usage_error "missing task branch"
 shift
-TEST_CMD=""; PRIMARY=""; BASE="main"
+TEST_CMD=""; PRIMARY=""; BASE="main"; ACK_FLAG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --test-cmd) TEST_CMD="${2:-}"; shift 2 ;;
     --primary) PRIMARY="${2:-}"; shift 2 ;;
     --base) BASE="${2:-}"; shift 2 ;;
+    --operator-ack) ACK_FLAG="--operator-ack"; shift ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -72,13 +81,10 @@ release_lock() {
 
 # Squash to one commit, then rebase onto the base. 0 ok, 1 rebase conflict.
 prepare() {
-  local fork
-  fork="$(git -C "$WT" merge-base "$BASE" "$BRANCH")" || stop "no merge base with $BASE"
-  if [[ "$(git -C "$WT" rev-list --count "$fork..$BRANCH")" -gt 1 ]]; then
-    local msg; msg="$(git -C "$WT" log --format=%B -1 "$BRANCH")"
-    [[ "$msg" != wip:* ]] || msg="$(git -C "$WT" log --reverse --format=%s "$fork..$BRANCH" | head -1)"
-    git -C "$WT" reset -q --soft "$fork" && git -C "$WT" commit -q -m "$msg" || stop "squash failed"
-  fi
+  local fork count msg
+  fork="$(git -C "$WT" merge-base "$BASE" "$BRANCH")" || stop "no merge base with $BASE"; count="$(git -C "$WT" rev-list --count "$fork..$BRANCH")"
+  msg="$(git -C "$WT" log --format=%s "$fork..$BRANCH" | awk 'NF && !/^wip:/ { print; found=1; exit } END { if (!found) exit 1 }')" || { [[ "$BRANCH" == */* ]] && msg="${BRANCH%%/*}: ${BRANCH#*/}" || msg="land: $BRANCH"; }
+  if [[ "$count" -gt 1 ]]; then git -C "$WT" reset -q --soft "$fork" && git -C "$WT" commit -q -m "$msg" || stop "squash failed"; elif [[ "$(git -C "$WT" log --format=%s -1 "$BRANCH")" != "$msg" ]]; then git -C "$WT" commit -q --amend -m "$msg" || stop "subject normalization failed"; fi
   if ! git -C "$WT" rebase -q "$BASE" >/dev/null 2>&1; then
     git -C "$WT" rebase --abort >/dev/null 2>&1
     return 1
@@ -135,16 +141,27 @@ changed_plans() {
 
 # Judge each changed lean plan against the real diff. Recomputed on every attempt.
 lean_check() {
-  local base head plan out rc measures
+  local base head plan out rc measures lines
+  LEAN_CHECK_LINES=""
   base="$(git -C "$WT" merge-base "$BASE" HEAD)" || stop "no merge base with $BASE"
   head="$(git -C "$WT" rev-parse HEAD)" || stop "cannot read the branch tip"
   changed_plans "$base" "$head"
   while IFS= read -r plan; do
     [[ -n "$plan" ]] || continue
-    out="$(python3 "$SCRIPT_DIR/cause_check.py" lean-check --repo "$WT" --base "$base" --head "$head" --plan "$plan" 2>&1 </dev/null)"
+    # $ACK_FLAG is a controlled value (empty or the literal flag), so the
+    # unquoted expansion is the opt-in passthrough.
+    out="$(python3 "$SCRIPT_DIR/cause_check.py" lean-check --repo "$WT" --base "$base" --head "$head" --plan "$plan" $ACK_FLAG 2>&1 </dev/null)"
     rc=$?
     case "$rc" in
-      0) ;;
+      0) # Buffer this attempt's `lean-check: ` lines (the consumption line,
+         # a skip note), never cause_check's own contract OUTCOME line; the
+         # buffer resets per attempt and prints once, only after the merge
+         # commits, so a stopped landing prints none and a retry leaves no
+         # duplicate audit line.
+         if [[ -n "$ACK_FLAG" ]]; then
+           lines="$(printf '%s\n' "$out" | sed -n '/^lean-check: /p')"
+           [[ -z "$lines" ]] || LEAN_CHECK_LINES+="$lines"$'\n'
+         fi ;;
       1)
         measures="$(printf '%s\n' "$out" | sed -n 's/^lean-check: fail: //p' | paste -sd';' -)"
         if [[ -z "$measures" ]]; then  # exit 1 without a failing measure is a crash, not a verdict
@@ -167,6 +184,7 @@ for attempt in 1 2; do
     (cd "$WT" && bash -c "$TEST_CMD") || stop "tests failed (before the lock)"
     lean_check
     if merge_locked; then
+      [[ -z "$LEAN_CHECK_LINES" ]] || printf '%s' "$LEAN_CHECK_LINES" | awk 'NF && !seen[$0]++'
       echo "land_squash: landed $BRANCH on $BASE"; outcome pass; exit 0
     fi
     echo "land_squash: attempt $attempt: $BASE moved or the merge refused"

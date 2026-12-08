@@ -1,14 +1,17 @@
 ---
 worth: yes
 reason: an agent session executed the runtime-scripts manifest repair plan, then checked out two fix branches and committed twice in the primary checkout and left it stranded off main, silently blocking a peer landing and four scheduler state writes; the same checkout-and-commit-in-primary shape recurred the next morning across three work branches
-where: scripts/land_squash.sh (landing stop path); agents/skills/maintenance (exec and authoring modules); agents/skills/execute-plan (Phase 0 and Phase 4 placement); .ai-playbook/facts.md worktree_policy
+where: scripts/land_squash.sh
 added: 2026-12-08
-seen: 2
+seen: 21
 level: cause
+plan: docs/history/plans/2026-12-09-primary-checkout-strand-remedies.md
 ---
 # Backlog: agent sessions strand the primary checkout off main and block peer landings
 
 ## Observed versus expected
+
+Affected surfaces: `scripts/land_squash.sh` (landing stop path), `agents/skills/maintenance` (exec and authoring modules), `agents/skills/execute-plan` (Phase 0 and Phase 4 placement), and `.ai-playbook/facts.md` (`worktree_policy`).
 
 On 2026-12-07 the run executing the runtime-scripts manifest repair plan landed it at 22:29:31Z (telemetry `.ai-playbook/metrics/runtime-scripts-manifest-missing-lessons-shard.log`, phases 21:24Z to 22:31Z).
 At 22:43:59Z the primary checkout moved from main to `fix/runtime-manifest-plan-scope-gap`.
@@ -25,6 +28,8 @@ The actor's session id is not recoverable: the app session store, the session-re
 The repo carries durable mutations from an actor the session layer cannot attribute.
 
 The shape recurred the next morning: the primary moved through three work branches (08:27Z, 08:43Z, 08:59Z), and commit `c89a055f0` sits unmerged on `work/2026-12-08-runtime-manifest-scope-entry` at filing time.
+
+Second victim session witness (2026-12-08): one-shot maintenance exec carrier `automation-e8581f3c` stopped in `scripts/land_squash.sh` at 04:04 WET while landing `plan/children-writer-shape-drift-recurred-post-remedy` (`97b94dd16`) because the primary checkout was still stranded on `fix/runtime-manifest-scope-analysis` over five hours after the overnight strand. Its scheduled 09:00 WET resume carrier (`automation-798997c3`) rebased (`323cfb29f`) and stopped a second consecutive time at 09:01 WET on `work/2026-12-08-config-instruction-context-separation` during the morning wave, forcing a D-18 `operator-park` until interactive operator rescue landed `2ffce01c9` at 09:42 WET.
 
 Expected: runs author and commit only inside owned worktrees and land through `scripts/land_squash.sh`; the primary checkout sits on main between landings; a session that touches the primary for a landing returns it to main before exit.
 

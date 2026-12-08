@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-07
-for:
-  - docs/history/backlog/2026-12-06-lean-check-no-operator-ack-surface.md
-  - docs/history/plans/2026-12-07-lean-check-operator-approval-input.md
+for: []
 answer: "1"
 ---
 # Question: Should the landing check accept explicit operator approval for small net growth?

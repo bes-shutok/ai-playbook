@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-08
-for:
-  - docs/history/backlog/2026-12-08-config-specific-instructions-pollute-session-context.md
-  - docs/history/plans/2026-12-08-config-specific-instruction-loading.md
+for: []
 answer: "Create corresponding backlog (not just about that policy but about extracting all instructions that are specific to one of the config choices and avoiding polluting generic instructions loaded in each session with specific ones) and investigate it."
 ---
 # Question: Should we separate instructions for unselected configuration choices from guidance loaded for every session?

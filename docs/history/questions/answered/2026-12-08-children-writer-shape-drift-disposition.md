@@ -1,8 +1,7 @@
 ---
 asked: 2026-12-08
-for:
-  - docs/history/backlog/2026-12-07-children-writer-shape-drift-recurred-post-remedy.md
-answer: ""
+for: []
+answer: "1"
 ---
 
 # Question: Task records in the scheduler ledger keep arriving without their required fields; should future writes be refused, repaired, or accepted?

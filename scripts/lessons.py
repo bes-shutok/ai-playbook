@@ -165,7 +165,7 @@ def _run_append(argv: list[str]) -> int:
         "--number",
         type=int,
         default=None,
-        help="explicit lesson number (default: index maximum + 1)",
+        help="explicit lesson number (default: max across index and shards + 1)",
     )
     parser.add_argument(
         "--ceiling",

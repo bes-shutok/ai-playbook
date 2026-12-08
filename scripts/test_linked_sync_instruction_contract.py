@@ -24,6 +24,16 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKTREE_FIRST = REPO_ROOT / "agents" / "skills" / "execute-plan" / "worktree-first.md"
+# Re-aimed 2026-12-08 (plan docs/history/plans/2026-12-08-config-specific-instruction-loading.md
+# Task 1): worktree_policy split out of worktree-first.md into conditional placement
+# modules, so the worktrees-lifecycle positive assertions read placement-worktrees.md
+# while the retired linked-sync negative assertions sweep all three files.
+PLACEMENT_WORKTREES = (
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "placement-worktrees.md"
+)
+PLACEMENT_PRIMARY = (
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "placement-primary.md"
+)
 IMPLEMENTATION_LOOP = REPO_ROOT / "agents" / "skills" / "execute-plan" / "implementation-loop.md"
 DONE_SKILL = REPO_ROOT / "agents" / "skills" / "done" / "SKILL.md"
 ROOT_CAUSE = REPO_ROOT / "agents" / "skills" / "root-cause" / "SKILL.md"
@@ -39,35 +49,47 @@ class LinkedSyncInstructionContractTest(unittest.TestCase):
         return path.read_text(encoding="utf-8")
 
     def test_worktree_first_retires_the_sanctioned_sync_classification(self):
-        text = self.read(WORKTREE_FIRST)
-        self.assertNotIn("attributed copy", text)
-        self.assertNotIn("sanctioned in-flight sync", text)
-        self.assertNotIn("resolves to that exact primary path", text)
-        self.assertNotIn("full bytes equal the run branch's version of the same path", text)
-        # Cross-file-leakage canary, not a retirement witness: this variant's
-        # retired home was implementation-loop.md; a hit here is engineered
-        # or leaked text.
-        self.assertNotIn(
-            "full bytes equal the current run branch's version of the same path", text)
-        self.assertNotIn("in-lock reconciliation", text)
-        # Span-opening pin: a partial reintroduction that reuses the retired
-        # clause's opening without its exact mid-clause substrings still fails.
-        self.assertNotIn("A dirty primary path reached through a linked location", text)
-        # worktree-first's retired span ended with the same fallthrough
-        # opening the implementation-loop test pins; guard it here too.
-        self.assertNotIn("Bytes that differ, an unrelated path, or an unresolved link", text)
-        # Reintroduction-only canary, not a retirement witness: this sentence
-        # never existed in worktree-first.md (its retired home was
-        # implementation-loop.md); a hit here is cross-file leakage.
-        self.assertNotIn("Preserve it through the worker phases.", text)
+        # Re-aimed 2026-12-08 (plan
+        # docs/history/plans/2026-12-08-config-specific-instruction-loading.md
+        # Task 1): the retired classification stays absent from both the
+        # choice-neutral resolver and the worktrees placement module it
+        # dispatches to.
+        for path in (WORKTREE_FIRST, PLACEMENT_WORKTREES, PLACEMENT_PRIMARY):
+            text = self.read(path)
+            self.assertNotIn("attributed copy", text)
+            self.assertNotIn("sanctioned in-flight sync", text)
+            self.assertNotIn("resolves to that exact primary path", text)
+            self.assertNotIn("full bytes equal the run branch's version of the same path", text)
+            # Cross-file-leakage canary, not a retirement witness: this variant's
+            # retired home was implementation-loop.md; a hit here is engineered
+            # or leaked text.
+            self.assertNotIn(
+                "full bytes equal the current run branch's version of the same path", text)
+            self.assertNotIn("in-lock reconciliation", text)
+            # Span-opening pin: a partial reintroduction that reuses the retired
+            # clause's opening without its exact mid-clause substrings still fails.
+            self.assertNotIn("A dirty primary path reached through a linked location", text)
+            # worktree-first's retired span ended with the same fallthrough
+            # opening the implementation-loop test pins; guard it here too.
+            self.assertNotIn("Bytes that differ, an unrelated path, or an unresolved link", text)
+            # Reintroduction-only canary, not a retirement witness: this sentence
+            # never existed in worktree-first.md (its retired home was
+            # implementation-loop.md); a hit here is cross-file leakage.
+            self.assertNotIn("Preserve it through the worker phases.", text)
 
     def test_worktree_first_preserves_the_dirty_path_refusal_after_retirement(self):
-        text = self.read(WORKTREE_FIRST)
+        # Re-aimed 2026-12-08 (plan
+        # docs/history/plans/2026-12-08-config-specific-instruction-loading.md
+        # Task 1): the dirty-path refusal sentence moved with the lifecycle into
+        # placement-worktrees.md; the retired-clone negatives sweep both files.
+        text = self.read(PLACEMENT_WORKTREES)
         self.assertIn("The helper's dirty-path refusal still stands at landing.", text)
-        self.assertNotIn("re-verifies both conditions, restores only the attributed path", text)
-        self.assertNotIn("verifies the restored copy against the landed bytes afterward", text)
-        self.assertNotIn("the run reports the hold and preserves the copy", text)
-        self.assertNotIn("foreign-dirt adjudication", text)
+        for path in (WORKTREE_FIRST, PLACEMENT_WORKTREES, PLACEMENT_PRIMARY):
+            text = self.read(path)
+            self.assertNotIn("re-verifies both conditions, restores only the attributed path", text)
+            self.assertNotIn("verifies the restored copy against the landed bytes afterward", text)
+            self.assertNotIn("the run reports the hold and preserves the copy", text)
+            self.assertNotIn("foreign-dirt adjudication", text)
 
     def test_implementation_loop_retires_the_classification_at_the_boundary(self):
         text = self.read(IMPLEMENTATION_LOOP)
@@ -113,12 +135,27 @@ class LinkedSyncInstructionContractTest(unittest.TestCase):
 
     def test_done_skill_conditions_failed_run_removal_on_verified_transfer(self):
         done = self.read(DONE_SKILL)
-        standard = self.read(WORKTREE_FIRST)
+        # Re-aimed 2026-12-08 (plan
+        # docs/history/plans/2026-12-08-config-specific-instruction-loading.md
+        # Task 2): done/SKILL.md now delegates worktrees closeout to
+        # placement-worktrees.md via worktree-first.md, so the failed-run
+        # transfer-verified deletion sentences are asserted in
+        # placement-worktrees.md alongside done/SKILL.md's delegation.
+        standard = self.read(PLACEMENT_WORKTREES)
+        # Step 3 scoping: the delegation pins read the Step 3 section, so a
+        # future edit that drops delegation from Step 3 while the intro keeps
+        # the names still fails here.
+        step3 = done.split("## Step 3: Land the branch", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("agents/skills/execute-plan/worktree-first.md", step3)
+        self.assertIn(
+            "artifact transfer verification, worktree removal, and kept-branch "
+            "reporting follow the loaded placement module (`placement-worktrees.md`",
+            step3)
         self.assertIn(
             "deletes its worktree under the worktrees resolution only after the run's "
-            "gitignored artifacts are transferred out and verified", done)
+            "gitignored artifacts are transferred out and verified", standard)
         self.assertIn("when that transfer cannot be verified, the worktree remains "
-                      "alongside the kept branch", done)
+                      "alongside the kept branch", standard)
         # Both readings stay anchored in the lifecycle standard the sentence names.
         self.assertIn("Transfer the artifacts out and verify", standard)
         self.assertIn("after step 5 passes for its artifacts", standard)

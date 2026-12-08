@@ -145,6 +145,11 @@
     "agents/skills/root-cause/question-standard.md": 11027,
     "agents/skills/answer/SKILL.md": 12658,
     "agents/skills/maintenance/claude.md": 13692,
-    "agents/skills/session-rem/SKILL.md": 21046
+    "agents/skills/session-rem/SKILL.md": 21046,
+    "agents/skills/execute-plan/placement-worktrees.md": 18159,
+    "agents/skills/execute-plan/placement-primary.md": 13351,
+    "agents/skills/execute-plan/suite-policy-focused-never-full.md": 9342,
+    "agents/skills/execute-plan/suite-policy-full-before-final.md": 9472,
+    "agents/skills/receiving-review/capture-hygiene-scan.md": 11148
   }
 }

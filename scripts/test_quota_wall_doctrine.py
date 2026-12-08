@@ -53,6 +53,12 @@ EXEC_CORPUS = (
     REPO_ROOT / "agents" / "skills" / "execute-plan" / "archive-and-cleanup.md",
     EXEC_LAUNCH_RULES,
     REPO_ROOT / "agents" / "skills" / "execute-plan" / "recovery-and-integration.md",
+    # Re-aimed 2026-12-08 (plan docs/history/plans/2026-12-08-config-specific-instruction-loading.md Task 1): the conditional placement modules join the whole-skill absence corpus after the worktree_policy split.
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "placement-worktrees.md",
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "placement-primary.md",
+    # Re-aimed 2026-12-08 (plan docs/history/plans/2026-12-08-config-specific-instruction-loading.md Task 3): the conditional suite-policy modules join the whole-skill absence corpus after the test_suite_policy split.
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "suite-policy-focused-never-full.md",
+    REPO_ROOT / "agents" / "skills" / "execute-plan" / "suite-policy-full-before-final.md",
 )
 MAINT_SKILL = REPO_ROOT / "agents" / "skills" / "maintenance" / "zcode-dispatch-ladder.md"
 

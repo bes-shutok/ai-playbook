@@ -9,7 +9,7 @@ Resolution: operator
 Operator decision: docs/history/questions/answered/2026-12-07-lean-check-growth-approval.md
 Plan review record: the review series .ai-playbook/reviews/2026-12-07-plan-review-lean-check-operator-approval-input-r*.md (the highest rN is authoritative, including any residual-findings list)
 Execution budget: 1.5h total, largest task 1h
-Executed: no
+Executed: yes (c5e385317)
 
 ## Terms
 
@@ -127,18 +127,18 @@ Primary class anchors:
 - `lean_check` in `scripts/cause_check.py`
 - `cmd_lean_check` in `scripts/cause_check.py`
 
-- [ ] `lean_check` accepts `--operator-ack` on the `lean-check` subcommand: given a lean plan whose diff carries net +2 non-test harness lines, an ack entry keyed by the repository root of record joined with the plan path with `max_net_lines` at or above 2, and the flag set, expects exit 0, the pinned consumption line, and no fail measure [class: IMPLEMENTATION_REQUIRED]
-- [ ] Repository root of record: the ack lookup resolves the repository's stable common root from the repository it inspects: given an ack keyed by the primary checkout's joined path and a lookup whose `--repo` is a branch worktree of that repository, expects the match to apply; the same holds when `--repo` is a temporary worktree path [class: IMPLEMENTATION_REQUIRED]
-- [ ] Measure scope pinned: the ack consumes only the `net non-test harness lines +N` measure: given an ack that applies and a diff that also touches a harness path outside the plan surfaces, expects exit 1 with the surfaces measure, no net measure, and no consumption line [class: IMPLEMENTATION_REQUIRED]
-- [ ] Default refusal preserved: given the same diff without the flag, or without a matching entry, or with the flag set and no ack file at the resolved path, or with a malformed ack file, or with net above `max_net_lines`, or with net above the hard ceiling, expects today's message `net non-test harness lines +N` and exit 1 unchanged [class: IMPLEMENTATION_REQUIRED]
-- [ ] Non-qualifying plans ignore ack inputs: given net at or below zero, or a plan lean-check skips (not `Resolution: lean` or out of Gate scope), expects today's output and exit code with no ack read [class: IMPLEMENTATION_REQUIRED]
-- [ ] Entry matching binds to one plan in one repository: given an ack entry keyed by a different plan's joined path, or by the same relative path under another repository root, or by a worktree path, and a net-positive diff for this plan, expects the refusal unchanged; given an ack keyed by the pre-move joined path and the plan renamed in the diff, expects the rename-resolved match to apply [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run → expect RED: the new ack cases fail against today's code (fixtures selected at execution from repository evidence) [class: REPOSITORY_TEST]
-- [ ] Write minimal implementation: parser flags, ack file read through the environment override, common-root resolution from the inspected repository, joined absolute-path entry match with rename resolution, per-entry bound and hard ceiling via a small module-level bound-lookup helper, the pinned consumption line printed only when the gate passes; extend the `lean-check` docstring usage line with `[--operator-ack]` and the ack-file default path plus environment override [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run → expect GREEN [class: REPOSITORY_TEST]
-- [ ] Functional probe with the environment override: a scratch lean plan with net +1 exits 0 with the flag and a matching entry, and exits 1 with the unchanged message without the flag [class: REPOSITORY_TEST]
-- [ ] Update the `scripts/OUTCOME_CONTRACT.md` cause_check row: exit 0 gains the ack-consumed shape (the consumption line) beside the skipped shape, and the row records the ack-input failure classification: a malformed or unreadable ack file with the flag set refuses fail-closed as today's net-growth measure, exit 1, not the tool-error exit 3 [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `feat: lean-check consumes an operator ack for approved small net growth`
+- [x] `lean_check` accepts `--operator-ack` on the `lean-check` subcommand: given a lean plan whose diff carries net +2 non-test harness lines, an ack entry keyed by the repository root of record joined with the plan path with `max_net_lines` at or above 2, and the flag set, expects exit 0, the pinned consumption line, and no fail measure [class: IMPLEMENTATION_REQUIRED]
+- [x] Repository root of record: the ack lookup resolves the repository's stable common root from the repository it inspects: given an ack keyed by the primary checkout's joined path and a lookup whose `--repo` is a branch worktree of that repository, expects the match to apply; the same holds when `--repo` is a temporary worktree path [class: IMPLEMENTATION_REQUIRED]
+- [x] Measure scope pinned: the ack consumes only the `net non-test harness lines +N` measure: given an ack that applies and a diff that also touches a harness path outside the plan surfaces, expects exit 1 with the surfaces measure, no net measure, and no consumption line [class: IMPLEMENTATION_REQUIRED]
+- [x] Default refusal preserved: given the same diff without the flag, or without a matching entry, or with the flag set and no ack file at the resolved path, or with a malformed ack file, or with net above `max_net_lines`, or with net above the hard ceiling, expects today's message `net non-test harness lines +N` and exit 1 unchanged [class: IMPLEMENTATION_REQUIRED]
+- [x] Non-qualifying plans ignore ack inputs: given net at or below zero, or a plan lean-check skips (not `Resolution: lean` or out of Gate scope), expects today's output and exit code with no ack read [class: IMPLEMENTATION_REQUIRED]
+- [x] Entry matching binds to one plan in one repository: given an ack entry keyed by a different plan's joined path, or by the same relative path under another repository root, or by a worktree path, and a net-positive diff for this plan, expects the refusal unchanged; given an ack keyed by the pre-move joined path and the plan renamed in the diff, expects the rename-resolved match to apply [class: IMPLEMENTATION_REQUIRED]
+- [x] Run → expect RED: the new ack cases fail against today's code (fixtures selected at execution from repository evidence) [class: REPOSITORY_TEST]
+- [x] Write minimal implementation: parser flags, ack file read through the environment override, common-root resolution from the inspected repository, joined absolute-path entry match with rename resolution, per-entry bound and hard ceiling via a small module-level bound-lookup helper, the pinned consumption line printed only when the gate passes; extend the `lean-check` docstring usage line with `[--operator-ack]` and the ack-file default path plus environment override [class: IMPLEMENTATION_REQUIRED]
+- [x] Run → expect GREEN [class: REPOSITORY_TEST]
+- [x] Functional probe with the environment override: a scratch lean plan with net +1 exits 0 with the flag and a matching entry, and exits 1 with the unchanged message without the flag [class: REPOSITORY_TEST]
+- [x] Update the `scripts/OUTCOME_CONTRACT.md` cause_check row: exit 0 gains the ack-consumed shape (the consumption line) beside the skipped shape, and the row records the ack-input failure classification: a malformed or unreadable ack file with the flag set refuses fail-closed as today's net-growth measure, exit 1, not the tool-error exit 3 [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `feat: lean-check consumes an operator ack for approved small net growth`
 
 ### Task 2: land_squash.sh operator-ack passthrough
 
@@ -152,11 +152,19 @@ Files:
 Primary class anchors:
 - `lean_check` in `scripts/land_squash.sh`
 
-- [ ] `land_squash.sh land` accepts an opt-in `--operator-ack` flag: given the flag, expects its lean-check call receives `--operator-ack`; given no flag, expects today's invocation and output unchanged [class: IMPLEMENTATION_REQUIRED]
-- [ ] Acked landing forwards the consumption line: given the flag and a matching entry, expects the landing output to contain the pinned `lean-check: ack consumed:` line; only `lean-check: ...` lines forward, never the contract `OUTCOME:` line, and the forwarding never drops the consumption line [class: IMPLEMENTATION_REQUIRED]
-- [ ] Usage text names the flag and the operator-owned ack file it requires [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run → expect RED: the passthrough cases fail against today's script (fixtures in `scripts/test_land_squash.py`, which owns land_squash coverage today) [class: REPOSITORY_TEST]
-- [ ] Write minimal implementation: flag parse, forward to the lean-check call, forward `lean-check: ...` lines on the passing path, usage line [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run → expect GREEN [class: REPOSITORY_TEST]
-- [ ] Update the `scripts/OUTCOME_CONTRACT.md` land_squash row: the usage line names `--operator-ack` [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `feat: land_squash forwards operator ack to lean-check`
+- [x] `land_squash.sh land` accepts an opt-in `--operator-ack` flag: given the flag, expects its lean-check call receives `--operator-ack`; given no flag, expects today's invocation and output unchanged [class: IMPLEMENTATION_REQUIRED]
+- [x] Acked landing forwards the consumption line: given the flag and a matching entry, expects the landing output to contain the pinned `lean-check: ack consumed:` line; only `lean-check: ...` lines forward, never the contract `OUTCOME:` line, and the forwarding never drops the consumption line [class: IMPLEMENTATION_REQUIRED]
+- [x] Usage text names the flag and the operator-owned ack file it requires [class: IMPLEMENTATION_REQUIRED]
+- [x] Run → expect RED: the passthrough cases fail against today's script (fixtures in `scripts/test_land_squash.py`, which owns land_squash coverage today) [class: REPOSITORY_TEST]
+- [x] Write minimal implementation: flag parse, forward to the lean-check call, forward `lean-check: ...` lines on the passing path, usage line [class: IMPLEMENTATION_REQUIRED]
+- [x] Run → expect GREEN [class: REPOSITORY_TEST]
+- [x] Update the `scripts/OUTCOME_CONTRACT.md` land_squash row: the usage line names `--operator-ack` [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `feat: land_squash forwards operator ack to lean-check`
+
+## Disposition of migrated backlog items
+
+- `docs/history/backlog/2026-12-06-lean-check-no-operator-ack-surface.md`: deleted in this archive commit (2026-12-08); implemented and witnessed by this archived plan.
+
+## Disposition of question file
+
+Resolution: operator. Operator answer: "1" (Option 1: add an operator-controlled approval input), recorded 2026-12-07 in `docs/history/questions/answered/2026-12-07-lean-check-growth-approval.md`. Deciding commit: `f33773661` (file disposed to `answered/` in `24c21616a`). Both former `for:` entries (the deleted backlog origin `docs/history/backlog/2026-12-06-lean-check-no-operator-ack-surface.md` and this archived plan) are removed in this archive commit, leaving `for: []`; the answered question file stays in `docs/history/questions/answered/` as the standing machinery-admission witness.
