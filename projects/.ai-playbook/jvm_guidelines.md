@@ -47,7 +47,7 @@ human-readable strings automatically via `DurationStyle`.
 | `30s` | `Duration.ofSeconds(30)` |
 | `500ms` | `Duration.ofMillis(500)` |
 | `1d` | `Duration.ofDays(1)` |
-| `PT8H` | ISO-8601, also supported |
+| `PT8H` | ISO-8601; parsed, but write the short form (`8h`) in config files |
 
 Validate positivity in a startup `SmartInitializingSingleton`, not in `init {}` or
 constructors (see rule #1).

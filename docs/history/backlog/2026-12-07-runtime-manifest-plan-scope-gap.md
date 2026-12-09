@@ -5,6 +5,7 @@ where: docs/history/plans/completed/2026-12-03-lessons-corpus-family-shard-compl
 added: 2026-12-07
 seen: 9
 level: cause
+plan: docs/history/plans/2026-12-11-runtime-manifest-plan-scope-gap.md
 ---
 # Backlog: plan scope missed the runtime manifest companion to a new sibling module
 

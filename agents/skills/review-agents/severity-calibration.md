@@ -123,7 +123,7 @@ Every worker fully expands:
 - up to five additional non-blocking `High` or `Medium` findings;
 - up to two additional non-blocking `Low` findings.
 
-Additional credible non-blocking candidates use the compact overflow manifest defined by `review-staging`. This budget controls presentation, not detection.
+List additional credible non-blocking findings in the staging document’s compact overflow manifest. This budget controls presentation, not detection.
 
 ## Worker output
 

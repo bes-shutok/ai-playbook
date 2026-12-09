@@ -122,8 +122,8 @@ This README is the SINGLE SOURCE for the byte-identical marker WRITE RECIPE
 (M7/r7-L2). The `plans` SKILL.md step REFERENCES it (does not restate the
 constants - r3-M7). The plans skill writes/REFRESHES the marker on EVERY
 plan-file write it performs (create AND update, NOT only Phase 0 - M2) BEFORE
-the gated tool call, and the marker write is FAIL-LOUD in the skill (abort with
-a clear error if unwritable - M2).
+the gated tool call; its path may fall outside the default sandbox allowlist.
+Only the operator can change sandbox access; never widen your sandbox. If unwritable, fail LOUD with a clear error (M2).
 
 Local elements of the recipe (per Terms "Skill-gate marker"; the constants live
 there and in `skill_gate.py`):

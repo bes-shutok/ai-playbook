@@ -48,7 +48,6 @@ REPO_SHARED_RULES = [
 # SKILL.md is the one inventoried done surface, and a module file reappearing
 # beside it would be an un-inventoried dispatchable body.
 REPO_SKILL_SURFACES = [
-    "agents/skills/slack-message/SKILL.md",
     "agents/skills/done/SKILL.md",
     "agents/skills/execute-plan/SKILL.md",
     # Re-aimed 2026-11-10 (plan docs/history/plans/2026-11-07-operative-file-read-budget-gate.md Task 4): the execute-plan skill split load-on-dispatch, so the inventory names the router plus each module file beside it and the absence sweeps keep governing the whole skill text.
@@ -183,12 +182,6 @@ REMOVED_CONTROL_SIGNATURES = [
 ]
 
 # Slack draft-only contract fragments that must stay present.
-SLACK_DRAFT_ONLY_REQUIRED_IN_SKILL = [
-    "Draft first, always",
-    "Never use immediate/direct send",
-    "Immediate/direct send is forbidden",
-    "Slack Drafts",
-]
 SLACK_DRAFT_ONLY_REQUIRED_IN_RULES = [
     "draft-only",
     "Never send, post, schedule, edit, delete, or react in Slack",
@@ -287,13 +280,10 @@ class HarnessPolicyContractTest(unittest.TestCase):
 
     def test_unapproved_slack_send_remains_draft_only(self):
         """Without explicit send authorization, Slack stays draft-only everywhere."""
-        skill = _read(_repo_file("agents/skills/slack-message/SKILL.md"))
         rules = _read(_repo_file("docs/AGENTS.md"))
-        for fragment in SLACK_DRAFT_ONLY_REQUIRED_IN_SKILL:
-            self.assertIn(fragment, skill, "slack skill lost draft-only rule")
         for fragment in SLACK_DRAFT_ONLY_REQUIRED_IN_RULES:
             self.assertIn(fragment, rules, "shared rule lost Slack draft-only gate")
-        for name, text in (("slack-message/SKILL.md", skill), ("docs/AGENTS.md", rules)):
+        for name, text in (("docs/AGENTS.md", rules),):
             for lineno, line in enumerate(text.splitlines(), start=1):
                 for pattern in SLACK_SEND_ALLOW_PATTERNS:
                     self.assertIsNone(

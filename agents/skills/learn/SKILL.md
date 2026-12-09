@@ -27,7 +27,7 @@ Keep this skill scoped to documentation/instruction corpus updates. Do not use i
 ## Goal
 In one run:
 1. Extract lessons from communication in the current task context.
-2. Reset the counter by deleting `/tmp/learn-counter-${PPID}-<dir_hash>`, where `<dir_hash>` is the first 12 hex chars of the digest from `printf '%s' "$PWD" | shasum` (session/project reminder to run learn before compaction).
+2. Reset the counter by deleting `/tmp/learn-counter-${PPID}-<dir_hash>`, where `<dir_hash>` is the first 12 hex chars of the digest from `printf '%s' "$PWD" | shasum` (session/project reminder to run learn before compaction). This `/tmp` path may fall outside the default sandbox allowlist. Only the operator can change sandbox access; never widen your own sandbox.
 3. Place each lesson at the correct scope.
 3. Consolidate docs to remove duplication.
 4. Update instruction files only with enforceable, high-value rules.

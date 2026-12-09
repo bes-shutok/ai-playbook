@@ -93,7 +93,7 @@ Weak or missing tests for wired code stay owned by the `testing` lens (`review-p
 ## Missing Error Handling
 
 1. What happens when inputs are None, empty, or malformed?
-2. Are all failure paths specified? What does the caller see on failure?
+2. Are all failure paths specified, including failures in a fail-open callback's diagnostic reporting and other failure classes delivered by the host? Require the callback to contain every failure without changing the host operation's result.
 3. Are partial-success scenarios handled (e.g. some items succeed, some fail)?
 
 **Ownership (tiered):** wiring, integration, completeness, return-value propagation, API schema alignment, config/env gaps. Do not report runtime algorithm bugs when wiring is correct, or structural layer violations (see `review-panel-selection.md`).

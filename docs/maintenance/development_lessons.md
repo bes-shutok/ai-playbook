@@ -694,3 +694,4 @@ operations. Use the current execute-plan skill and runtime contract for runs.
 #654: A Batch of Exact-String Deletions Re-Validates Each Anchor Against the Text Its Own Batch Has Mutated (family-c.md)
 #655: A Digest Cross-Check Reproduces the Recorded Derivation, Not an Adjacent Hash (family-h1.md)
 #656: A Shared-Selector Membership Widening Pins Every Pre-Existing Arm, Not Only the Added One (family-c.md)
+#657: Verify Helpers Over Primary-Only Audit Homes Run Against the Primary Checkout (family-b.md)

@@ -1,0 +1,19 @@
+---
+worth: yes
+reason: after a direct (non execute-plan) implementation of a multi-file change the agent reported the work done without running the focused review panel, and the user had to ask for it ("we should always do that"); the only written rule covers review fixes (receiving-review Focused panel pass) and execute-plan Phase 3, not a plain implementation request
+where: docs/AGENTS.md hard rules and agents/skills/receiving-review/SKILL.md (Focused panel pass) or a new always-on line
+added: 2026-12-09
+seen: 1
+level: cause
+---
+# No rule asks for a focused review panel before a direct implementation is reported done
+
+## Observed versus expected
+
+Observed: the agent completed and reported a multi-module change without a panel review. The user asked for the review. The panel found defects the original checks missed.
+
+Expected: any non-trivial implementation outside execute-plan gets a focused panel over its final diff before the agent says it is done, without the user asking.
+
+## Why it keeps happening
+
+The panel duty lives only in review-fix flows and execute-plan Phase 3. A plain "implement X" request enters neither, so no rule fires. Possible cause: the trigger is tied to a workflow name, not to the change size.

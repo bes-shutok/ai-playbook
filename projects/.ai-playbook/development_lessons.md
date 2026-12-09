@@ -9481,3 +9481,18 @@ the same run-report discipline family).
 **Example (workflow closeout):** A `for path in ...` loop changed zsh's tied `PATH` array. The next `git` and `rg` calls failed; a fresh shell restored command lookup. The live declaration and zsh manual confirmed the link.
 
 **See also:** #152 (zsh and bash expansion differ).
+
+## 597. A Size Cap on a Rewrite Silently Drops Qualifiers
+
+**Principle:** Family G (data-loss observability: a transform drops content and the checks stay green)
+
+**Why this matters:** A rewrite with a "no rule lost" constraint and a word cap trades the constraint for the cap. The writer removes conditions, qualifiers, and scope words because they look optional. Structural checks stay green: every anchor phrase is present and every old item maps to a new place.
+
+**Required behavior:** When a consolidation must keep every rule, review the old and new text clause by clause, not by item. Compare conditions ("when X", "only if Y"), scope words ("cross-team", "every reader"), modal strength ("prefer" vs "must"), and named triggers. Run this review with a reader who did not write the rewrite. Restore each lost qualifier, then relax the cap with a recorded reason instead of cutting meaning.
+
+**Shape trigger (when to suspect this family):** A rewrite has both a preservation constraint and a length target, and its evidence is a mapping table plus phrase greps.
+
+**General form:** A presence check proves a phrase survived, not that its condition did. Verify the meaning layer separately from the structure layer.
+
+**Example (instruction-file regrouping):** A worker regrouped about 25 rules under three principles and met the word target. The mapping table and 29 anchor phrases passed. An independent clause-level diff found eight lost conditions, such as a dropped "when change history explains the result" and a "prefer" hardened into an order. Restoring them cost about 45 words, inside the fallback limit.
+

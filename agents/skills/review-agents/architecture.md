@@ -132,7 +132,7 @@ Pattern: `architecture#collaborator-wiring`
 
 ### Module Boundaries
 
-- Module exposing internal implementation: public API includes internal classes
+- Module exposing internal implementation: public API includes internal classes. A public API widened only for test visibility with no production caller is avoidable exposure; a private test seam does not match. Pattern: `architecture#public-api-for-test-visibility`.
 - Tight coupling between modules: change in one module requires changes in another
 - Unclear module ownership: multiple modules modifying same entities
 - Module doing too many things: no clear single responsibility

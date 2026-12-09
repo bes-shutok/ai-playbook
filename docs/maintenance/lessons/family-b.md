@@ -819,3 +819,15 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-08 (playbook repo): the first landing of an authoring branch ran the plan's focused-pytest test-cmd naming `scripts/test_lessons_corpus.py`, which Task 1 creates at execution time; the helper stopped (`tests failed (before the lock)`) with the branch kept, and the corrected test-cmd (the branch's real content: router dispatch suite plus lessons module selftest) landed first try.
 
 **See also:** #264 (land_squash owns the landing sequence and runs test-cmd outside the lock), #574 (amend the branch tip message before re-landing a stopped attempt).
+
+## 657. Verify Helpers Over Primary-Only Audit Homes Run Against the Primary Checkout
+
+**Principle:** Family B (worktree/gitignored-home class: a home that never rides the branch exists only in the primary checkout, so every read of it must resolve there).
+
+**Trigger:** a worktree-scoped run's post-write verification, readiness read, or audit read targets a gitignored primary-only audit home (the scheduler state file, the reviews home, the facts block) with a repo-relative path resolved from inside the worktree.
+
+**Rule:** run the verify/read from the primary checkout or pass the primary checkout's absolute path. A worktree-relative path resolves against the worktree's own filesystem, where the gitignored home does not exist, and the read fails as a file-not-found tool error instead of a finding. The failure is a path-resolution miss, never evidence that the home is missing or corrupt; re-run against the primary root and expect zero state change.
+
+**Why:** witnessed twice in one session 2026-12-09 (playbook repo, two exec worktree runs). The state-file verifier run from a fresh exec worktree with a repo-relative path exited tool_error (No such file or directory) against the worktree-local path. The plan readiness gate run from a worktree needed the reviews home's primary absolute path for the same reason. Both cleared on the primary-rooted path with zero state change.
+
+**See also:** #278 (the setup twin: copy gitignored facts into a fresh worktree before setup; this lesson is the verify twin: read the primary-only homes from the primary). No instruction-file citation: corpus-side discoverability only.

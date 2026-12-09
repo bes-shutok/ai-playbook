@@ -5,7 +5,7 @@ Review code for concurrency issues, race conditions, and thread safety problems.
 ## Race Conditions
 
 1. Check-then-act (TOCTOU): read followed by conditional write without atomicity
-2. Shared mutable state accessed without synchronization
+2. Shared mutable state accessed without synchronization, including a registry changed after another thread begins iterating it; require an achievable overlap trace and a safe synchronization or snapshot boundary.
 3. Non-atomic compound operations on shared data
 4. Publish partially constructed objects
 
