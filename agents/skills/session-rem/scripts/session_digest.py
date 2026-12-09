@@ -820,7 +820,7 @@ def _codex_session_record(path, start, end, oversize_box):
     return record, in_window
 
 
-def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, int, int, int]:
+def read_codex(path: Path, start: datetime, end: datetime, notes: list | None = None) -> tuple[list, int, int, int, int]:
     """Return records, child_runs, skipped, oversize, and not_readable.
 
     The store holds one rollout per session in dated subfolders. Files
@@ -830,6 +830,9 @@ def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
     separately, with any oversized lines already found. An out-of-window
     file contributes neither a listed session nor oversize lines. A store
     path that is not a folder or cannot be scanned raises _StoreUnreadable.
+    An optional notes list receives one message per skipped session,
+    naming the rollout file and the first mismatching field, record
+    kind, or unparseable line; each note rides the store's coverage line.
     """
     records: list = []
     child_runs = 0
@@ -853,8 +856,10 @@ def read_codex(path: Path, start: datetime, end: datetime) -> tuple[list, int, i
             continue  # modified before the window start: not read at all
         try:
             record, in_window = _codex_session_record(rollout, start, end, oversize_box)
-        except _CodexShapeError:
+        except _CodexShapeError as exc:
             # the session is skipped on shape, but its oversize lines still count
+            if notes is not None:
+                notes.append(str(exc))
             skipped += 1
             oversize += oversize_box[0]
             continue
@@ -2035,9 +2040,10 @@ def main(argv=None) -> int:
         store_paths = resolve_store_paths(args, facts)
         outcomes = []
         for agent in AGENT_ORDER:
-            # The zcode adapter's tool_usage degradation note flows to the
-            # coverage line; other adapters take no notes channel.
-            notes: list = [] if agent == "zcode" else None
+            # The zcode adapter's tool_usage degradation note and the codex
+            # adapter's unrecognized-shape skip note flow to the coverage line;
+            # the claude-code adapter takes no notes channel.
+            notes: list | None = [] if agent in ("zcode", "codex") else None
             outcomes.append(
                 read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end, notes)
             )

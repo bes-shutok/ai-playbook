@@ -315,6 +315,14 @@ class DecisionProblemTests(TempRepoCase):
                 self.write(QDIR + "/answered/q.md", text)
                 self.assertEqual(self.decision_problem(str(self.repo.root), PLAN, decision), expected)
 
+    def test_override_configured_relocation_certifies_through_the_resolver(self):
+        self.write(
+            ".ai-playbook/facts.md",
+            "```toml\nquestions_answered_dir = \"" + QDIR + "/answered-alt\"\n```\n",
+        )
+        self.write(QDIR + "/answered-alt/q.md", question('"yes"'))
+        self.assertIsNone(self.decision_problem(str(self.repo.root), PLAN, QDIR + "/q.md"))
+
 
 QUESTION_LINE = "# Question: Should agents ask before they add a new rule?"
 

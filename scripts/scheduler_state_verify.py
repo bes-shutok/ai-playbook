@@ -71,6 +71,21 @@ CARRIER_LIVENESS_PREFIX = "carrier-liveness|"
 CARRIER_EXIT_PREFIX = "carrier-exit|"
 CARRIER_RETRY_ARM_PREFIX = "carrier-retry-arm|"
 
+# The ceiling-boundary turn-note class (the indefinite-operation dispatch
+# continuation plan Task 1): the boundary turn's own `turn_note` carries one
+# of the hyphenated markers; the note must name a compliant disposition
+# (a verified handoff or the operator-park route) or the boundary walk ran
+# unverified. The survey's carrier-liveness telemetry notes are a different
+# arm's records and stay outside this class.
+CEILING_BOUNDARY_NOTE_MARKER = "ceiling-boundary"
+CEILING_BOUNDARY_COMPLIANT_TOKENS = (
+    "verified handoff",
+    "rebind-handoff|",
+    "loop-exit:operator-park",
+    "operator-park route",
+    "pending_rearm park",
+)
+
 
 class ToolError(Exception):
     """The script could not perform its check reliably (unreadable input,
@@ -192,6 +207,32 @@ class SchedulerStateVerify:
         found.extend(self._schema_value_findings(state))
         found.extend(self._children_findings(state))
         found.extend(self._notes_findings(state))
+        found.extend(self._ceiling_boundary_note_findings(state))
+        return found
+
+    def _ceiling_boundary_note_findings(self, state):
+        """The ceiling-boundary turn-note class (the dispatch continuation
+        plan Task 1): a `turn_note` carrying the hyphenated ceiling-boundary
+        marker must name a compliant disposition (a verified handoff or the
+        operator-park route); a note naming neither means the boundary walk
+        ran unverified, a report-only finding. The survey's carrier-liveness
+        telemetry notes are a different arm's records and never enter."""
+        found = []
+        turn_note = state.get("turn_note")
+        if not isinstance(turn_note, str):
+            return found
+        if CEILING_BOUNDARY_NOTE_MARKER not in turn_note:
+            return found
+        for token in CEILING_BOUNDARY_COMPLIANT_TOKENS:
+            if token in turn_note:
+                return found
+        found.append(
+            "ceiling-boundary turn note names neither a verified handoff "
+            "nor an operator-park record (the dispatch continuation plan "
+            "Task 1): turn_note carries the %r marker without any "
+            "compliant disposition token; the boundary walk ran unverified"
+            % CEILING_BOUNDARY_NOTE_MARKER
+        )
         return found
 
     def _required_field_findings(self, state):

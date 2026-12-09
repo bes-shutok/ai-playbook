@@ -309,6 +309,36 @@ else
   run_excluded_path_audit
 fi
 
+# 4d. Identity census (warning-only machinery; plan
+#     docs/history/plans/2026-12-09-repo-local-fixture-git-identity-override.md
+#     Task 1): before the backup ref, the publish delta's author and committer
+#     identities are counted and printed on stderr under the IDENTITY CENSUS
+#     banner, and any identity outside the configured one holding a share
+#     prints one warning line. Read-only and warning-only; never aborts the
+#     run (this step's stdout stays the push-script path; the helper writes
+#     only stderr). Ordinary and recovery paths use the same publish-delta
+#     range as 4c.
+census_rel="scripts/release_identity_census.sh"
+census_src="$top/$census_rel"
+if [ ! -f "$census_src" ]; then
+  printf 'release-rewrite: identity census helper not found, skipping: %s\n' "$census_src" >&2
+else
+  run_identity_census() {
+    if [ "$recovery_mode" -eq 1 ]; then
+      census_range="${sel_base}..refs/heads/main"
+    else
+      census_range="$upstream..refs/heads/main"
+    fi
+    census_rc=0
+    "$census_src" "$census_range" || census_rc=$?
+    if [ "$census_rc" -ne 0 ]; then
+      printf 'release-rewrite: warning: identity census helper %s exited %s; the identity census is unavailable for this run\n' "$census_rel" "$census_rc" >&2
+    fi
+    return 0
+  }
+  run_identity_census
+fi
+
 # 5. Create the backup ref at the pre-rewrite tip BEFORE any mutation:
 #    create-only via the zero-OID expected-old update-ref form, retrying the
 #    next -N on a same-day collision.

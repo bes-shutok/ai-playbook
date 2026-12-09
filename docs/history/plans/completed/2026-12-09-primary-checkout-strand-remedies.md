@@ -14,7 +14,7 @@ Machinery admission: witness docs/history/questions/answered/2026-12-04-operator
 Gate delta: none. The survey line is warning-only, the duty sentences are prose, and the stop enrichment is message text; no gate, validator, receipt, seal, pin, ledger, or blocking check is added or removed.
 Plan review record: the review series .ai-playbook/reviews/2026-12-09-plan-review-primary-checkout-strand-remedies-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 1h total, largest task 0.4h
-Executed: no
+Executed: yes (14cc91a32007e4118eea18206b6aabe49f240325)
 
 ## Terms
 
@@ -123,3 +123,5 @@ In `agents/skills/maintenance/survey-arms.md`, add one bullet to the Step 1 surv
 ## Disposition of migrated backlog items
 
 - docs/history/backlog/2026-12-08-primary-checkout-branch-strand-blocks-landings.md stays in place; this authoring branch carries the row's `plan:` front-matter binding naming this plan (landed with the fold commit on this branch, before the landing squash). Deletion rides this plan's execution completion per the Commit guidelines.
+
+Executed 2026-12-09 by sess_66202aeb-65c6-49a2-a15f-3c993c8e2813 (worktrees placement, branch exec/primary-checkout-strand-remedies-t1 off ed7b5c553; the run operator-paused at the Task 1 fix boundary and resumed 09:00 via one-shot carrier automation-542f0cec-1bfd-4f1b-a0ac-ce4d3a4cc84e). Task 1 landed 30f3cb9f1 (rebase rewrite of 7f454989a): holder_facts names the off-base primary's holder (branch, tip, and the newest reflog arrival entry's own timestamp as the strand age, with fail-closed unknown forms) in the landing stop; suite cases cover the detached-holder and missing-reflog arms. Step 1.2b Tier M round 1 blocked on the %ct reflog scan reading the tip commit's committer date; fixed to the %gd selector parse under --date=unix and re-verified in round 2. Tasks 2 and 3 landed 2ba1a0668 (duty paragraph verbatim in three homes with byte payments) and f6978961d (survey-arms warning bullet with byte payment); their 1.2b contract-docs reviews were clean. Phase 3 r1 (focused Tier M) wave 1 died at the provider 5-hour usage wall with zero output and relaunched as a dead-leg in-round re-entry after the window refreshed: 0 blocking, 5 Low (4 related drops, 1 comment-only comment fix b8a20c857). Exit-coverage hybrid r3 (design-simplicity + contract-docs, cause inputs attached): 0 blocking, 5 drops recorded as dispositions; records .ai-playbook/reviews/2026-12-09-primary-checkout-strand-remedies-code-review-r1.md and -r3.md, exit note -exec-r1.md. Learn: lessons #649 (reflog walk timestamps; renumbered from 647 at the landing rebase against main's own 647/648) and #650 (worker waves must fit the window share the budget gate reports). The prompt-lane entry for this plan was pruned by peer commit 53456f165 on main; the origin row is deleted in this archive commit per the plan's disposition clause.

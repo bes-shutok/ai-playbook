@@ -290,7 +290,7 @@
 
 **Rule:** under the write lock, locate the most recent entry of the same kind and copy its key set and value forms as the template; never clone the collection's last element. Before releasing the lock, diff the appended entry's keys against that same-kind exemplar.
 
-**Why:** witnessed 2026-12-03 (playbook repo, an authoring run's in-session state append): the append script cloned `children[-1]`, a peer exec entry, so the new author entry carried exec keys (an exec-shaped `progress_mark`, the peer's `outcome_reason`, a stale `requested_at`); the run's post-append verify caught the shape, and a second locked targeted edit replaced the entry with one matching the prev-author key set. The consumer side of the same entry is #587's witness.
+**Why:** witnessed 2026-12-03 (playbook repo, an authoring run's in-session state append): the append script cloned `children[-1]`, a peer exec entry, so the new author entry carried exec keys (an exec-shaped `progress_mark`, the peer's `outcome_reason`, a stale `requested_at`); the run's post-append verify caught the shape, and a second locked targeted edit replaced the entry with one matching the prev-author key set. The consumer side of the same entry is #587's witness. Witnessed again 2026-12-09 (playbook repo, a context-wall closeout write): a successor entry composed by hand from a truncated exemplar dump missed a required key. The write lock's pre-write key validator refused before the atomic replace, so the state bytes stayed untouched. The retry copied the exemplar's full key set and passed. The pre-write refusal is the cheap failure direction: a post-write verify miss costs a second locked edit, a pre-write refusal costs only the retry.
 
 **See also:** #567 (the reader-side sibling: tolerate every sanctioned shape), #587 (the consumer-side repair sibling: backfill a peer's schema-invalid entry), #568 (re-verify the in-flight entry before the outcome write). No instruction-file citation: corpus-side discoverability only.
 
@@ -366,5 +366,44 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-07 (playbook repo, a plan-review fold): a fold added a focused-suite leg to a plan's validation block and certified it by reading the suite's source; the next round's blind probe executed it and found the suite red at base on an out-of-scope directives record, so the closeout gate could not exit 0. The repair scoped the invocation to the two tests that read the touched surface and named the base-red cause beside it.
 
 **See also:** #423 (a fold verifies each imported finding premise against the source; that lesson owns premise re-derivation by read, this one owns added-verification execution), #421 (a fold that moves a contract re-derives the far side), #633 (measure a payment locus before pinning the wording).
+
+No instruction-file citation: corpus-side discoverability only.
+
+## 651. Adjudicate a Structurally Exhausted Byte-Payment Reservoir in the Landing Record
+
+**Principle:** Family C (payment coherence: a byte-payment duty binds a change to measured bytes; when parity is unreachable, the shortfall itself needs a record, never silence).
+
+**Trigger:** editing capped operative text whose deletion reservoir is structurally exhausted (pinned spans, contract fixtures, and already-trimmed provenance leave no unpinned bytes), so the change cannot delete equivalent bytes in the same edit.
+
+**Rule:** when parity is unreachable, carry the shortfall openly: record the per-file arithmetic (added bytes, deleted bytes, ceiling, residual) in the landing commit message. Route the residual through the focused review panel as an adjudicated non-blocking finding. Treat the budget gate's advisory ratchet rows as growth-watch, never a review-time blocking input. Never leave the shortfall implicit, overstate the figures, or edit the gate to admit the change.
+
+**Why:** witnessed 2026-12-09 (playbook repo, a three-file maintenance-module change): every touched file held only pinned or load-bearing prose, and the honest net residual exceeded what further trimming could pay. The panel accepted the residual as gate-green growth-watch with the arithmetic carried in the commit messages. One landing subject overstated its payment figure and the corrected number went into the review record instead of the rounded one.
+
+**See also:** #633 (measure a payment locus before pinning the wording), #242 (size a byte payment before drafting), #575 (char-level measurement for bytes-priced duties).
+
+No instruction-file citation: corpus-side discoverability only.
+## 654. A Batch of Exact-String Deletions Re-Validates Each Anchor Against the Text Its Own Batch Has Mutated
+
+**Principle:** Family C (payment coherence: a byte payment's deletion anchors are load-bearing edits, and an anchor validated before earlier deletions in the same batch fired is validated against bytes that no longer exist at edit time).
+
+**Trigger:** paying a byte debt with a script or edit sequence that applies several exact-string deletions to one file in order (the commit-body inventory pattern), especially when one deletion's disambiguating punctuation or clause is another deletion's target.
+
+**Rule:** apply each deletion with its occurrence count asserted against the text as mutated by the batch so far (assert-then-replace, never a blind replace-all), anchor each deletion with enough neighborhood context to survive earlier deletions in the same batch, and close the batch with a seam sweep over the junctions the deletions created (`,;`, `;;`, `;)`, a dangling colon before a closer) plus a re-read of each edited region before the write; the net-byte measure then lands on text that actually reads.
+
+**Why:** witnessed 2026-12-09 (playbook repo, a plan-execution byte payment over the registry consult bullet): a 13-deletion payment script asserted each anchor's count against the pre-batch text; an earlier deletion removed the trailing comma that disambiguated a later anchor, so that anchor (a payload spec) matched the only remaining occurrence, the authoritative child-payload definition, and would have destroyed it. The assert-before-write ordering stopped the bad write and the repair restored the clause. Two deletion seams (`,;`) from the same batch survived into review and folded as a Low finding. See also #651 (reservoir adjudication) and #596 (run a pinned text gate on current bytes before pinning).
+
+No instruction-file citation: corpus-side discoverability only (See also lines to #651 and #596).
+
+## 656. A Shared-Selector Membership Widening Pins Every Pre-Existing Arm, Not Only the Added One
+
+**Principle:** Family C (shared-artifact coordination: a shared dispatch line serves every member in its set, so widening the set is a change to each existing member's guarantee surface, and their pins must co-evolve with the line).
+
+**Trigger:** a plan replacement rewrites one shared line that selects or configures several members (an agent tuple, a feature set, a routing membership) to add a new member, and the plan prescribes fixtures or pins only for the added member's path.
+
+**Rule:** when the replacement widens the membership, prescribe (or the reviewer demands) a witness for every pre-existing arm the same line already carries, proving each old member's outcome still flows after the rewrite; the cheapest form is one runner-level or entry-level test per old arm, or an explicit mutation check that reverting each old member's membership fails a named assertion. A pin set that covers only the new arm leaves every old arm one careless edit away from silent loss, and no gate notices. Enumerate the line's distinct outcome properties beside its arms (per-arm delivery, cross-member attribution, ordering): each property the line decides needs its own witness, because pinning every arm still leaves a shared-state refactor (one list hoisted out of the loop) green.
+
+**Why:** witnessed 2026-12-09 (playbook repo, session-rem notes-channel plan): Replacement 4 rewrote the shared runner line from a zcode-only membership to zcode+codex and prescribed five codex-arm pins, but the zcode arm's degradation-note outcome had no witness at any layer; the r1 review panel's testing lens reverted the membership to codex-only on a scratch copy and the entire focused battery stayed green, proving a silent loss of the zcode degradation note would ship unnoticed; the fix added one runner-level witness for the zcode arm. Second witness, same run's r2 round: with both arms pinned, a hoisted shared-list mutation still left the battery green while a zcode note bled onto the codex coverage line; the property witness (both stores note-bearing, exact-line assertions, RED under the hoist) closed the class.
+
+**See also:** #638 (derive an exact site inventory by exhaustive sweep, not targeted greps), #654 (a batch of exact-string deletions re-validates each anchor).
 
 No instruction-file citation: corpus-side discoverability only.

@@ -691,7 +691,7 @@ def decision_problem(repo, plan_rel: str, decision: str):
     if not path.is_relative_to((Path(repo) / QUESTIONS_DIR).resolve()):
         return "question file %s is not under %s" % (decision, QUESTIONS_DIR)
     if not path.is_file():
-        path = (Path(repo) / ANSWERED_DIR / Path(decision).name).resolve()
+        path = (Path(repo) / answered_dir(repo) / Path(decision).name).resolve()
     if not path.is_file():
         return "question file %s does not exist" % decision
     data = parse_front_matter(_read(path)) or {"for": [], "answer": None}

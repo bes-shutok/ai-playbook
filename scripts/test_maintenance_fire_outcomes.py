@@ -97,6 +97,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import maintenance_fire_outcomes as mfo
+import scheduler_state_lock
+from scheduler_state_verify import SchedulerStateVerify
 
 # --- pinned UTC epochs (all fixtures use these; nothing reads the clock) ---
 FIRE_MS = 1793934000000          # 2026-11-06T03:00:00Z, the incident fire time
@@ -5900,6 +5902,117 @@ def test_marker_grammar_roundtrip_null_tokens():
     assert parsed["payload_path"] == "docs/tmp/pair.md"
     # a foreign note class never parses as a marker
     assert mfo.parse_retry_marker("unrelated note text") is None
+
+
+def _incomplete_entry():
+    """A dict-shaped children entry missing most required keys."""
+    return {"kind": "execute", "target": "docs/history/plans/plan-a.md",
+            "outcome": "pending"}
+
+
+def _expected_refusal_reason(entry):
+    """The classified refusal reason: the stable token followed by the
+    missing keys, computed against the required-key tuple's single home."""
+    missing = [key for key in SchedulerStateVerify.CHILDREN_REQUIRED_KEYS
+               if key not in entry]
+    return "children-shape-refused: " + ", ".join(missing)
+
+
+def test_children_composing_paths_call_boundary_validation(tmp_path):
+    # wiring: each of the three children-composing write paths calls
+    # validate_children_required_keys on exactly the entries its write
+    # introduces, inside the write-lock body (each write still lands
+    # while its introduced entry is complete)
+    complete = child_row(TARGET_B)
+    state_path = sched_state(tmp_path, name="wired-append.json")
+    # the spy delegates to the real boundary so each pin witnesses the
+    # full wiring, not just call-site presence
+    with mock.patch.object(
+        mfo, "validate_children_required_keys",
+        side_effect=scheduler_state_lock.validate_children_required_keys,
+    ) as spy:
+        result = mfo.append_child_row(state_path, complete)
+    assert result["status"] == "appended", result
+    spy.assert_called_once_with([complete])
+
+    state_path2 = sched_state(tmp_path, name="wired-permit.json")
+    with mock.patch.object(
+        mfo, "validate_children_required_keys",
+        side_effect=scheduler_state_lock.validate_children_required_keys,
+    ) as spy:
+        recorded = mfo.acquire_child_create_permit(
+            state_path2, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
+            FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert recorded["status"] == "recorded", recorded
+    introduced = spy.call_args[0][0]
+    assert len(introduced) == 1 and introduced[0]["target"] == TARGET_B
+    permit = mfo.parse_permit_note(introduced[0]["note"])
+    assert permit is not None and permit["phase"] == "before-create"
+
+    state_path3, _payload = parked_state(tmp_path, TARGET_A, "pair-wired.md")
+    with mock.patch.object(
+        mfo, "validate_children_required_keys",
+        side_effect=scheduler_state_lock.validate_children_required_keys,
+    ) as spy:
+        claimed = mfo.claim_parked_retry_discharge(
+            state_path3, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
+            target=TARGET_A, now_iso=NOW_ISO, payload_root=str(tmp_path))
+    assert claimed["status"] == "claimed", claimed
+    introduced = spy.call_args[0][0]
+    assert len(introduced) == 1
+    assert introduced[0]["target"] == "%s (in-session)" % TARGET_A
+
+
+def test_incomplete_introduced_entry_refused_with_classified_reason(tmp_path):
+    # classified refusal contract: a composing write whose introduced
+    # entry misses required keys returns the existing lock-failure status
+    # shape with a reason beginning the stable children-shape-refused
+    # token followed by the missing keys, instead of a crash
+    incomplete = _incomplete_entry()
+    state_path = sched_state(tmp_path)
+    refused = mfo.append_child_row(state_path, incomplete)
+    assert refused["status"] == mfo.UNKNOWN, refused
+    assert refused["reason"] == _expected_refusal_reason(incomplete)
+    assert json.loads(state_path.read_text(encoding="utf-8"))["children"] == []
+    # through the permit path the composition point is injected incomplete:
+    # the boundary check sits after composition, before the replace
+    state_path2 = sched_state(tmp_path, name="refused-permit.json")
+    before2 = state_path2.read_bytes()
+    with mock.patch.object(mfo, "_new_permit_child_entry",
+                           return_value=dict(incomplete)):
+        refused2 = mfo.acquire_child_create_permit(
+            state_path2, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
+            FIRE_ISO, "ordinary", now_iso=NOW_ISO)
+    assert refused2["status"] == mfo.UNKNOWN, refused2
+    assert refused2["reason"] == _expected_refusal_reason(incomplete)
+    assert state_path2.read_bytes() == before2
+
+
+def test_carried_incomplete_entry_never_gates_a_composing_write(tmp_path):
+    # writer-level carried-entry passthrough: a pre-existing incomplete
+    # entry carried unchanged in the replacement never gates the write;
+    # only the entries the write introduces are examined
+    carried = _incomplete_entry()
+    state_path = sched_state(tmp_path, children=[carried])
+    result = mfo.append_child_row(state_path, child_row(TARGET_B))
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 2
+    assert state["children"][0] == carried
+
+
+def test_writer_refusal_keeps_state_bytes_identical(tmp_path):
+    # writer refusal witness: the refused write never reaches the atomic
+    # replace, so the state file stays byte-identical, and the script
+    # surfaces the classified refusal status with the missing-key reason
+    incomplete = _incomplete_entry()
+    state_path = sched_state(tmp_path, notes=[{"at": NOW_ISO,
+                                               "note": "prior note"}])
+    before = state_path.read_bytes()
+    refused = mfo.append_child_row(state_path, incomplete)
+    assert refused["status"] == mfo.UNKNOWN, refused
+    assert refused["reason"] == _expected_refusal_reason(incomplete)
+    assert state_path.read_bytes() == before
 
 
 def test_carrier_exit_note_grammar_roundtrip():

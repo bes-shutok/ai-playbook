@@ -10,7 +10,7 @@ Cause evidence: agents/skills/systematic-debugging/SKILL.md:80, 6f228dec0, docs/
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-08-plan-review-debugging-reuse-telemetry-path-r*.md (the highest rN is authoritative, including any residual-findings list)
 Execution budget: 0.25h total, largest task 0.25h
-Executed: no
+Executed: yes (8ef609e5334f8304ee5a7c026d806df846ec76cc)
 
 ## Terms
 
@@ -210,8 +210,12 @@ WITH:            Trace the active dependency and provider to the output and coll
                  Name the grounds that justify a separate route: compatibility, data handling, or isolation
 ```
 
-- [ ] Apply the three replacements exactly as the fenced block prescribes, and touch nothing else in the file. Each WITH line takes the leading indentation of the lines it replaces. The fenced labels pad to a shared column; the text after the indentation is the line content. `[class: IMPLEMENTATION_REQUIRED]`
-- [ ] Wording check, reuse case: a reader with a working application logger reads the step as permitting the bridge before any separate route is created. `[class: REPOSITORY_TEST]`
-- [ ] Wording check, isolation case: a reader whose events carry sensitive content reads the step as justifying the separate route through the named grounds. `[class: REPOSITORY_TEST]`
-- [ ] Run -> expect RED before the edit: validation command 1 fails on the stale framing. Expect GREEN after: every gate exits 0 with net zero lines. `[class: REPOSITORY_TEST]`
-- [ ] Commit: `docs: make Phase 1 step 4 compare telemetry routes before adding instrumentation` `[class: IMPLEMENTATION_REQUIRED]`
+- [x] Apply the three replacements exactly as the fenced block prescribes, and touch nothing else in the file. Each WITH line takes the leading indentation of the lines it replaces. The fenced labels pad to a shared column; the text after the indentation is the line content. `[class: IMPLEMENTATION_REQUIRED]`
+- [x] Wording check, reuse case: a reader with a working application logger reads the step as permitting the bridge before any separate route is created. `[class: REPOSITORY_TEST]`
+- [x] Wording check, isolation case: a reader whose events carry sensitive content reads the step as justifying the separate route through the named grounds. `[class: REPOSITORY_TEST]`
+- [x] Run -> expect RED before the edit: validation command 1 fails on the stale framing. Expect GREEN after: every gate exits 0 with net zero lines. `[class: REPOSITORY_TEST]`
+- [x] Commit: `docs: make Phase 1 step 4 compare telemetry routes before adding instrumentation` `[class: IMPLEMENTATION_REQUIRED]`
+
+## Disposition
+
+Executed 2026-12-09 by sess_3df84a60-8404-47c1-960a-cd57afbb502a (in-session Unit 5, worktrees placement, branch exec/debugging-reuse-telemetry-path-t1 off ed7b5c553). Task 1 landed 8ef609e5334f8304ee5a7c026d806df846ec76cc: the three fenced replacements applied exactly (numstat 9/9 net zero, frozen surfaces byte-identical, all validation gates green; the gate-6 lean-check ran binding post-commit over ed7b5c553..8ef609e53). Step 1.2b: 1 round, verdict backlogged-candidates, backlog none; F1 (gate-6 pre-commit vacuity) discharged by the binding post-commit re-run; F2 (coined terms undefined on the skill surface) adjudicated RELATED per backlog admission precedence, dropped as not important now, recorded in the review records only. Phase 3 r1: focused docs-only panel (contract-docs + correctness-completeness), 0 blocking, 1 Low related-dropped (the F2 subject), verdict ready; record 2026-12-08-debugging-reuse-telemetry-path-code-review-r1.md, exec note 2026-12-08-plan-review-debugging-reuse-telemetry-path-exec-r1.md. Learn: lesson #648 captured at the task boundary; corpus commit bc120a432 at the r1 review-iteration boundary. The run paused at the Phase 3 r1 worker-completion point on operator order and resumed 09:00 by automation-f23c93ec-3755-41a7-918a-c6d14e450421.

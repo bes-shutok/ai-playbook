@@ -37,6 +37,7 @@ import math
 import os
 import stat
 import time
+from collections.abc import Iterable
 from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,48 @@ from types import TracebackType
 
 DEFAULT_LOCK_TIMEOUT_SECONDS = 2.0
 LOCK_FILENAME = "scheduler-state.lock"
+
+
+class StateWriteValidationError(ValueError):
+    """Raised when a write-introduced children entry misses required keys.
+
+    The refusal happens before the caller's atomic replace, so the state
+    file bytes stay unchanged; the reason names the write-introduced
+    entry's index and every missing key so the writer can record that
+    reason as its park reason.
+    """
+
+    def __init__(self, entry_index: int, missing_keys: Iterable[str]):
+        self.entry_index = entry_index
+        self.missing_keys = list(missing_keys)
+        super().__init__(
+            "write-introduced children entry at index {} missing required keys: {}".format(
+                entry_index, ", ".join(self.missing_keys)
+            )
+        )
+
+
+def validate_children_required_keys(introduced_entries: Iterable[object]) -> None:
+    """Refuse a write whose introduced children entries miss required keys.
+
+    Examines only the entries the caller passes as write-introduced;
+    baseline-carried entries in the replacement are never gating input
+    (the baseline-adjudication rule, state-file.md). Dict-shaped entries
+    must carry every key in CHILDREN_REQUIRED_KEYS; additive members and
+    non-dict entries are tolerated.
+    """
+    # lazy import: module load stays decoupled from verifier health; only
+    # children-composing writers pay the verifier dependency.
+    from scheduler_state_verify import SchedulerStateVerify
+
+    for index, entry in enumerate(introduced_entries):
+        if not isinstance(entry, dict):
+            continue
+        missing = [
+            key for key in SchedulerStateVerify.CHILDREN_REQUIRED_KEYS if key not in entry
+        ]
+        if missing:
+            raise StateWriteValidationError(index, missing)
 
 
 class StateWriteLockTimeout(TimeoutError):

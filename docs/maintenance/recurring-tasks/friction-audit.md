@@ -52,6 +52,8 @@ Dedupe-and-fold: evidence on existing items becomes a dated evidence line, new i
 
 Hard caps: at most 2 sub-agents and a total token budget recorded in the audit state; idle/off-peak preferred.
 
+The consult's overdue default runs this task in-session by default when it is overdue by more than one cadence step and its entry note records idle-leg refusal evidence; the default is consult-wide for audit-kind tasks, and idle/off-peak stays preferred whenever available.
+
 ## State advance
 
 State advance: stamp `next_due` at completion plus the task's `cadence_days` through the record's existing atomic-replace rules (temp file plus atomic replace), set `last_run_at` and a one-line `last_result`, and reset `consecutive_failures` to 0. On failure the body writes `last_result` and increments `consecutive_failures` while the consult owns the one-day `next_due` failure advance.

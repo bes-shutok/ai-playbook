@@ -1,6 +1,8 @@
 ---
 asked: 2026-12-08
-for: []
+for:
+  - docs/history/backlog/2026-12-07-children-writer-shape-drift-recurred-post-remedy.md
+  - docs/history/plans/2026-12-09-children-writer-shape-drift-recurred-post-remedy.md
 answer: "1"
 ---
 

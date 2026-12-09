@@ -39,6 +39,41 @@ outcome() { echo "OUTCOME: $1"; }
 usage_error() { echo "land_squash: $*" >&2; outcome tool_error; exit 3; }
 stop() { echo "land_squash: stopped: $*; branch '$BRANCH' is kept for the operator"; outcome fail; exit 1; }
 
+# Names the holder of an off-base primary: branch, tip, and how long ago the
+# newest primary HEAD reflog checkout entry arrived at it (timed by that
+# entry's own arrival timestamp, never by the tip commit's committer date).
+# Each slot falls back to its unknown form; an unknown holder branch also
+# yields an unknown age, because there is no holder to match.
+holder_facts() {
+  local branch tip age_epoch selector subject age age_min sel_re
+  branch="$(git -C "$PRIMARY" symbolic-ref -q HEAD 2>/dev/null | sed 's|^refs/heads/||')"
+  [[ -n "$branch" ]] || branch="branch unknown"
+  tip="$(git -C "$PRIMARY" rev-parse --short HEAD 2>/dev/null)"
+  [[ -n "$tip" ]] || tip="tip unknown"
+  age="age unknown"
+  age_epoch=""
+  sel_re='^HEAD@\{([0-9]+)\}$'
+  if [[ "$branch" != "branch unknown" ]]; then
+    while IFS=$'\t' read -r selector subject; do
+      [[ -n "$selector" ]] || continue
+      case "$subject" in
+        "checkout: moving from "*" to $branch")
+          if [[ "$selector" =~ $sel_re ]]; then
+            age_epoch="${BASH_REMATCH[1]}"
+            break
+          fi ;;
+      esac
+    done < <(git -C "$PRIMARY" reflog --format='%gd%x09%gs' HEAD --date=unix 2>/dev/null)
+    if [[ -n "$age_epoch" ]]; then
+      age_min=$(( $(date +%s) - age_epoch ))
+      age_min=$(( age_min / 60 ))
+      [[ "$age_min" -lt 0 ]] && age_min=0
+      age="off base for ${age_min}m"
+    fi
+  fi
+  HOLDER_FACTS="(holder $branch at $tip, $age)"
+}
+
 [[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack]"
 shift
 BRANCH="${1:-}"; [[ -n "$BRANCH" ]] || usage_error "missing task branch"
@@ -100,7 +135,8 @@ merge_locked() {
   LOCK_ENV="$out"
   local rc=0
   if [[ "$(git -C "$PRIMARY" symbolic-ref -q HEAD)" != "refs/heads/$BASE" ]]; then
-    release_lock; stop "primary checkout is not on $BASE"
+    holder_facts
+    release_lock; stop "primary checkout is not on $BASE ${HOLDER_FACTS}"
   fi
   if ! git -C "$PRIMARY" merge --ff-only -q "$BRANCH" >/dev/null 2>&1; then
     rc=1

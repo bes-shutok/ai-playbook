@@ -6,6 +6,8 @@ Every other run that writes tracked files (investigate entries, backlog capture,
 
 This file is the choice-neutral resolver. It carries no placement-specific procedure: after resolving, load ONLY the one placement module the dispatch table below names.
 
+Under the worktrees resolution, a run never moves the primary checkout off the base branch and never commits in it; the only sanctioned primary mutation is a scripts/land_squash.sh landing, and a run that moved the primary off the base branch for a sanctioned reason returns it to the base branch before exit. Under the primary resolution, the placement root's own closeout contract governs.
+
 ## Terms
 
 - **Primary checkout**: the repository root checkout; under the worktrees resolution it sits on the base branch between runs, and under the primary resolution it stays on the ended run's task branch between runs, until the next claim checks out that run's own new branch.

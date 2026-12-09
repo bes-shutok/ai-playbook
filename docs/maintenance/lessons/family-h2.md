@@ -249,3 +249,11 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-07 (playbook repo, the 2026-12-07 release): a backlog row citing a personal email address passed the default scan in the landing worktree, then failed the release gate on the same file and line; the release aborted before publish, the row was reworded to a role description, and the release re-ran from the draft step with the gate passing.
 
 **See also:** #488 (the same gate's intermediate-tree scan arm), #489 (release-machinery sibling: range-scoped filter-repo).
+## 648. A Diff-Range Gate Passes Vacuously Until the Change It Measures Is Committed
+**Principle:** Family H (verify the real thing, not the abstraction: a range gate proves the change only when the range contains it).
+
+**Rule:** a gate that measures a committed diff range passes vacuously while `head == base`, because the range it measures is empty. Any `git diff <base> <head>` consumer leans on this shape, lean-check included. Record such a gate's evidence only after the change lands in a commit, or pin the expected range content beside the run. A pre-commit pass proves the tool ran, never that the change is lean. Pair it with a working-tree gate (numstat, file status) for the pre-commit leg, and re-run the range gate post-commit as the binding leg.
+
+**Why:** witnessed 2026-12-09 (playbook repo, exec run of the debugging-reuse-telemetry-path plan). The plan's gate 6 ran lean-check over `base..head` while the task commit did not exist yet. Base equaled head, the measured range was empty, and the gate returned pass regardless of the working-tree change. The task's intermediate review caught the vacuity. The remediation was a post-commit re-run, which then measured the real commit diff and passed for the right reason.
+
+**See also:** Lesson 508 (vacuous window fixtures); the family-unclassified empty-class arm (a tool reports normally while the cited class sits outside its view).

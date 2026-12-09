@@ -1099,3 +1099,62 @@ def test_writer_null_key_closes_prune_by_at_and_verify(tmp_path):
     proc = run_verifier(state_path, tmp_path)
     assert proc.returncode == 0, combined(proc)
     assert final_outcome(proc) == "OUTCOME: pass"
+
+
+# --------------------------------------------------------------------------- #
+# Ceiling-boundary turn-note class (the indefinite-operation dispatch
+# continuation plan Task 1; scripts/scheduler_state_verify.py constants).
+# --------------------------------------------------------------------------- #
+def test_ceiling_boundary_turn_note_without_disposition_fails(tmp_path):
+    """[class: REPOSITORY_TEST] A turn_note carrying the ceiling-boundary
+    marker and naming neither a verified handoff nor an operator-park
+    record is a finding: the boundary walk ran unverified."""
+    state_path = write_fixture(
+        tmp_path,
+        extra={"turn_note": "ceiling-boundary turn served compactly; both lanes noop"},
+    )
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 1
+    assert "ceiling-boundary turn note names neither" in proc.stdout
+    assert "OUTCOME: fail" in proc.stdout
+
+
+def test_ceiling_boundary_turn_note_with_verified_handoff_passes(tmp_path):
+    """[class: REPOSITORY_TEST] A compliant ceiling-boundary turn note
+    naming a verified handoff (the rebind-handoff token) is no finding."""
+    state_path = write_fixture(
+        tmp_path,
+        extra={"turn_note": "ceiling-boundary boundary; verified handoff "
+                            "rebind-handoff|from=old|to=new|at=2026-12-09T12:00:00Z"},
+    )
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 0
+    assert "OUTCOME: pass" in proc.stdout
+
+
+def test_ceiling_boundary_turn_note_with_operator_park_passes(tmp_path):
+    """[class: REPOSITORY_TEST] A compliant ceiling-boundary turn note
+    naming the operator-park route is no finding."""
+    state_path = write_fixture(
+        tmp_path,
+        extra={"turn_note": "ceiling-boundary boundary; loop-exit:operator-park "
+                            "pending_rearm park stands"},
+    )
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 0
+    assert "OUTCOME: pass" in proc.stdout
+
+
+def test_liveness_telemetry_note_never_enters_ceiling_boundary_class(tmp_path):
+    """[class: REPOSITORY_TEST] The survey's carrier-liveness telemetry
+    notes carry the compact-served marker and are a different arm's
+    records: a state whose turn_note carries no ceiling-boundary marker
+    stays clean no matter what the notes[] telemetry says."""
+    state_path = write_fixture(
+        tmp_path,
+        notes=[{"at": iso_z(datetime.now(timezone.utc)),
+                "note": "carrier-liveness|status=compact-served-ceiling-boundary|fire=1104z"}],
+    )
+    proc = run_verifier(state_path, tmp_path)
+    assert proc.returncode == 0
+    assert "OUTCOME: pass" in proc.stdout

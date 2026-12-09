@@ -15,7 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scheduler_state_lock as lock_module  # noqa: E402
 from scheduler_state_lock import (  # noqa: E402
     StateWriteLockTimeout,
+    StateWriteValidationError,
     scheduler_state_write_lock,
+    validate_children_required_keys,
 )
 
 
@@ -330,3 +332,144 @@ def test_with_block_regression_holds_releases_and_yields_lock_path(tmp_path):
     metadata = json.loads(lock_path.read_text(encoding="utf-8"))
     assert metadata["status"] == "released"
     assert metadata["operation"] == "wrapper-regression"
+
+
+# ---------------------------------------------------------------------------
+# Task 1 pins: boundary validation of write-introduced children entries.
+# The lock module refuses a write whose write-introduced children entries
+# miss required keys; baseline-carried entries are never gating input.
+# ---------------------------------------------------------------------------
+
+
+def _complete_entry(**overrides):
+    """A children entry carrying all required keys plus additive members."""
+    entry = {
+        "automation_id": "automation-test",
+        "kind": "execute",
+        "target": "docs/history/plans/example.md",
+        "created_at": "2026-12-09T08:00:00Z",
+        "requested_at": "2026-12-09T08:00:00Z",
+        "fire_at": "2026-12-09T09:00:00Z",
+        "quota_status": "continue",
+        "outcome": "pending",
+        "outcome_checked_at": None,
+        "progress_mark": None,
+        "resume_count": 0,
+        "outcome_reason": None,
+        "dispatch_plan_sha": "0" * 64,
+        "quota_signal": "primary:ok",
+        "worktree": "/tmp/example-worktree",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def test_validate_children_required_keys_complete_write_passthrough():
+    introduced = [
+        _complete_entry(runtime_id="zcode", session_id="sess-x", note="carry"),
+        _complete_entry(automation_id="automation-test-2"),
+    ]
+    assert validate_children_required_keys(introduced) is None
+
+
+def test_validate_children_required_keys_refusal_keeps_state_bytes_identical(
+    tmp_path,
+):
+    state_path = tmp_path / "scheduler-state.json"
+    state_path.write_text('{"children": []}\n', encoding="utf-8")
+    before_bytes = state_path.read_bytes()
+    incomplete = _complete_entry()
+    del incomplete["requested_at"]
+    del incomplete["quota_status"]
+    del incomplete["resume_count"]
+
+    with pytest.raises(StateWriteValidationError):
+        with scheduler_state_write_lock(state_path, operation="boundary-refusal"):
+            introduced = [incomplete]
+            # The validation call raises before the caller's atomic replace,
+            # so the with-block body never reaches its write.
+            validate_children_required_keys(introduced)
+            pytest.fail("incomplete write-introduced entry was accepted")
+
+    assert state_path.read_bytes() == before_bytes
+
+
+def test_validate_children_required_keys_carried_entry_never_gates(tmp_path):
+    state_path = tmp_path / "scheduler-state.json"
+    carried = _complete_entry()
+    del carried["requested_at"]
+    del carried["quota_status"]
+    del carried["resume_count"]
+    state_path.write_text(
+        json.dumps({"children": [carried]}) + "\n", encoding="utf-8"
+    )
+    introduced = [_complete_entry(automation_id="automation-test-2")]
+
+    with scheduler_state_write_lock(state_path, operation="carried-entry-witness"):
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        # Only the write-introduced entries are passed; the carried entry
+        # (baseline drift) is never gating input.
+        validate_children_required_keys(introduced)
+        state["children"] = state["children"] + introduced
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, state_path)
+
+    landed = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(landed["children"]) == 2
+    assert "requested_at" not in landed["children"][0]
+    assert landed["children"][1]["automation_id"] == "automation-test-2"
+
+
+def test_park_write_after_refusal_lands_normally(tmp_path):
+    state_path = tmp_path / "scheduler-state.json"
+    state_path.write_text('{"children": []}\n', encoding="utf-8")
+    incomplete = _complete_entry()
+    del incomplete["fire_at"]
+
+    with pytest.raises(StateWriteValidationError):
+        with scheduler_state_write_lock(state_path, operation="refused-then-park"):
+            validate_children_required_keys([incomplete])
+
+    # The writer's park write introduces no children entry and lands normally.
+    with scheduler_state_write_lock(state_path, operation="park-write"):
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        state["pending_dispatch"] = {
+            "kind": "execute",
+            "reason": "children-shape-refused",
+        }
+        tmp = state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, state_path)
+
+    landed = json.loads(state_path.read_text(encoding="utf-8"))
+    assert landed["pending_dispatch"]["reason"] == "children-shape-refused"
+    assert landed["children"] == []
+
+
+def test_validation_error_names_entry_index_and_every_missing_key():
+    first = _complete_entry()
+    second = _complete_entry(automation_id="automation-test-2")
+    del second["requested_at"]
+    del second["quota_status"]
+    del second["resume_count"]
+
+    with pytest.raises(StateWriteValidationError) as excinfo:
+        validate_children_required_keys([first, second])
+
+    message = str(excinfo.value)
+    assert "index 1" in message
+    for key in ("requested_at", "quota_status", "resume_count"):
+        assert key in message
+
+
+def test_extra_members_and_non_dict_entries_are_tolerated():
+    extra = _complete_entry(
+        runtime_id="zcode", session_id="sess-x", note="n", custom_field=7
+    )
+    assert validate_children_required_keys([extra]) is None
+    # Only dict-shaped entries missing required keys refuse; non-dict
+    # introduced entries stay tolerated (the report-only verifier owns them).
+    assert validate_children_required_keys(
+        ["legacy-string-entry", None, 42]
+    ) is None

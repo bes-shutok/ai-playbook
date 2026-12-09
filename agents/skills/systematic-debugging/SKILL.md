@@ -77,17 +77,17 @@ You MUST complete each phase before proceeding to the next.
 
    **WHEN system has multiple components (CI → build → signing, API → service → database):**
 
-   **BEFORE proposing fixes, add diagnostic instrumentation:**
+   **BEFORE proposing fixes, trace the active route, then compare repair routes:**
    ```
    For EACH component boundary:
-     - Log what data enters component
-     - Log what data exits component
-     - Verify environment/config propagation
-     - Check state at each layer
+     - Log what data enters and exits component
+     - Verify environment/config propagation and check state at each layer
 
-   Run once to gather evidence showing WHERE it breaks
-   THEN analyze evidence to identify failing component
-   THEN investigate that specific component
+   Trace the active dependency and provider to the output and collection points
+   Run one end-to-end event that already reaches collection; local output is not collected output
+   Compare an existing route with a separate route before recommending a repair
+   Use a bridge only when its direction and dependencies work with the active provider, and keep existing filtering and data controls
+   Name the grounds that justify a separate route: compatibility, data handling, or isolation
    ```
 
    **Example (multi-layer system):**

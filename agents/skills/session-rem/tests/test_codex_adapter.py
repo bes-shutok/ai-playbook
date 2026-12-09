@@ -930,6 +930,118 @@ class FailOpenTests(CodexFixtureCase):
         self.assertEqual(outcome.line(), "codex: 1 sessions skipped on unrecognized shape")
 
 
+class CoverageNoteTests(CodexFixtureCase):
+    """Notes ride the coverage line: the codex shape-skip note and the zcode degradation note."""
+
+    def test_shape_skip_note_names_rollout_and_field(self):
+        RolloutBuilder("sess-good").user_message(iso(INSIDE), "good fixture ask").write(self, "good")
+        # A valid session_meta, then a line that is not JSON.
+        RolloutBuilder("sess-badline").user_message(iso(INSIDE), "doomed fixture ask"
+                                                    ).raw_line("this is not json at all").write(self, "badline")
+        notes: list = []
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END, notes)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("rollout-badline.jsonl", notes[0])
+        self.assertIn("rollout line is not JSON", notes[0])
+        line = outcome.line()
+        self.assertIn(notes[0], line)
+        # the note rides after the count phrase, never before it
+        self.assertGreater(line.index(notes[0]),
+                           line.index("1 sessions skipped on unrecognized shape"))
+        self.assertEqual(outcome.skipped, 1)
+
+    def test_notes_channel_empty_on_clean_store(self):
+        RolloutBuilder("sess-alpha").user_message(iso(INSIDE), "first fixture ask").write(self, "alpha")
+        RolloutBuilder("sess-beta").user_message(iso(INSIDE), "second fixture ask").write(self, "beta")
+        notes: list = []
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END, notes)
+        self.assertEqual(notes, [])
+        self.assertIn("2 sessions listed", outcome.line())
+        self.assertNotIn("not JSON", outcome.line())
+        self.assertNotIn("skipped on unrecognized shape", outcome.line())
+
+    def test_notes_none_default_keeps_line_bare(self):
+        RolloutBuilder("sess-good").user_message(iso(INSIDE), "good fixture ask").write(self, "good")
+        # The same shape-broken fixture as the note test above.
+        RolloutBuilder("sess-badline").user_message(iso(INSIDE), "doomed fixture ask"
+                                                    ).raw_line("this is not json at all").write(self, "badline")
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
+        self.assertEqual(
+            outcome.line(),
+            "codex: 1 sessions listed, 1 sessions skipped on unrecognized shape",
+        )
+
+    def test_runner_digest_line_carries_the_note(self):
+        RolloutBuilder("sess-good").user_message(iso(INSIDE), "good fixture ask").write(self, "good")
+        # The same shape-broken fixture as the note test above.
+        RolloutBuilder("sess-badline").user_message(iso(INSIDE), "doomed fixture ask"
+                                                    ).raw_line("this is not json at all").write(self, "badline")
+        rc, _, _ = run_main(self.digest_argv())
+        self.assertEqual(rc, 0)
+        self.assertIn("rollout line is not JSON in rollout-badline.jsonl", self.digest_text())
+        coverage = json.loads((self.tmp / "out" / "session-rem" / "2026-11-25T180000Z"
+                               / "coverage.json").read_text(encoding="utf-8"))
+        codex_entry = next(entry for entry in coverage if entry["agent"] == "codex")
+        self.assertIn("rollout line is not JSON in rollout-badline.jsonl", codex_entry["line"])
+
+    def test_multi_skip_notes_one_per_session_in_scan_order(self):
+        # Store scan order sorts the rollout paths: badfirst sorts before
+        # badline, so its note lands first.
+        RolloutBuilder("sess-badline").user_message(iso(INSIDE), "doomed fixture ask"
+                                                    ).raw_line("this is not json at all").write(self, "badline")
+        RolloutBuilder("sess-badfirst", with_meta=False,
+                       ).user_message(iso(INSIDE), "also doomed fixture ask").write(self, "badfirst")
+        notes: list = []
+        outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END, notes)
+        self.assertEqual(len(notes), 2)
+        self.assertIn("rollout-badfirst.jsonl", notes[0])
+        self.assertIn("first record is not session_meta", notes[0])
+        self.assertIn("rollout-badline.jsonl", notes[1])
+        self.assertIn("rollout line is not JSON", notes[1])
+        self.assertIn(notes[0], outcome.line())
+        self.assertIn(notes[1], outcome.line())
+        self.assertEqual(outcome.skipped, 2)
+
+    def test_runner_keeps_zcode_degradation_note_on_the_line(self):
+        zcode_db = self.tmp / "zc-degraded.sqlite"
+        write_zcode_session(zcode_db, "zc-degraded")
+        conn = sqlite3.connect(zcode_db)
+        conn.execute("DROP TABLE tool_usage")  # a legacy store without the table
+        conn.commit()
+        conn.close()
+        rc, _, _ = run_main(self.digest_argv(zcode_db=zcode_db))
+        self.assertEqual(rc, 0)
+        self.assertIn("tool_usage unavailable", self.digest_text())
+        self.assertIn("failure evidence degraded", self.digest_text())
+
+    def test_notes_stay_on_their_own_store_lines(self):
+        # Both notes-armed stores produce notes in one runner run: each note
+        # renders only on its own store's coverage line, so the per-store
+        # freshness of the notes list in the runner loop is load-bearing; a
+        # list shared across stores lands the zcode note on the codex line.
+        zcode_db = self.tmp / "zc-degraded.sqlite"
+        write_zcode_session(zcode_db, "zc-degraded")
+        conn = sqlite3.connect(zcode_db)
+        conn.execute("DROP TABLE tool_usage")  # a legacy store without the table
+        conn.commit()
+        conn.close()
+        RolloutBuilder("sess-good").user_message(iso(INSIDE), "good ask").write(self, "good")
+        RolloutBuilder("sess-bad").user_message(iso(INSIDE), "doomed ask"
+                                                ).raw_line("this is not json at all").write(self, "bad")
+        rc, _, _ = run_main(self.digest_argv(zcode_db=zcode_db))
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            coverage_lines(self.digest_text()),
+            [
+                "zcode: 1 sessions listed, tool_usage unavailable (no such table: tool_usage);"
+                " failure evidence degraded",
+                "codex: 1 sessions listed, 1 sessions skipped on unrecognized shape,"
+                " rollout line is not JSON in rollout-bad.jsonl",
+                f"claude-code: store missing at {self.tmp / 'claude-missing'}",
+            ],
+        )
+
+
 class BoundedRetentionWitnessTests(CodexFixtureCase):
     """Tracemalloc peak witnesses for the bounded codex reader.
 

@@ -1,5 +1,7 @@
 """Behavior tests for land_squash.sh: squash, rebase, test, ff-only merge under the lock."""
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -164,6 +166,47 @@ def case_primary_on_wrong_branch_stops(repo):
     assert git(repo.root, "rev-parse", "main") == before
     assert git(repo.root, "symbolic-ref", "HEAD") == "refs/heads/other"
     assert git(repo.root, "rev-parse", "--verify", "g")
+
+
+def case_off_base_stop_names_holder_facts(repo):
+    repo.branch("g2", {"g2.txt": "g2"})
+    # The holder strands at the task branch's tip, not main's, so the asserted
+    # tip cannot pass under a bug that renders the base tip instead.
+    git(repo.root, "checkout", "-q", "-b", "other", "g2")
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("g2")
+    assert rc == 1 and "not on main" in out, out
+    assert f"(holder other at {git(repo.root, 'rev-parse', '--short', 'other')}, " in out, out
+    assert re.search(r"off base for \d+m\)", out), out
+    assert "branch 'g2' is kept" in out, out
+    assert git(repo.root, "rev-parse", "main") == before
+    assert git(repo.root, "symbolic-ref", "HEAD") == "refs/heads/other"
+    assert git(repo.root, "rev-parse", "--verify", "g2")
+
+
+def case_off_base_stop_reports_detached_holder_as_unknown(repo):
+    repo.branch("j", {"j.txt": "j"})
+    git(repo.root, "checkout", "-q", "--detach")
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("j")
+    assert rc == 1 and "not on main" in out, out
+    assert f"(holder branch unknown at {git(repo.root, 'rev-parse', '--short', 'HEAD')}, age unknown)" in out, out
+    assert "branch 'j' is kept" in out, out
+    assert git(repo.root, "rev-parse", "main") == before
+    assert git(repo.root, "rev-parse", "--verify", "j")
+
+
+def case_off_base_stop_reports_age_unknown_without_reflog(repo):
+    repo.branch("k", {"k.txt": "k"})
+    git(repo.root, "checkout", "-q", "-b", "bare2")
+    shutil.rmtree(Path(repo.root) / ".git" / "logs")
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("k")
+    assert rc == 1 and "not on main" in out, out
+    assert f"(holder bare2 at {git(repo.root, 'rev-parse', '--short', 'HEAD')}, age unknown)" in out, out
+    assert "branch 'k' is kept" in out, out
+    assert git(repo.root, "rev-parse", "main") == before
+    assert git(repo.root, "rev-parse", "--verify", "k")
 
 
 def case_branch_equal_to_base_is_a_usage_error(repo):

@@ -2072,3 +2072,17 @@ No sibling See-also: the constraint is module-local to the lane's shared state. 
 **Why:** witnessed 2026-12-07 (playbook repo, the lessons-index guard authoring run): the plan claimed "exactly" four bare-invocation sites from greps seeded by the origin row's named forms; the r1 review panel's full interpreter-start enumeration found three sibling bare invocations inside the same two must-fix files (a sharded-corpus dup-check alternative and both migrate procedure commands), falsifying the plan's correctness criterion, Outcome sentence, and inventory bullet while every Done-when grep still passed; the fold widened the plan from four to seven sites and extended the battery from four pins and two needles to seven pins and five needles.
 
 **See also:** #571 (the same verify-the-live-surface principle applied to the Triggers header's count source), #7 (re-derive the edit inventory from live bytes at execution start; this is the authoring-side species).
+
+## 655. A Digest Cross-Check Reproduces the Recorded Derivation, Not an Adjacent Hash
+
+**Principle:** Family H (verify the real thing, not the abstraction: the comparison object of a precision-critical digest check is the byte object the recorded digest was derived from, not the producing tool's stdout).
+
+**Trigger:** re-verifying a recorded content digest before a precision-critical step (commit, landing, lock, archive) when the record was produced by a tool that also prints its own content hash in its output (span tools, seal printers, receipt or digest reporters).
+
+**Rule:** reproduce the recorded derivation pipeline when re-deriving a digest. When the producing tool prints its own content hash in its output, compare against that printed hash; never pipe the tool's stdout through a hash command and compare the result. Wrapper text (status lines, verdict lines, headers) makes the two figures incomparable and turns a true match into a false mismatch. On a mismatch, re-run the recorded pipeline and read the record's own digest source line before declaring drift.
+
+**Why:** witnessed 2026-12-09 (playbook repo, execute-plan Step 1.3 span-digest equality): the launch record held the task-span sha that the span tool prints inside its own output; the boundary re-check piped the tool's spans-only stdout through a hash command, got a different figure, and read it as worktree drift; re-reading the tool's printed task-span line resolved the mismatch as a wrong-object comparison over an unchanged span. The repo rule to re-derive every digest from disk was followed and still produced the false alarm: re-derivation must reproduce the recorded derivation, not merely run some hash over nearby bytes.
+
+**See also:** #652 (a declared literal verification scans the complete drafted set), #423 (a fold verifies each imported finding premise against the source).
+
+No instruction-file citation: corpus-side discoverability only.

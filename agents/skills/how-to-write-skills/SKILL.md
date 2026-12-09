@@ -519,9 +519,13 @@ Expected: Reference files are loaded and used
 
 ### 5. Finish with Review
 
-Before committing a skill package, select reviewers with the [review panel policy](../review-agents/review-panel-selection.md). Give them the exact Git diff, including staged and unstaged changes and new package files. Resolve blocking findings and have the panel review the resulting changes. Keep the final review record in the resolved review directory. Stage reviewed edits and new files by path and repeat affected checks. Immediately before committing, compare the staged skill diff with the final reviewed diff.
+Before committing a skill package, select reviewers with the [review panel policy](../review-agents/review-panel-selection.md). Give them the exact Git diff, including staged and unstaged changes and new package files. Resolve blocking findings and return the revised diff to the affected panel lenses; record the final verdict only after those lenses have checked the revised bytes. Keep the final review record in the resolved review directory, and identify the exact reviewed diff in the record with its `Source digest` line. Stage reviewed edits and new files by path and repeat affected checks. Immediately before committing, compare the staged skill diff with the reviewed diff the final record's `Source digest` identifies.
 
-Before landing on the base branch, check that the final Git tree for the reviewed packages still matches the reviewed files, including additions and deletions. Run this check after any squash or rebase. If the check fails, review the new changes before landing.
+Before landing on the base branch, check that the final Git tree for the reviewed packages still matches the reviewed files, including additions and deletions. Run this check after any squash or rebase; rebasing onto a moved base alone does not make the reviewed content changed. This comparison is parent verification of byte identity, never panel approval; approval comes only from the lenses' verdict on the exact reviewed bytes. At closeout, apply the path that matches:
+
+- The staged diff matches the record's `Source digest` (nothing was edited after review): the recorded verdict carries.
+- The diff changed after review (a folded suggestion edit), or the landing tree check finds changed files: the revised diff returns to the affected lenses before the verdict carries.
+- A lens check cannot be completed (a lens worker died): the closeout reports exactly which changes remain unreviewed, and the verdict does not carry for them.
 
 ## Directory Organization
 

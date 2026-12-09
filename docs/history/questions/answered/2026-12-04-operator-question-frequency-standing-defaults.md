@@ -5,6 +5,16 @@ for:
   - docs/history/plans/2026-12-05-typed-resume-order-skips-parked-resume-rederivation.md
   - docs/history/plans/completed/2026-12-07-review-panel-misses-design-config-readability.md
   - docs/history/plans/2026-12-09-primary-checkout-strand-remedies.md
+  - docs/history/backlog/2026-12-06-idle-quota-exhaustion-stalls-audit-dispatch-leg.md
+  - docs/history/plans/2026-12-09-idle-quota-exhaustion-stalls-audit-dispatch-leg.md
+  - docs/history/backlog/2026-12-04-stuck-worktree-census-gaps.md
+  - docs/history/plans/2026-12-09-stuck-worktree-census-gaps.md
+  - docs/history/backlog/2026-12-06-entry-selection-ignores-runtime-affinity.md
+  - docs/history/plans/2026-12-09-entry-selection-ignores-runtime-affinity.md
+  - docs/history/backlog/2026-12-07-cert-fallback-answered-dir-override-parity.md
+  - docs/history/plans/2026-12-09-cert-fallback-answered-dir-override-parity.md
+  - docs/history/backlog/2026-12-07-session-rem-codex-adapter-residual-skip.md
+  - docs/history/plans/2026-12-09-session-rem-codex-adapter-residual-skip.md
 answer: "Analyze all answers so far for the patterns where I always agree to see how we can reduce the frequency of asking and delegate using the less harmful decision by AI first. Create backlog and investigate it"
 ---
 # Question: Should the agent proceed without asking when the fix is the recommended less-harmful option, and ask only for the operator-only classes?

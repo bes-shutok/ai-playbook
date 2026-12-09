@@ -79,13 +79,20 @@ consumer surface references this section by name or path and never restates
 the rule.
 
 - **Required agent type:** an optional metadata line
-  `Required agent type: <canonical runtime id>` on a backlog origin, taken
-  from the origin's explicit environment context and never inferred from the
-  creating session's identity; when a plan is authored for such an origin, the
-  same line is carried into the plan's metadata block
-  (`Required agent type: <id>`). Work without the line, at either the origin
-  or the plan stage, is runtime-neutral: every surface treats it as eligible
+  `Required agent type: <canonical runtime id>` on a backlog origin or a
+  prompt entry (`docs/history/prompts/plan/` or `docs/history/prompts/exec/`),
+  taken from the work's explicit environment context and never inferred from
+  the creating session's identity; when a plan is authored for such an origin
+  or entry, the same line is carried into the plan's metadata block
+  (`Required agent type: <id>`). Work without the line, at the origin, entry,
+  or plan stage, is runtime-neutral: every surface treats it as eligible
   in any supported runtime and performs no comparison.
+- **Prose fallback:** when the line is absent, a surface may infer a required
+  runtime only from explicit runtime-specific tool names in the prompt text,
+  a tool name the runtime inventory maps to exactly one supported runtime;
+  an explicit line controls on any conflict, and prose never overrides it.
+  Work with no runtime-specific requirement stays runtime-neutral and
+  eligible everywhere.
 - **Normalization:** the declared target and the invoking agent's supplied
   active identity are both normalized through the existing runtime inventory
   (`projects/.ai-playbook/execute-plan-runtime-inventory.toml`): a value equal
@@ -94,8 +101,8 @@ the rule.
   detector; the invoking agent, not the inventory, supplies the active
   identity.
 - **Unrecognized declared target:** a declared value that resolves to no
-  canonical ID is invalid metadata: the surface holds only that origin or plan
-  open and reports the invalid ID; it is never treated as runtime-neutral and
+  canonical ID is invalid metadata: the surface holds only that origin,
+  entry, or plan open and reports the invalid ID; it is never treated as runtime-neutral and
   never dispatched anywhere.
 - **Absent or unknown active identity:** for explicitly targeted work (an
   origin or plan declaring the field), an invoking agent whose active identity
@@ -104,10 +111,11 @@ the rule.
 - **Compatibility and mismatch:** with both identities resolvable, each
   surface reports compatibility or mismatch before any setup or authoring
   work. A mismatch names both identities, and the work is never dispatched
-  automatically to another runtime; the sanctioned exit is to leave the origin
-  or plan open for a later compatible session to select.
+  automatically to another runtime; the sanctioned exit is to leave the origin,
+  entry, or plan open for a later compatible session to select.
 - **Enforcement mode:** mismatch runs as a blocking hold at every consumer
-  surface (report both identities and leave the origin or plan open before
+  surface (report both identities and leave the origin,
+  entry, or plan open before
   setup or authoring, never auto-dispatching across runtimes; promoted in
   `docs/history/plans/completed/2026-10-27-agent-type-affinity-before-plan-work.md`);
   unrecognized-target and absent/unknown-identity holds remain binding.

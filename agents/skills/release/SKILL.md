@@ -124,7 +124,7 @@ This release makes the assistant's maintenance loop cheaper to run and easier to
    group its commit count. The rewrite runs a warning-only group-end excluded-path
    audit over these groups before the backup ref: a group-end tree carrying an
    excluded-path class prints an `EXCLUDED-PATH AUDIT` stderr line, and a manual
-   replay must run the same audit before mutating history.
+   replay must run the same audit before mutating history. The rewrite also runs a warning-only identity census of the publish delta before the backup ref: an identity outside the configured one holding a share prints an `IDENTITY CENSUS` stderr warning line, and a manual replay must run the same census before mutating history.
 4. Size the counts so they tile the whole range. When this run creates a notes commit
    (the usual case), the counts must sum to N + 1: the extra one is the notes commit, and
    it folds into the LAST group. The only case where the counts sum to N alone is a

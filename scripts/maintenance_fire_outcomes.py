@@ -77,7 +77,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-from scheduler_state_lock import StateWriteLockTimeout, scheduler_state_write_lock
+from scheduler_state_lock import (
+    StateWriteLockTimeout,
+    StateWriteValidationError,
+    scheduler_state_write_lock,
+    validate_children_required_keys,
+)
 
 NOTE_PREFIX = "one-shot-fire-outcome|"
 CORRECTION_PREFIX = "fire-outcome-correction|"
@@ -2347,6 +2352,14 @@ def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state"):
             "wait_seconds": exc.timeout,
             "last_recorded_lock_metadata": exc.owner,
         }
+    except StateWriteValidationError as exc:
+        # a composing write introduced an incomplete children entry: the
+        # write was refused before the atomic replace, so the state file
+        # bytes are unchanged; consumers classify by the reason token
+        return {
+            "status": UNKNOWN,
+            "reason": "children-shape-refused: " + ", ".join(exc.missing_keys),
+        }
     return {
         "status": UNKNOWN,
         "reason": "state-drift-unresolved",
@@ -2446,6 +2459,7 @@ def append_child_row(state_path, entry, cap=CHILD_RETENTION_CAP,
             return {"status": "deferred",
                     "reason": "child-permit-retention-saturated",
                     "cap": cap, "no_write": True}
+        validate_children_required_keys([entry])
         children.append(entry)
         pruned = []
         for index in sorted(victim_indices, reverse=True):
@@ -2668,6 +2682,7 @@ def acquire_child_create_permit(state_path, target, kind, claim_runtime,
                     "target": target, "no_write": True}
         entry = _new_permit_child_entry(target, kind, note, stamp,
                                         dispatch_plan_sha=dispatch_plan_sha)
+        validate_children_required_keys([entry])
         children.append(entry)
         for index in sorted(victim_indices, reverse=True):
             children.pop(index)
@@ -3707,6 +3722,7 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
             "runtime_id": deciding_runtime,
             "session_id": deciding_session,
         }
+        validate_children_required_keys([entry])
         children.append(entry)
         for index in sorted(victim_indices, reverse=True):
             children.pop(index)
