@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-11
-for:
-  - docs/history/backlog/2026-12-11-docs-branch-sync-lock-ambiguous-in-sandbox.md
-  - docs/history/plans/2026-12-11-merge-lock-acquire-unwritable-root-fails-fast.md
+for: []
 answer: "1"
 ---
 

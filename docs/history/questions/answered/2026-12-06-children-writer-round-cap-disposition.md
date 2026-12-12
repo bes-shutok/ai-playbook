@@ -1,7 +1,6 @@
 ---
 asked: 2026-12-06
-for:
-  - docs/history/plans/2026-12-05-scheduler-state-children-writer-shape-drift-no-repair-path.md
+for: []
 answer: ""
 ---
 

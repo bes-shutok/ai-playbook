@@ -2,7 +2,6 @@
 asked: 2026-11-28
 for:
   - docs/history/backlog/2026-11-28-maintenance-primary-reset-handoff-gap.md
-  - docs/history/plans/2026-11-29-reset-wake-one-time-fallback.md
 answer: "Existing scheduler + one-time wake fallback (Recommended)"
 ---
 

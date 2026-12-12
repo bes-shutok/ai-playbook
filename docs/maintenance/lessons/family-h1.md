@@ -2086,3 +2086,27 @@ No sibling See-also: the constraint is module-local to the lane's shared state. 
 **See also:** #652 (a declared literal verification scans the complete drafted set), #423 (a fold verifies each imported finding premise against the source).
 
 No instruction-file citation: corpus-side discoverability only.
+
+## 658. A Mechanical Verdict Grep Reads the Whole Record, So Keep Gate Tokens Out of Finding Titles
+
+**Principle:** Family H (verify the real thing, not the abstraction: a gate that "reads the verdict" greps the whole file, not the verdict line).
+
+**Trigger:** writing a plan-review record whose finding title or quote contains a verdict token the commit gate greps for.
+
+**Rule:** the plan-review gate hook matches `No-Go`, `ready=no`, and `Ready for execution: No` anywhere in the newest review file. Reword a finding title or quote that names such a token (for example, say "the not-ready verdict token") and keep the real verdict line the only place it appears. Read the hook's grep before assuming it parses a field.
+
+**Why:** witnessed 2026-12-12 (playbook repo, a plan review record): a finding title quoted a gate token and the hook blocked a plan commit although the verdict was Go. Rewording the title cleared it.
+
+**See also:** #456 (review-staging hard gates and their closed vocabularies). No instruction-file citation: corpus-side discoverability only.
+
+## 659. A New Lens Rule Sits Under the Phase Whose Run Condition Covers Its Target Diffs
+
+**Principle:** Family H (verify the real thing, not the abstraction: a rule's heading is its run condition, not a topic label).
+
+**Trigger:** adding a rule to a review lens file that has phases with their own run conditions.
+
+**Rule:** name the phase and its run condition for the new rule, place it under that phase, and give it a pattern tag that findings can cite. A rule under a phase that does not run on the targeted diffs never fires, and an untagged rule cannot be cited.
+
+**Why:** witnessed 2026-12-12 (playbook repo, a documentation-lens change): a prose-clarity rule was first written under the missing-documentation phase, which runs only when code changes lack docs, so it would not fire on comment-only diffs and had no tag. A reviewer found it; moving it to the prose phase and tagging it fixed it.
+
+**See also:** #28 (routing state sweeps the composed duty chain, not only its declaration). No instruction-file citation: corpus-side discoverability only.

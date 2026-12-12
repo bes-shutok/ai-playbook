@@ -1,7 +1,6 @@
 ---
 asked: 2026-12-06
-for:
-  - docs/history/plans/2026-12-05-scheduler-state-children-writer-shape-drift-no-repair-path.md
+for: []
 answer: "Extend + widen (Recommended)"
 ---
 # Question: may the bounded state repair widen to the five currently malformed completed child entries, and may the plan review run one fold re-review round past its cap?

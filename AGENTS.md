@@ -82,7 +82,7 @@ When a request conflicts with an instruction, resolve instruction priority and w
 
 ## Machinery admission protocol
 
-- Backlog admission: only findings not related to the current feature become backlog rows; related findings are fixed in the same run or dropped as not important now. Owner: `receiving-review` Backlog capture.
+- Backlog admission: only findings not related to the current feature become backlog rows; a related finding follows the same section, never a backlog row. Owner: `receiving-review` Backlog capture.
 
 - For slow, failing, missing, or ineffective gates, consult [Dev Quality Gates](https://github.com/mokevnin/dev-quality-gates) and its `docs/adopt.md`; verify current official docs and repo fit.
 - Admission witness: new machinery (a gate, check, validator, receipt, seal, pin, ledger, or duty sentence) needs a witness: an incident from a project other than this repository, or an answered question file (`docs/history/questions/`) that approves it. An incident inside this repository alone never qualifies. The operator's answer counts as the explicit approval of net growth. Existing machinery is grandfathered. Every blocking addition cites its witness (link), expected catch frequency, false-positive cost, and sunset/review date.

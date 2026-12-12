@@ -2377,6 +2377,266 @@ def test_cli_read_outcome_and_overlaps(tmp_path, failed_db, capsys):
     assert '"mandate_match": true' in capsys.readouterr().out
 
 
+def _run_record_child_outcome_cli(tmp_path, state_path, selector, expected,
+                                  update, now_ms):
+    import subprocess
+
+    fixture_home = tmp_path / "record-child-outcome-home"
+    fixture_home.mkdir(exist_ok=True)
+    env = os.environ.copy()
+    env["HOME"] = str(fixture_home)
+    env.pop("ZCODE_DATA_BASE_DIR", None)
+    return subprocess.run(
+        [sys.executable, str(Path(mfo.__file__)), "record-child-outcome",
+         "--state", str(state_path),
+         "--selector-json", json.dumps(selector, sort_keys=True),
+         "--expected-json", json.dumps(expected, sort_keys=True),
+         "--update-json", json.dumps(update, sort_keys=True),
+         "--now-ms", str(now_ms)],
+        cwd=str(Path(__file__).resolve().parents[1]), env=env,
+        capture_output=True, text=True, timeout=120, check=False)
+
+
+@pytest.mark.parametrize(
+    "now_ms,event_ms,expected_ms",
+    [(FIRE_MS + 30_000, FIRE_MS + 60_000, FIRE_MS + 60_000),
+     (FIRE_MS + 90_000, FIRE_MS + 60_000, FIRE_MS + 90_000)])
+def test_record_child_outcome_cli_updates_exact_row_and_stamps_later_time(
+        tmp_path, now_ms, event_ms, expected_ms):
+    exact = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                      created_at=NOW_ISO, outcome="pending",
+                      progress_mark="p1")
+    near_matches = [
+        child_row(TARGET_B, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                  created_at=NOW_ISO, outcome="pending", progress_mark="p1"),
+        child_row(TARGET_A, automation_id="automation-near", fire_at=FIRE_ISO,
+                  created_at=NOW_ISO, outcome="pending", progress_mark="p1"),
+        child_row(TARGET_A, automation_id=AUTO_ID, fire_at=NOW_ISO,
+                  created_at=NOW_ISO, outcome="pending", progress_mark="p1"),
+        child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                  created_at=FIRE_ISO, outcome="pending", progress_mark="p1"),
+    ]
+    state_path = sched_state(tmp_path, children=[exact] + near_matches,
+                             name="record-child-outcome.json")
+    selector = {key: exact[key] for key in
+                ("target", "automation_id", "fire_at", "created_at")}
+    expected = {key: exact[key] for key in
+                ("outcome", "outcome_checked_at", "progress_mark")}
+    update = {"outcome": "failed", "outcome_reason": "gate-refusal",
+              "task_index_terminal_ms": event_ms}
+
+    result = _run_record_child_outcome_cli(
+        tmp_path, state_path, selector, expected, update, now_ms)
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert state["children"][0]["outcome"] == "failed"
+    assert state["children"][0]["outcome_reason"] == "gate-refusal"
+    assert state["children"][0]["outcome_checked_at"] == \
+        mfo.iso_from_epoch_ms(expected_ms)
+    assert state["children"][0]["progress_mark"] == "p1"
+    assert state["children"][1:] == near_matches
+
+
+def test_record_child_outcome_cli_stale_expected_values_do_not_write(tmp_path):
+    entry = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                      created_at=NOW_ISO, outcome="pending")
+    state_path = sched_state(tmp_path, children=[entry],
+                             name="record-child-outcome-stale.json")
+    selector = {key: entry[key] for key in
+                ("target", "automation_id", "fire_at", "created_at")}
+    expected = {"outcome": "failed", "outcome_checked_at": None,
+                "progress_mark": None}
+    before = state_path.read_bytes()
+
+    result = _run_record_child_outcome_cli(
+        tmp_path, state_path, selector, expected,
+        {"outcome": "failed", "outcome_reason": "stale"}, FIRE_MS)
+
+    assert result.returncode != 0
+    assert "stale" in (result.stdout + result.stderr).lower()
+    assert state_path.read_bytes() == before
+
+
+def test_preterminal_refusal_stays_unstamped_during_task_index_outage(
+        tmp_path, monkeypatch):
+    refusal = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=None,
+                        created_at=NOW_ISO, outcome="pending")
+    live = [child_row("outage-live-%d" % index, outcome="pending")
+            for index in range(20)]
+    state_path = sched_state(tmp_path, children=live + [refusal],
+                             name="preterminal-refusal.json")
+    absent_db = tmp_path / "absent-task-index.sqlite"
+    monkeypatch.setattr(mfo, "resolve_db_path",
+                        lambda *_a, **_k: absent_db)
+    assert mfo.resolve_db_path() == absent_db
+    selector = {key: refusal[key] for key in
+                ("target", "automation_id", "fire_at", "created_at")}
+    expected = {"outcome": "pending", "outcome_checked_at": None,
+                "progress_mark": None}
+    refused = _run_record_child_outcome_cli(
+        tmp_path, state_path, selector, expected,
+        {"outcome": "failed", "outcome_reason": "gate-refusal"},
+        FIRE_MS + 36 * 60 * 60 * 1000)
+    assert refused.returncode == 0, refused.stderr + refused.stdout
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    refusal_row = next(row for row in state["children"]
+                       if row["target"] == TARGET_A)
+    assert refusal_row["outcome"] == "failed"
+    assert refusal_row["outcome_checked_at"] is None
+
+    later = mfo.append_child_row(
+        state_path, child_row(TARGET_B, outcome="failed"),
+        now_ms=FIRE_MS + 60 * 60 * 60 * 1000)
+
+    assert later["status"] == "appended", later
+    after = json.loads(state_path.read_text(encoding="utf-8"))
+    assert any(row["target"] == TARGET_A for row in after["children"])
+
+
+@pytest.mark.parametrize("event", ["nonterminal", "malformed"])
+def test_unstamped_scheduled_failure_is_retained_when_event_is_unknown(
+        tmp_path, monkeypatch, event):
+    status = "dispatched" if event == "nonterminal" else "failed_to_dispatch"
+    attempts = 1 if event == "nonterminal" else "not-an-int"
+    db_path = build_db(
+        tmp_path, runs=[tuple(run_row(
+            AUTO_ID, FIRE_MS, "running", SESSION_ID, RUN_END_MS,
+            dispatch_status=status, attempts=attempts))],
+        name="unknown-terminal-event.sqlite")
+    row = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                    outcome="failed", outcome_checked_at=None)
+    state_path = sched_state(tmp_path, children=[row],
+                             name="unknown-terminal-event.json")
+    monkeypatch.setattr(mfo, "resolve_db_path", lambda *_a, **_k: db_path)
+    assert mfo.resolve_db_path() == db_path
+
+    result = mfo.append_child_row(state_path,
+                                  child_row(TARGET_B, outcome="failed"),
+                                  now_ms=BEYOND_SLOT_MS)
+    assert result["status"] == "appended", result
+    retained = json.loads(state_path.read_text(encoding="utf-8"))["children"]
+    assert any(item["target"] == TARGET_A and
+               item["outcome_checked_at"] is None for item in retained)
+
+
+@pytest.mark.parametrize("duplicate,reason", [(False, "missing"),
+                                               (True, "ambiguous")])
+def test_record_child_outcome_cli_missing_or_ambiguous_selector_no_write(
+        tmp_path, duplicate, reason):
+    entry = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                      created_at=NOW_ISO, outcome="pending")
+    rows = [entry, dict(entry)] if duplicate else []
+    state_path = sched_state(tmp_path, children=rows,
+                             name="record-child-outcome-select.json")
+    selector = {key: entry[key] for key in
+                ("target", "automation_id", "fire_at", "created_at")}
+    expected = {"outcome": "pending", "outcome_checked_at": None,
+                "progress_mark": None}
+    before = state_path.read_bytes()
+
+    result = _run_record_child_outcome_cli(
+        tmp_path, state_path, selector, expected,
+        {"outcome": "failed", "outcome_reason": "test"}, FIRE_MS)
+
+    assert result.returncode != 0
+    assert reason in (result.stdout + result.stderr).lower()
+    assert state_path.read_bytes() == before
+
+
+def test_template_unblock_refusal_recovery_stays_with_original_work_item():
+    template = (Path(__file__).resolve().parents[1] /
+                "agents/skills/maintenance/template-unblock.md")
+    text = template.read_text(encoding="utf-8").lower()
+    start = text.index("gate-refusal deferral:")
+    section = text[start:]
+    next_heading = re.search(r"\n[a-z][a-z -]+:", section[1:])
+    if next_heading is not None:
+        section = section[:next_heading.start() + 1]
+
+    required_order = ["self-heal", "gate retry", "write refusal outcome",
+                      "potential blocker", "unchanged `refused_tip`",
+                      "no helper", "changed tip", "fresh attempt"]
+    positions = [section.find(term) for term in required_order]
+    assert all(position >= 0 for position in positions), section
+    assert positions == sorted(positions), section
+
+    # Bind the named source-contract scenarios to the corresponding policy clauses.
+    scenarios = {
+        "fixable": ["safely fix an in-scope cause", "perform one gate retry",
+                    "if it passes, continue"],
+        "unchanged_refusal": ["if it remains refused", "write refusal outcome",
+                               "potential blocker on the original plan/dependency",
+                               "unchanged `refused_tip`", "no helper"],
+        "changed_tip": ["changed tip resets", "one fresh attempt"],
+        "safety_or_ownership": ["genuine safety or ownership conundrum",
+                                "remains held", "existing ownership gates"],
+    }
+    for scenario, ordered_terms in scenarios.items():
+        found = [section.find(term) for term in ordered_terms]
+        assert all(position >= 0 for position in found), (scenario, section)
+        assert found == sorted(found), (scenario, section)
+    assert "outcome_checked_at` unset" in section
+    survey = (Path(__file__).resolve().parents[1] /
+              "agents/skills/maintenance/survey-arms.md")
+    survey_text = survey.read_text(encoding="utf-8").lower()
+    survey_section = next(
+        line for line in survey_text.splitlines()
+        if line.startswith("- parked-dependency liveness arm:"))
+    selection_scenarios = [
+        "refusal-cycle bound takes precedence over same-tip potential-blocker classification",
+        "refusal_count` reaches 3",
+        "needing human disposition",
+        "refused_tip` equals the freshly resolved tip",
+        "refusal_count` is at least 1 and less than 3",
+        "classified as a potential blocker, not actionable",
+        "suppresses redispatch",
+        "a changed tip resets the count and permits one fresh attempt",
+        "deferred_until",
+    ]
+    selection_positions = [survey_section.find(term)
+                           for term in selection_scenarios]
+    assert all(position >= 0 for position in selection_positions), survey_section
+    assert selection_positions == sorted(selection_positions), survey_section
+
+
+def test_task_index_outage_keeps_refusal_blocked_and_uses_in_session_fallback():
+    primitives = (Path(__file__).resolve().parents[1] /
+                  "agents/skills/maintenance/zcode-scheduling-primitives.md")
+    text = primitives.read_text(encoding="utf-8").lower()
+    start = text.index("task-index outage refusal:")
+    section = text[start:]
+    next_heading = re.search(r"\n[a-z][a-z -]+:", section[1:])
+    if next_heading is not None:
+        section = section[:next_heading.start() + 1]
+
+    required_order = ["self-heal", "one task-index read retry",
+                      "potential blocker", "no additional scheduled child",
+                      "in-session execution fallback", "resume normal dispatch",
+                      "five-hour successor"]
+    positions = [section.find(term) for term in required_order]
+    assert all(position >= 0 for position in positions), text
+    assert positions == sorted(positions), text
+
+    # This source contract covers a sustained outage with distinct dependencies
+    # while normal scheduled-child primitives exist, then recovery after Step 1
+    # can read the terminal event.
+    outage_scenario = [
+        "sustained outage with several distinct dependencies",
+        "ordinary child dispatch primitives available",
+        "one reader diagnosis and one retry",
+        "not one helper or retry per dependency",
+        "no additional scheduled child",
+        "continue only eligible work through the existing in-session execution fallback",
+        "subject to its quota, lane, ownership, fleet-cap, and worktree guards",
+        "resume normal dispatch only after it reads the refusal's terminal task-index event",
+        "five-hour successor quota-pause path",
+    ]
+    found = [section.find(term) for term in outage_scenario]
+    assert all(position >= 0 for position in found), section
+    assert found == sorted(found), section
+
+
 # ---------------------------------------------------------------------------
 # Census enumeration (post-fire verification arm; plan
 # docs/history/plans/2026-11-14-post-fire-verification-arm-zero-executions.md
@@ -4512,10 +4772,8 @@ def test_r8_case1_refusal_parks_marker_then_turn_two_discovers_and_discharges(
 
 def test_r8_case4_claimant_row_survives_trim_under_unresolved_marker(
         tmp_path):
-    """A claimant row carrying an unresolved intent's retry_origin lineage
-    key is preserved by the trim when the caller passes the unresolved
-    marker keys, and stays releasable without them (added 2026-12-05, the
-    retry-claim-execution-recovery plan's trim-protection witness)."""
+    """An unresolved retry marker keeps a terminal claimant row through a
+    public append; finalizing the marker lets the next append release it."""
     claimant = {
         "automation_id": None, "kind": "execute",
         "target": TARGET_A + " (in-session)", "created_at": NOW_ISO,
@@ -4527,19 +4785,39 @@ def test_r8_case4_claimant_row_survives_trim_under_unresolved_marker(
                 % (ORIGIN_AUTO, FIRE_MS),
         "worktree": None, "runtime_id": RUNTIME_LOCAL, "session_id": "s1",
     }
-    fillers = [child_row("filler-%d" % i,
-                         note=permit_note(phase="before-create"))
-               for i in range(19)]
-    children = fillers + [dict(claimant)]
-    keys = {(ORIGIN_AUTO, FIRE_MS)}
-    victims, complete = mfo._plan_children_trim(
-        children, cap=20, now_ms=mfo._parse_ts_ms(NOW_ISO),
-        lineage_keys=keys)
-    assert not complete
-    victims_bare, complete_bare = mfo._plan_children_trim(
-        children, cap=20, now_ms=mfo._parse_ts_ms(NOW_ISO))
-    assert complete_bare
-    assert victims_bare == [19]
+    fillers = [child_row("filler-%d" % i, outcome="pending")
+               for i in range(20)]
+    marker = marker_note(automation_id=ORIGIN_AUTO, scheduled_at=FIRE_MS,
+                         disposition="armed", payload_path="pair.md")
+    state_path = sched_state(
+        tmp_path, children=fillers + [dict(claimant)],
+        notes=[{"at": NOW_ISO, "note": marker}],
+        pending_dispatch=park_entry(TARGET_A))
+
+    appended = mfo.append_child_row(
+        state_path, child_row("trigger-before-finalize", outcome="failed"),
+        now_ms=BEYOND_SLOT_MS)
+    assert appended["status"] == "appended", appended
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 22
+    assert any(entry["target"] == claimant["target"]
+               for entry in state["children"])
+
+    finalized = mfo.finalize_parked_retry_discharge(
+        state_path, ORIGIN_AUTO, FIRE_MS, target=TARGET_A,
+        now_ms=BEYOND_SLOT_MS)
+    assert finalized["status"] == "finalized", finalized
+    assert finalized["park_cleared"] is True
+    appended_after = mfo.append_child_row(
+        state_path, child_row("trigger-after-finalize", outcome="failed"),
+        now_ms=BEYOND_SLOT_MS)
+    assert appended_after["status"] == "appended", appended_after
+    state_after = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state_after["children"]) == 21
+    assert not any(entry["target"] == claimant["target"]
+                   for entry in state_after["children"])
+    assert sum(entry["outcome"] == "pending"
+               for entry in state_after["children"]) == 20
 
 
 def test_r8_case2_owner_status_exact_echo_transfers_mismatched_echo_holds(
@@ -4715,10 +4993,10 @@ def test_r8_case5_ambiguous_permit_holds_a_distinct_b_creates(tmp_path):
     assert second["reason"] == "same-target-permit-unresolved"
 
 
-def test_r8_case6_trim_paths_preserve_permits_and_defer_without_victim(
+def test_r8_case6_child_mutations_preserve_rows_above_old_cap(
         tmp_path):
-    # 20 ordinary entries fill the cap; the protected permit and every
-    # pending lane row survive an append that prunes the oldest safe victim
+    # A protected permit and every pending lane row survive an append above
+    # the retired count cap.
     filler = [child_row("docs/history/plans/filler-%d.md" % index,
                         outcome="failed")
               for index in range(19)]
@@ -4727,107 +5005,480 @@ def test_r8_case6_trim_paths_preserve_permits_and_defer_without_victim(
     state_path = sched_state(tmp_path, children=filler + [permit, pending])
     assert len(json.loads(state_path.read_text(encoding="utf-8"))["children"]) == 21
     result = mfo.append_child_row(
-        state_path, child_row("docs/history/plans/extra.md", outcome="failed"))
+        state_path, child_row("docs/history/plans/extra.md", outcome="failed"),
+        now_ms=ORIGIN_SLOT_NOW_MS)
     assert result["status"] == "appended"
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert len(state["children"]) == 20
+    assert len(state["children"]) == 22
     assert mfo.unresolved_permit_for_target(state["children"], TARGET_A) is not None
     assert any(entry["target"] == TARGET_B and entry["outcome"] == "pending"
                for entry in state["children"])
-    # all-protection: 20 protected entries leave no safe victim, so the
-    # append and its create are both deferred with the saturation report
+    # A ledger with 20 protected entries still accepts another child.
     protected = [child_row("docs/history/plans/held-%d.md" % index,
                            outcome="pending") for index in range(19)]
     protected.append(child_row(TARGET_A, note=permit_note()))
     state_path2 = sched_state(tmp_path, children=protected,
                               name="saturated-state.json")
     deferred = mfo.append_child_row(
-        state_path2, child_row("docs/history/plans/extra.md", outcome="failed"))
-    assert deferred["status"] == "deferred"
-    assert deferred["reason"] == "child-permit-retention-saturated"
+        state_path2, child_row("docs/history/plans/extra.md", outcome="failed"),
+        now_ms=ORIGIN_SLOT_NOW_MS)
+    assert deferred["status"] == "appended"
     assert len(json.loads(
-        state_path2.read_text(encoding="utf-8"))["children"]) == 20
+        state_path2.read_text(encoding="utf-8"))["children"]) == 21
 
 
-def test_children_trim_protects_in_slot_terminal_snapshot_releases_beyond_slot(
+def test_children_append_preserves_live_rows_above_old_cap(
         tmp_path):
-    # F1: the trim's proven-safe class releases a terminal snapshot row only
-    # when its parseable fire_at sits outside its own 24-hour own-slot
-    # window: an in-slot failed snapshot survives a 20-cap trim, while the
-    # beyond-slot twin releases as the ordinary safe victim
-    beyond_iso = mfo.iso_from_epoch_ms(FIRE_MS - 25 * 60 * 60 * 1000)
-    snapshot = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
-                         fire_at=FIRE_ISO, outcome="failed",
-                         note=ordinary_snapshot_note())
-    filler = [child_row("docs/history/plans/filler-%d.md" % index,
-                        fire_at=beyond_iso, outcome="failed")
-              for index in range(19)]
-    state_path = sched_state(tmp_path, children=[snapshot] + filler)
+    # A later append does not evict any live row, even when the ledger grows
+    # beyond the former count cap.
+    live = [child_row("docs/history/plans/live-%d.md" % index,
+                      outcome="pending", runtime_id=RUNTIME_OTHER,
+                      session_id=SESSION_B) for index in range(21)]
+    state_path = sched_state(tmp_path, children=live)
     result = mfo.append_child_row(
-        state_path,
-        child_row("docs/history/plans/extra.md", fire_at=beyond_iso,
-                  outcome="failed"),
+        state_path, child_row("docs/history/plans/extra.md", outcome="failed"),
         now_ms=ORIGIN_SLOT_NOW_MS)
     assert result["status"] == "appended", result
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert len(state["children"]) == 20
-    surviving = [entry for entry in state["children"]
-                 if entry.get("automation_id") == ORIGIN_AUTO]
-    assert len(surviving) == 1 and surviving[0]["target"] == TARGET_A
-    assert not any(entry.get("target") == "docs/history/plans/filler-0.md"
-                   for entry in state["children"])
-    # the beyond-slot twin releases: same row shape, fire_at outside the slot
-    old_snapshot = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
-                             fire_at=beyond_iso, outcome="failed",
-                             note=ordinary_snapshot_note(
-                                 expected_fire_at=beyond_iso))
-    state_path2 = sched_state(tmp_path, children=[old_snapshot] + filler,
-                              name="beyond-slot-state.json")
-    result2 = mfo.append_child_row(
-        state_path2,
-        child_row("docs/history/plans/extra.md", fire_at=beyond_iso,
-                  outcome="failed"),
-        now_ms=ORIGIN_SLOT_NOW_MS)
-    assert result2["status"] == "appended", result2
-    assert TARGET_A in result2["pruned_targets"]
-    state2 = json.loads(state_path2.read_text(encoding="utf-8"))
-    assert len(state2["children"]) == 20
-    assert all(entry.get("automation_id") != ORIGIN_AUTO
-               for entry in state2["children"])
+    assert len(state["children"]) == 22
+    assert {entry["target"] for entry in live}.issubset(
+        {entry["target"] for entry in state["children"]})
+    assert result["pruned_targets"] == []
 
 
-def test_trim_protection_pinned_at_production_append_sites(tmp_path):
-    # NF4: the protected trim is pinned at the two production append sites,
-    # not only the standalone append helper: through acquire_child_create_permit
-    # and through claim_parked_retry_discharge with children at the
-    # 20-entry boundary, an in-slot snapshot survives, a proven-safe
-    # beyond-slot victim is pruned, and the list stays at the cap; with no
-    # safe victim both sites defer with child-permit-retention-saturated
-    # and an unchanged children list
-    beyond_iso = mfo.iso_from_epoch_ms(FIRE_MS - 25 * 60 * 60 * 1000)
-    snapshot = child_row(TARGET_A, automation_id=ORIGIN_AUTO,
-                         fire_at=FIRE_ISO, outcome="failed",
-                         note=ordinary_snapshot_note())
-    filler = [child_row("docs/history/plans/filler-%d.md" % index,
-                        fire_at=beyond_iso, outcome="failed")
-              for index in range(19)]
-    state_path = sched_state(tmp_path, children=[snapshot] + filler)
+def test_permit_creation_preserves_retry_reader_rows_above_old_cap(tmp_path):
+    fixed_now_ms = FIRE_MS + 10_000
+    fixed_now_iso = mfo.iso_from_epoch_ms(fixed_now_ms)
+    retained = [
+        child_row("retry-row-%d" % index,
+                  automation_id="retry-auto-%d" % index,
+                  fire_at=fixed_now_iso, created_at=fixed_now_iso,
+                  outcome="failed", outcome_checked_at=fixed_now_iso,
+                  note=ordinary_snapshot_note(expected_fire_at=fixed_now_iso))
+        for index in range(21)
+    ]
+    state_path = sched_state(tmp_path, children=retained,
+                             name="permit-over-old-cap.json")
+
+    acquired = mfo.acquire_child_create_permit(
+        state_path, TARGET_B, "execute", "runtime-new", "session-new",
+        fixed_now_iso, "ordinary", now_iso=fixed_now_iso,
+        now_ms=fixed_now_ms)
+
+    assert acquired["status"] == "recorded", acquired
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 22
+    assert {row["target"] for row in retained}.issubset(
+        {row["target"] for row in state["children"]})
+    assert mfo.unresolved_permit_for_target(
+        state["children"], TARGET_B) is not None
+
+
+def test_terminal_reader_window_uses_local_observation_stamp(tmp_path):
+    # Fire time is already outside the retry reader window, while the local
+    # observation stamp remains inside the terminal-event reader window.
+    local_stamp_ms = FIRE_MS + 48 * 60 * 60 * 1000
+    fire_at = mfo.iso_from_epoch_ms(FIRE_MS)
+    checked_at = mfo.iso_from_epoch_ms(local_stamp_ms)
+    terminal = child_row(
+        TARGET_A, automation_id=AUTO_ID, fire_at=fire_at,
+        created_at=NOW_ISO, outcome="failed", outcome_checked_at=checked_at,
+        note=ordinary_snapshot_note(expected_fire_at=fire_at))
+    fillers = [child_row("live-reader-%d" % index, outcome="pending")
+               for index in range(20)]
+    state_path = sched_state(tmp_path, children=fillers + [terminal],
+                             name="terminal-local-window.json")
+
+    result = mfo.append_child_row(
+        state_path, child_row(TARGET_B, outcome="failed"),
+        now_ms=local_stamp_ms + 24 * 60 * 60 * 1000)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert any(row["target"] == TARGET_A for row in state["children"])
+
+
+def test_terminal_local_reader_window_releases_after_inclusive_endpoint(
+        tmp_path):
+    local_stamp_ms = FIRE_MS + 48 * 60 * 60 * 1000
+    fire_at = mfo.iso_from_epoch_ms(FIRE_MS)
+    checked_at = mfo.iso_from_epoch_ms(local_stamp_ms)
+    terminal = child_row(
+        TARGET_A, automation_id=AUTO_ID, fire_at=fire_at,
+        created_at=NOW_ISO, outcome="failed", outcome_checked_at=checked_at,
+        note=ordinary_snapshot_note(expected_fire_at=fire_at))
+    fillers = [child_row("live-release-%d" % index, outcome="pending")
+               for index in range(20)]
+    state_path = sched_state(tmp_path, children=fillers + [terminal],
+                             name="terminal-local-release.json")
+
+    result = mfo.append_child_row(
+        state_path, child_row(TARGET_B, outcome="failed"),
+        now_ms=local_stamp_ms + 24 * 60 * 60 * 1000 + 1)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert not any(row["target"] == TARGET_A for row in state["children"])
+
+
+@pytest.mark.parametrize("elapsed_ms", [-1, 0, 1])
+def test_live_children_and_unresolved_permits_survive_24_hour_boundaries(
+        tmp_path, elapsed_ms):
+    fixed_now_ms = FIRE_MS + 24 * 60 * 60 * 1000 + elapsed_ms
+    fixed_now_iso = mfo.iso_from_epoch_ms(fixed_now_ms)
+    rows = [child_row("live-boundary-%d" % index,
+                      fire_at=FIRE_ISO, outcome="pending")
+            for index in range(20)]
+    rows.append(child_row(
+        TARGET_A, fire_at=FIRE_ISO, outcome="pending",
+        note=permit_note(expected_fire_at=fixed_now_iso)))
+    state_path = sched_state(tmp_path, children=rows,
+                             name="live-boundary-%d.json" % elapsed_ms)
+
+    result = mfo.append_child_row(
+        state_path, child_row(TARGET_B, outcome="failed"),
+        now_ms=fixed_now_ms)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert len(state["children"]) == 22
+    assert {row["target"] for row in rows}.issubset(
+        {row["target"] for row in state["children"]})
+
+
+def test_missing_outcome_remains_until_adjudicated(tmp_path):
+    unresolved = child_row(TARGET_A, outcome=None, fire_at=None,
+                           outcome_checked_at=None)
+    live = [child_row("missing-outcome-live-%d" % index, outcome="pending")
+            for index in range(20)]
+    state_path = sched_state(tmp_path, children=live + [unresolved],
+                             name="missing-outcome-retained.json")
+
+    result = mfo.append_child_row(
+        state_path, child_row(TARGET_B, outcome="failed"), now_ms=BEYOND_SLOT_MS)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert any(row["target"] == TARGET_A and row["outcome"] is None
+               for row in state["children"])
+
+
+def test_unparseable_fire_time_does_not_prevent_release_without_other_reader(
+        tmp_path):
+    expired = child_row(TARGET_A, fire_at="not-a-fire-time", outcome="failed",
+                        outcome_checked_at=mfo.iso_from_epoch_ms(FIRE_MS))
+    second_expired = child_row(
+        TARGET_B, fire_at="not-a-fire-time", outcome="failed",
+        outcome_checked_at=mfo.iso_from_epoch_ms(FIRE_MS))
+    live = [child_row("unparseable-live-%d" % index, outcome="pending")
+            for index in range(19)]
+    state_path = sched_state(tmp_path,
+                             children=live + [expired, second_expired],
+                             name="unparseable-release.json")
+
+    result = mfo.append_child_row(
+        state_path, child_row("trigger-release", outcome="failed"),
+        now_ms=BEYOND_SLOT_MS)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert not any(row["target"] in {TARGET_A, TARGET_B}
+                   for row in state["children"])
+
+
+def test_unsupported_numeric_fire_time_is_retained_and_mutation_succeeds(
+        tmp_path, monkeypatch):
+    unsupported = child_row(
+        TARGET_A, automation_id=AUTO_ID, fire_at=123.5, outcome="failed",
+        outcome_checked_at=None)
+    state_path = sched_state(tmp_path, children=[unsupported],
+                             name="unsupported-numeric-fire.json")
+    unavailable_db = tmp_path / "absent-task-index.sqlite"
+    monkeypatch.setattr(mfo, "resolve_db_path",
+                        lambda *_a, **_k: unavailable_db)
+    assert mfo.resolve_db_path() == unavailable_db
+    assert mfo._parse_ts_ms(123.5) is None
+
+    result = mfo.append_child_row(
+        state_path, child_row(TARGET_B, outcome="failed"), now_ms=BEYOND_SLOT_MS)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    retained = next(row for row in state["children"]
+                    if row["target"] == TARGET_A)
+    assert retained["fire_at"] == 123.5
+    assert retained["outcome"] == "failed"
+    assert retained["outcome_checked_at"] is None
+
+
+def test_unparseable_fire_time_stamps_readable_event_then_releases_after_window(
+        tmp_path, monkeypatch):
+    unresolved = child_row(
+        TARGET_A, automation_id=AUTO_ID, fire_at="not-a-fire-time",
+        outcome="failed", outcome_checked_at=None)
+    live = [child_row("unresolved-event-live-%d" % index, outcome="pending")
+            for index in range(20)]
+    state_path = sched_state(tmp_path, children=live + [unresolved],
+                             name="unparseable-fire-unresolved.json")
+    unavailable_db = tmp_path / "task-index-unavailable.sqlite"
+    monkeypatch.setattr(mfo, "resolve_db_path", lambda *_a, **_k: unavailable_db)
+    assert mfo._task_index_terminal_event_ms(unresolved) is None
+
+    event_ms = FIRE_MS + 36 * 60 * 60 * 1000
+    result = mfo.append_child_row(
+        state_path, child_row("trigger-unresolved-event", outcome="failed"),
+        now_ms=event_ms - 1)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    retained = next(row for row in state["children"]
+                    if row["target"] == TARGET_A)
+    assert retained["outcome"] == "failed"
+    assert retained["fire_at"] == "not-a-fire-time"
+    assert retained["outcome_checked_at"] is None
+
+    db_path = build_db(
+        tmp_path,
+        runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, event_ms,
+                      dispatch_status="failed_to_dispatch", attempts=1)],
+        name="unparseable-fire-readable-event.sqlite")
+    monkeypatch.setattr(mfo, "resolve_db_path", lambda *_a, **_k: db_path)
+    assert mfo._task_index_terminal_event_ms(unresolved) == event_ms
+
+    observed = mfo.append_child_row(
+        state_path, child_row("trigger-readable-event", outcome="failed"),
+        now_ms=event_ms - 1)
+    assert observed["status"] == "appended", observed
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    stamped = next(row for row in state["children"]
+                   if row["target"] == TARGET_A)
+    assert stamped["fire_at"] == "not-a-fire-time"
+    assert stamped["outcome_checked_at"] == mfo.iso_from_epoch_ms(event_ms)
+
+    at_boundary = mfo.append_child_row(
+        state_path, child_row("trigger-local-boundary", outcome="failed"),
+        now_ms=event_ms + 24 * 60 * 60 * 1000)
+    assert at_boundary["status"] == "appended", at_boundary
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert any(row["target"] == TARGET_A and
+               row["outcome_checked_at"] == mfo.iso_from_epoch_ms(event_ms)
+               for row in state["children"])
+
+    after_window = mfo.append_child_row(
+        state_path, child_row("trigger-local-release", outcome="failed"),
+        now_ms=event_ms + 24 * 60 * 60 * 1000 + 1)
+    assert after_window["status"] == "appended", after_window
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert not any(row["target"] == TARGET_A for row in state["children"])
+
+
+def test_unparseable_fire_time_keeps_row_when_event_lookup_is_ambiguous(
+        tmp_path, monkeypatch):
+    unresolved = child_row(
+        TARGET_A, automation_id=AUTO_ID, fire_at="not-a-fire-time",
+        outcome="failed", outcome_checked_at=None)
+    live = [child_row("ambiguous-event-live-%d" % index, outcome="pending")
+            for index in range(20)]
+    state_path = sched_state(tmp_path, children=live + [unresolved],
+                             name="unparseable-fire-ambiguous.json")
+    event_ms = FIRE_MS + 36 * 60 * 60 * 1000
+    db_path = build_db(
+        tmp_path,
+        runs=[
+            run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, event_ms,
+                    dispatch_status="failed_to_dispatch", attempts=1),
+            run_row(AUTO_ID, FIRE_MS + 60_000, "failed", SESSION_ID,
+                    event_ms + 60_000,
+                    dispatch_status="failed_to_dispatch", attempts=1),
+        ],
+        name="unparseable-fire-ambiguous-events.sqlite")
+    monkeypatch.setattr(mfo, "resolve_db_path", lambda *_a, **_k: db_path)
+    assert mfo._task_index_terminal_event_ms(unresolved) is None
+
+    result = mfo.append_child_row(
+        state_path, child_row("trigger-ambiguous-event", outcome="failed"),
+        now_ms=event_ms)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    retained = next(row for row in state["children"]
+                    if row["target"] == TARGET_A)
+    assert retained["outcome"] == "failed"
+    assert retained["fire_at"] == "not-a-fire-time"
+    assert retained["outcome_checked_at"] is None
+
+
+@pytest.mark.parametrize("event_field", ["updated_at", "created_at"])
+def test_unparseable_fire_time_is_retained_after_observed_terminal_event(
+        tmp_path, event_field):
+    # A mapped terminal task-index event is recorded locally. Once the
+    # event is observed, retention uses that local stamp even though the
+    # row's fire_at cannot supply retry lineage.
+    event_ms = FIRE_MS + 36 * 60 * 60 * 1000
+    terminal_run = list(run_row(
+        AUTO_ID, FIRE_MS, "failed", SESSION_ID, event_ms,
+        dispatch_status="failed_to_dispatch", attempts=1))
+    if event_field == "created_at":
+        terminal_run[10] = event_ms
+        terminal_run[11] = "unparseable-updated-at"
+    db_path = build_db(
+        tmp_path, runs=[tuple(terminal_run)],
+        name="unparseable-fire-terminal-event.sqlite")
+    observed = mfo.read_fire_outcome(
+        db_path, AUTO_ID, FIRE_MS, WORKSPACE)
+    assert observed["status"] == "terminal", observed
+    if event_field == "updated_at":
+        terminal_event_ms = observed["updated_at"]
+    else:
+        conn = sqlite3.connect(str(db_path))
+        created_at = conn.execute(
+            "SELECT created_at FROM automation_runs WHERE automation_id = ?"
+            " AND scheduled_at = ?", (AUTO_ID, FIRE_MS)).fetchone()[0]
+        conn.close()
+        terminal_event_ms = created_at
+    assert terminal_event_ms == event_ms
+
+    entry = child_row(
+        TARGET_A, automation_id=AUTO_ID, fire_at="not-a-fire-time",
+        created_at=NOW_ISO, outcome="pending")
+    live = [child_row("observed-live-%d" % index, outcome="pending")
+            for index in range(20)]
+    state_path = sched_state(tmp_path, children=live + [entry],
+                             name="unparseable-fire-observed.json")
+    selector = {key: entry[key] for key in
+                ("target", "automation_id", "fire_at", "created_at")}
+    expected = {"outcome": "pending", "outcome_checked_at": None,
+                "progress_mark": None}
+    recorded = _run_record_child_outcome_cli(
+        tmp_path, state_path, selector, expected,
+        {"outcome": "failed", "outcome_reason": "terminal-event",
+         "task_index_terminal_ms": terminal_event_ms}, event_ms - 1)
+    assert recorded.returncode == 0, recorded.stderr + recorded.stdout
+
+    retained = mfo.append_child_row(
+        state_path, child_row("trigger-retain-observed", outcome="failed"),
+        now_ms=event_ms + 24 * 60 * 60 * 1000)
+    assert retained["status"] == "appended", retained
+    at_boundary = json.loads(state_path.read_text(encoding="utf-8"))
+    assert any(row["target"] == TARGET_A and
+               row["outcome_checked_at"] ==
+               mfo.iso_from_epoch_ms(event_ms)
+               for row in at_boundary["children"])
+    after_window = mfo.append_child_row(
+        state_path, child_row("trigger-release-observed", outcome="failed"),
+        now_ms=event_ms + 24 * 60 * 60 * 1000 + 1)
+    assert after_window["status"] == "appended", after_window
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert not any(row["target"] == TARGET_A for row in state["children"])
+
+
+def test_unstamped_outcome_cleanup_uses_created_at_fallback(
+        tmp_path, monkeypatch):
+    event_ms = FIRE_MS + 36 * 60 * 60 * 1000
+    terminal_run = list(run_row(
+        AUTO_ID, FIRE_MS, "failed", SESSION_ID, "unparseable-updated-at",
+        dispatch_status="failed_to_dispatch", attempts=1))
+    terminal_run[10] = event_ms
+    db_path = build_db(
+        tmp_path, runs=[tuple(terminal_run)],
+        name="unstamped-created-at-fallback.sqlite")
+    entry = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
+                      outcome="pending")
+    state_path = sched_state(
+        tmp_path, children=[entry], name="unstamped-created-at-fallback.json")
+    selector = {key: entry[key] for key in
+                ("target", "automation_id", "fire_at", "created_at")}
+    expected = {key: entry[key] for key in
+                ("outcome", "outcome_checked_at", "progress_mark")}
+    recorded = _run_record_child_outcome_cli(
+        tmp_path, state_path, selector, expected,
+        {"outcome": "failed", "outcome_reason": "terminal-event"},
+        event_ms - 1)
+    assert recorded.returncode == 0, recorded.stderr + recorded.stdout
+    assert json.loads(state_path.read_text(encoding="utf-8"))["children"][0][
+        "outcome_checked_at"] is None
+
+    resolved_paths = []
+
+    def fixture_db_path(*_args, **_kwargs):
+        resolved_paths.append(db_path)
+        return db_path
+
+    monkeypatch.setattr(mfo, "resolve_db_path", fixture_db_path)
+    assert mfo.resolve_db_path() == db_path
+    resolved_paths.clear()
+
+    first = mfo.append_child_row(
+        state_path, child_row("trigger-fallback-stamp", outcome="failed"),
+        now_ms=event_ms - 1)
+    assert first["status"] == "appended", first
+    assert resolved_paths and all(path == db_path for path in resolved_paths)
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    stamped = next(row for row in state["children"]
+                   if row["target"] == TARGET_A)
+    assert stamped["outcome_checked_at"] == mfo.iso_from_epoch_ms(event_ms)
+
+    boundary = mfo.append_child_row(
+        state_path, child_row("trigger-fallback-boundary", outcome="failed"),
+        now_ms=event_ms + 24 * 60 * 60 * 1000)
+    assert boundary["status"] == "appended", boundary
+    at_boundary = json.loads(state_path.read_text(encoding="utf-8"))
+    assert any(row["target"] == TARGET_A for row in at_boundary["children"])
+
+    released = mfo.append_child_row(
+        state_path, child_row("trigger-fallback-release", outcome="failed"),
+        now_ms=event_ms + 24 * 60 * 60 * 1000 + 1)
+    assert released["status"] == "appended", released
+    after_window = json.loads(state_path.read_text(encoding="utf-8"))
+    assert not any(row["target"] == TARGET_A
+                   for row in after_window["children"])
+
+
+def test_terminal_in_session_rows_without_task_index_evidence_release(
+        tmp_path):
+    terminal_rows = [
+        child_row(TARGET_A + " (in-session)", kind="execute",
+                  outcome="failed", fire_at=None,
+                  outcome_checked_at=mfo.iso_from_epoch_ms(FIRE_MS)),
+        child_row(TARGET_B + " (in-session)", kind="execute",
+                  outcome="failed", fire_at=None, outcome_checked_at=None),
+    ]
+    live = [child_row("in-session-live-%d" % index, outcome="pending")
+            for index in range(19)]
+    state_path = sched_state(tmp_path, children=live + terminal_rows,
+                             name="terminal-in-session-release.json")
+
+    result = mfo.append_child_row(
+        state_path, child_row("trigger-in-session-release", outcome="failed"),
+        now_ms=BEYOND_SLOT_MS)
+
+    assert result["status"] == "appended", result
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    assert not any("(in-session)" in row["target"]
+                   for row in state["children"])
+
+
+def test_child_permit_and_retry_mutations_allow_more_than_twenty_rows(tmp_path):
+    # The permit and in-session retry mutation paths share the lifecycle
+    # behavior: append a protected row without a global array-size deferral.
+    live = [child_row("docs/history/plans/live-%d.md" % index,
+                      outcome="pending", runtime_id=RUNTIME_OTHER,
+                      session_id=SESSION_B) for index in range(21)]
+    state_path = sched_state(tmp_path, children=live)
     acquired = mfo.acquire_child_create_permit(
         state_path, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
         FIRE_ISO, "ordinary", now_iso=NOW_ISO, now_ms=ORIGIN_SLOT_NOW_MS)
     assert acquired["status"] == "recorded", acquired
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert len(state["children"]) == 20
-    assert any(entry.get("automation_id") == ORIGIN_AUTO
-               for entry in state["children"])
-    assert not any(entry.get("target") == "docs/history/plans/filler-0.md"
-                   for entry in state["children"])
+    assert len(state["children"]) == 22
+    assert {entry["target"] for entry in live}.issubset(
+        {entry["target"] for entry in state["children"]})
     assert mfo.unresolved_permit_for_target(state["children"],
                                             TARGET_B) is not None
     # through the in-session discharge claim site
     state_path2, payload = parked_state(tmp_path, TARGET_A, "pair-trim.md")
     state2 = json.loads(state_path2.read_text(encoding="utf-8"))
-    state2["children"] = [snapshot] + filler
+    state2["children"] = json.loads(json.dumps(live))
     state_path2.write_text(json.dumps(state2, indent=2) + "\n",
                            encoding="utf-8")
     claimed = mfo.claim_parked_retry_discharge(
@@ -4835,41 +5486,9 @@ def test_trim_protection_pinned_at_production_append_sites(tmp_path):
         target=TARGET_B, now_iso=NOW_ISO, payload_root=str(tmp_path))
     assert claimed["status"] == "claimed", claimed
     state3 = json.loads(state_path2.read_text(encoding="utf-8"))
-    assert len(state3["children"]) == 20
-    assert any(entry.get("automation_id") == ORIGIN_AUTO
-               for entry in state3["children"])
-    assert not any(entry.get("target") == "docs/history/plans/filler-0.md"
-                   for entry in state3["children"])
-    # saturation: no safe victim (19 live rows plus the in-slot snapshot)
-    # defers both sites with an unchanged children list
-    protected = [child_row("docs/history/plans/held-%d.md" % index,
-                           outcome="pending") for index in range(19)]
-    protected.append(child_row(TARGET_A, automation_id=ORIGIN_AUTO,
-                               fire_at=FIRE_ISO, outcome="failed",
-                               note=ordinary_snapshot_note()))
-    state_path3 = sched_state(tmp_path, children=protected,
-                              name="acquire-saturated-state.json")
-    deferred = mfo.acquire_child_create_permit(
-        state_path3, TARGET_B, "execute", RUNTIME_LOCAL, SESSION_A,
-        FIRE_ISO, "ordinary", now_iso=NOW_ISO, cap=25,
-        now_ms=ORIGIN_SLOT_NOW_MS)
-    assert deferred["status"] == "deferred", deferred
-    assert deferred["reason"] == "child-permit-retention-saturated"
-    assert len(json.loads(
-        state_path3.read_text(encoding="utf-8"))["children"]) == 20
-    state_path4, payload4 = parked_state(tmp_path, TARGET_A, "pair-trim-b.md")
-    state4 = json.loads(state_path4.read_text(encoding="utf-8"))
-    state4["children"] = json.loads(json.dumps(protected))
-    state_path4.write_text(json.dumps(state4, indent=2) + "\n",
-                           encoding="utf-8")
-    deferred2 = mfo.claim_parked_retry_discharge(
-        state_path4, ORIGIN_AUTO, FIRE_MS, RUNTIME_LOCAL, SESSION_A,
-        target=TARGET_B, now_iso=NOW_ISO, payload_root=str(tmp_path),
-        cap=25)
-    assert deferred2["status"] == "deferred", deferred2
-    assert deferred2["reason"] == "child-permit-retention-saturated"
-    assert len(json.loads(
-        state_path4.read_text(encoding="utf-8"))["children"]) == 20
+    assert len(state3["children"]) == 22
+    assert {entry["target"] for entry in live}.issubset(
+        {entry["target"] for entry in state3["children"]})
 
 
 def test_r8_case7_guard_trace_then_ordinary_refusal_park_rules(tmp_path):

@@ -51,7 +51,7 @@ Read `{reviews_dir}` and `{tmp_dir}` from `.ai-playbook/facts.md` (opening TOML 
 2. If a round has **no unresolved blocking finding**, stop the loop early. The round that had no blocking finding, after fixes, is the final pass. When round 1 is already clean, there are no fixes and no further pass.
 3. If a round has blocking findings and the cap is not reached: fix them (step 3 below), commit, and start the next round.
 4. When the cap is reached with blocking findings: fix them, commit, and run **one final pass** (a fresh review of committed `HEAD`). Fix or drop each blocking finding it reports. Do not start another round.
-5. At exit, route every valid finding that you did not fix: a finding related to the reviewed change is dropped with `not important now` in the record. A finding not related to the change becomes one backlog item under `receiving-review` **Backlog capture**. State the final round, the fixed, dropped, and backlogged counts, and any blocking finding left, in the exit report.
+5. At exit, route every valid finding that you did not fix: a finding related to the reviewed change follows `receiving-review` **Backlog admission**. A finding not related to the change becomes one backlog item under `receiving-review` **Backlog capture**. List each held rule-backed finding in the exit report per `receiving-review` **Backlog admission**. State the final round, the fixed, dropped, and backlogged counts, and any blocking finding left, in the exit report. Also state whether committed `HEAD` is the head named in the Metadata of the last review record. When a fix, rebase, or squash followed that record, report "not ready to publish" and name the matched Risk-signal floor shape when there is one. In that case, when the diff matches the floor, advise the user to start a new review run on the committed head before any push. This loop starts no further round. This clause blocks nothing, and push stays an explicit user instruction under Rules item 5.
 
 A fix round never certifies itself. The final pass is a separate fresh review of committed `HEAD`.
 
@@ -61,7 +61,7 @@ A fix round never certifies itself. The final pass is a separate fresh review of
 |------|-------|--------------|
 | 1 | `doing-code-review` | Branch review mode. Write the record before you report to the user. |
 | 2 | Triage | Count findings with `Blocking: true` that are still `pending`. |
-| 3 | `receiving-review` | Only if the count is above 0: fix or drop each finding, update the Triage lines, then commit. |
+| 3 | `receiving-review` | Only if the count is above 0: fix or drop each finding per `receiving-review` **Backlog admission**, update the Triage lines, then commit. |
 | 4 | Commit | One iteration, one plain commit when fixes ran. Run `learn` over the round's records if the boundary rules of `execute-plan` (Light boundary) apply. |
 
 Do not merge step 3 fixes into the same round's step 1 verdict. Step 1 reports findings before fixes.
@@ -83,7 +83,7 @@ When a fix is later reverted, or a finding is dropped or deferred after a fix co
 ## Rules
 
 1. **Sub-agents:** launch `doing-code-review` with the panel from `review-agents/review-panel-selection.md`. Do not replace it with inline grep.
-2. **Targeted rounds:** after fixes, a focused round may run only the workers that owned a finding or whose area the fixes changed, plus `correctness-completeness`. The final pass uses the full panel selected for the change size.
+2. **Targeted rounds:** after fixes, a focused round may run only the workers that owned a finding or whose area the fixes changed, plus `correctness-completeness`. The final pass uses the panel that `review-agents/review-panel-selection.md` selects for the full diff. The Risk-signal floor, read from the full `BASE...HEAD` diff, overrides this allowance on every round.
 3. **Fix risk:** when fixes keep producing new findings in consecutive rounds, apply `receiving-review` **Fix-risk triage when fixes regenerate findings** before you fold more. If the same root issue recurs or records disagree, run `review-reconciliation` before the next round.
 4. **Commits:** never use subjects like `Close review loop` before exit.
 5. **Push:** requires explicit user instruction.
@@ -103,7 +103,7 @@ When a fix is later reverted, or a finding is dropped or deferred after a fix co
 ## Quick prompt (user-facing)
 
 ```text
-review-loop on current branch vs <base>. Run up to 3 review rounds. Stop early when a round has no blocking finding. End with one final pass. Route findings that stay unfixed to the backlog or drop them.
+review-loop on current branch vs <base>. Run up to 3 review rounds. Stop early when a round has no blocking finding. End with one final pass. Route findings that stay unfixed per receiving-review Backlog admission.
 If no base is named, the loop asks you to confirm the comparison base before round 1 (silent in unattended runs; the choice is recorded).
 ```
 

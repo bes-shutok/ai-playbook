@@ -237,6 +237,74 @@ def case_disjoint_branches_land_in_reverse_order(repo):
     case_disjoint_branches_land_in_either_order(repo, ("b", "a"))
 
 
+def case_preserve_commits_lands_witness_then_pin_after_tests(repo):
+    wt = repo.wts / "witness"
+    git(repo.root, "worktree", "add", "-q", "-b", "witness", str(wt), "main")
+    repo.commit(wt, "directive.txt", "D-18 changed\n", "rewrite directive")
+    witness_sha = git(wt, "rev-parse", "HEAD")
+    repo.commit(wt, "pin.txt", witness_sha + "\n", "pin directive witness")
+    test_cmd = (
+        'test "$(git rev-list --count main..HEAD)" = 2 && '
+        'test "$(git rev-parse HEAD^)" = "$(cat pin.txt)"'
+    )
+    rc, out = repo.land("witness", test_cmd=test_cmd, extra_args=["--preserve-commits"])
+    assert rc == 0, out
+    assert git(repo.root, "rev-parse", "main^") == witness_sha
+    assert git(repo.root, "rev-parse", "main") != witness_sha
+    assert git(repo.root, "show", "main:pin.txt") == witness_sha
+    assert git(repo.root, "rev-list", "--count", "main").splitlines()[0] == "3"
+
+
+def case_preserve_commits_test_failure_keeps_base_unchanged(repo):
+    wt = repo.branch("witness-fail", {"witness.txt": "first\n"})
+    repo.commit(wt, "pin.txt", "unrelated\n", "pin witness")
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("witness-fail", test_cmd="false", extra_args=["--preserve-commits"])
+    assert rc == 1 and "tests failed" in out, out
+    assert git(repo.root, "rev-parse", "main") == before
+    assert git(repo.root, "rev-list", "--count", "main..witness-fail") == "2"
+
+
+def case_preserve_commits_refuses_one_or_three_branch_commits(repo):
+    one = repo.branch("witness-one", {"one.txt": "one\n"})
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("witness-one", extra_args=["--preserve-commits"])
+    assert rc == 1 and "requires exactly two branch commits (found 1)" in out, out
+    assert git(repo.root, "rev-parse", "main") == before
+    assert git(repo.root, "rev-list", "--count", "main..witness-one") == "1"
+
+    wt = repo.wts / "witness-three"
+    git(repo.root, "worktree", "add", "-q", "-b", "witness-three", str(wt), "main")
+    repo.commit(wt, "one.txt", "one\n", "first")
+    repo.commit(wt, "two.txt", "two\n", "second")
+    repo.commit(wt, "three.txt", "three\n", "third")
+    rc, out = repo.land("witness-three", extra_args=["--preserve-commits"])
+    assert rc == 1 and "requires exactly two branch commits (found 3)" in out, out
+    assert git(repo.root, "rev-parse", "main") == before
+    assert git(repo.root, "rev-list", "--count", "main..witness-three") == "3"
+
+
+def case_preserve_commits_stops_if_main_moves_without_rewriting_witness(repo):
+    wt = repo.wts / "witness-moved"
+    git(repo.root, "worktree", "add", "-q", "-b", "witness-moved", str(wt), "main")
+    repo.commit(wt, "directive.txt", "D-18 changed\n", "rewrite directive")
+    witness_sha = git(wt, "rev-parse", "HEAD")
+    repo.commit(wt, "pin.txt", witness_sha + "\n", "pin directive witness")
+    marker = repo.wts / "moved-preserve"
+    runs = repo.wts / "preserve-runs"
+    cmd = (
+        f"echo run >> {runs}; if [ ! -e {marker} ]; then touch {marker}; "
+        f"git -C {repo.root} commit -q --allow-empty -m moved; fi"
+    )
+    rc, out = repo.land("witness-moved", test_cmd=cmd, extra_args=["--preserve-commits"])
+    assert rc == 1 and "refuses a moved base" in out, out
+    assert runs.read_text().splitlines() == ["run"]
+    assert git(wt, "rev-parse", "HEAD~1") == witness_sha
+    assert git(repo.root, "rev-list", "--count", "main..witness-moved") == "2"
+    assert git(wt, "show", "witness-moved:pin.txt") == witness_sha
+    assert git(repo.root, "rev-parse", "main^") != witness_sha
+
+
 def case_single_wip_commit_lands_with_a_branch_derived_subject(repo):
     branch = "plan/one-wip"
     wt = repo.wts / "one-wip"
@@ -564,6 +632,7 @@ def case_usage_names_the_operator_ack_flag_and_ack_file(repo):
     usage = next(ln for ln in text.splitlines() if "usage: land <task-branch>" in ln)
     assert "[--operator-ack]" in usage  # the runtime usage_error line, not the header
     assert "~/.ai-playbook/lean-check-acks.json" in text  # the ack file lives in the header
+    assert "--preserve-commits" in usage
 
 
 def case_acked_landing_forwards_a_skip_note_for_a_skipped_plan(repo):

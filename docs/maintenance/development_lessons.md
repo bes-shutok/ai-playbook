@@ -695,3 +695,5 @@ operations. Use the current execute-plan skill and runtime contract for runs.
 #655: A Digest Cross-Check Reproduces the Recorded Derivation, Not an Adjacent Hash (family-h1.md)
 #656: A Shared-Selector Membership Widening Pins Every Pre-Existing Arm, Not Only the Added One (family-c.md)
 #657: Verify Helpers Over Primary-Only Audit Homes Run Against the Primary Checkout (family-b.md)
+#658: A Mechanical Verdict Grep Reads the Whole Record, So Keep Gate Tokens Out of Finding Titles (family-h1.md)
+#659: A New Lens Rule Sits Under the Phase Whose Run Condition Covers Its Target Diffs (family-h1.md)

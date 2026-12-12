@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-07
-for:
-  - docs/history/backlog/2026-12-07-runtime-manifest-plan-scope-gap.md
-  - docs/history/plans/2026-12-11-runtime-manifest-plan-scope-gap.md
+for: []
 answer: "1"
 ---
 

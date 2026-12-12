@@ -7,6 +7,8 @@ description: "Full plan lifecycle; create, edit, and complete implementation pla
 
 **Documentation paths:** read the path roots from the opening TOML block in `.ai-playbook/facts.md` (see `using-skills` Step 0). The roots: `{plans_dir}`, `{plans_completed_dir}`, `{backlog_dir}`, `{backlog_completed_dir}`, `{reviews_dir}`, `{tmp_dir}`, and `{rfcs_dir}`. Do not hardcode `docs/plans/` unless TOML keys are missing and on-disk exploration shows that layout.
 
+Load the optional project extension via `using-skills` Step 0 during discovery. Planning alone never reports an implementation.
+
 **Announce at start (create):** "I'm using the plans skill to create the implementation plan."
 
 **Announce at start (update / complete):** "I'm using the plans skill to update the plan." (or "…mark the plan complete.")

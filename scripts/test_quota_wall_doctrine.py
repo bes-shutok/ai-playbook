@@ -834,6 +834,9 @@ def _committed_records() -> dict[str, str]:
 # actually walks. A future sanctioned landing extends this constant by one
 # entry and the suite stays green.
 SANCTIONED_LANDING_SHAS = (
+    # D-18 reset routing first landing commit. The following commit carries
+    # this witness pin so the joined history is verifiable before merge.
+    "21cc342b9c36dd39445e4df2ef731d32fcc93cfa",
     "b00c0b7d4b2a56c2c57ba6ec7f19e6b76f295fb2",
     "843cc9709e12aa1255a24d483cd4a092e5d8dd26",
     # 685c49d54 (stop-boundary-rederivation landing): rewrote D-18 (the
@@ -1670,16 +1673,77 @@ def _work_conservation_duty_paragraph() -> str:
     return block
 
 
+def _quota_pause_resume_duty_paragraph() -> str:
+    text = TEMPLATE_AUTHORING.read_text(encoding="utf-8")
+    marker = "QUOTA-PAUSE RESUME-ARM DUTY"
+    marker_at = text.find(marker)
+    assert marker_at != -1, "quota-pause resume-arm duty absent from authoring blueprint"
+    start = text.rfind("\n", 0, marker_at) + 1
+    end = text.find("\n\n", start)
+    block = text[start:] if end == -1 else text[start:end]
+    assert block.startswith(marker), "pin bound a non-definition occurrence of the duty marker"
+    return block
+
+
 def test_work_conservation_wall_leg_pins_the_reset_anchored_successor():
     block = _work_conservation_duty_paragraph()
     # The wall leg writes both standing parks before the exit.
     assert "quota-pause-resume" in block
     assert "stop-before-exhaustion" in block
-    # The reset-plus-margin arming literals (the landed arming shape).
-    assert "reset_at_epoch plus the standing 10-minute arming margin" in block
-    assert "reset-anchored successor" in block
-    assert (
-        "agents/skills/maintenance/zcode-scheduling-primitives.md" in block
-    )
-    # The wall leg arms before the exit, never after it.
+    assert "quota-policy.md Reset successor and the loaded adapter" in block
     assert "before the exit" in block
+
+
+def test_quota_pause_resume_arm_excludes_explicit_operator_stops():
+    block = _quota_pause_resume_duty_paragraph()
+    assert "apply at every mid-mandate quota pause" in block
+    assert "explicit current stop or pause order exits without arming per D-17/D-18" in block
+    assert "apply at every mid-mandate stop" not in block
+
+
+def _maintenance_policy(name):
+    return (TEMPLATE_AUTHORING.parent / f"{name}.md").read_text(encoding="utf-8")
+
+
+def test_reset_successor_requires_fresh_non_early_carrier_evidence():
+    policy = _maintenance_policy("quota-policy")
+    rule = next(line for line in policy.splitlines() if line.startswith("- Reset successor:"))
+    assert "primary `reset_at_epoch` plus one second" in rule
+    assert "Reject clamped, stale, unresolved, or past reset times" in rule
+    assert "requested instant if seconds are verifiable" in rule
+    assert "earliest verified supported instant at or after it" in rule
+    assert "fresh listing for new and reused records, including already-exists" in rule
+    assert "early or stale observation cannot prove coverage" in rule
+    assert "re-probes primary quota before work" in rule
+    assert "existing fallback" in rule
+
+    stop_arm = next(line for line in policy.splitlines() if "Stop-before-exhaustion arm" in line)
+    assert "timed resume routed through Reset successor and the loaded runtime adapter" in stop_arm
+    assert "reset-minute resume carrier remains exempt from the distribution rule's spacing evaluation" in stop_arm
+    assert "timed resume at window start" not in stop_arm
+
+
+def test_reset_successor_adapters_verify_reuse_or_report_no_timed_create():
+    claude = _maintenance_policy("claude")
+    assert "Read back each new or reused enabled match against Reset successor and the coverage window" in claude
+    zcode = _maintenance_policy("zcode-scheduling-primitives")
+    assert "fresh listed fire time within coverage" in zcode
+    assert "Already-exists requires the same verification" in zcode
+    codex = _maintenance_policy("codex")
+    assert "no verified timed-create surface" in codex
+    assert "GMT+8" not in claude
+    assert "GMT+8" not in codex
+
+
+def test_reset_successor_routes_primary_pause_and_zcode_wall_evidence():
+    policy = _maintenance_policy("quota-policy")
+    assert "D-18 primary pauses also use Reset successor before stopping" in policy
+    assert "Secondary-only pressure stays report-only" in policy
+    coverage = _maintenance_policy("scheduling")
+    assert "A verified wall" in coverage
+    assert "below-start-threshold withhold" in coverage
+    assert "a primary pause,a secondary-only report" in coverage
+    assert "GMT+8" not in policy
+    assert "convert ZCode wall time from GMT+8" in _maintenance_policy(
+        "zcode-quota-effort"
+    )

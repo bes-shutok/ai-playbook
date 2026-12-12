@@ -2,31 +2,22 @@
 asked: 2026-12-04
 for:
   - docs/history/backlog/2026-12-05-typed-resume-order-skips-parked-resume-rederivation.md
-  - docs/history/plans/2026-12-05-typed-resume-order-skips-parked-resume-rederivation.md
   - docs/history/plans/completed/2026-12-07-review-panel-misses-design-config-readability.md
-  - docs/history/plans/2026-12-12-review-loop-ignores-panel-floor-and-unreviewed-head.md
-  - docs/history/plans/2026-12-09-primary-checkout-strand-remedies.md
   - docs/history/backlog/2026-12-06-idle-quota-exhaustion-stalls-audit-dispatch-leg.md
-  - docs/history/plans/2026-12-09-idle-quota-exhaustion-stalls-audit-dispatch-leg.md
   - docs/history/backlog/2026-12-04-stuck-worktree-census-gaps.md
-  - docs/history/plans/2026-12-09-stuck-worktree-census-gaps.md
+  - docs/history/backlog/2026-12-13-intermediate-review-lacks-governing-doc-and-origin-row.md
+  - docs/history/backlog/2026-12-13-address-step-has-no-inline-arm-for-small-prose-fixes.md
+  - docs/history/plans/2026-12-13-execute-plan-review-loop-context-and-inline-fix.md
   - docs/history/backlog/2026-12-06-entry-selection-ignores-runtime-affinity.md
-  - docs/history/plans/2026-12-09-entry-selection-ignores-runtime-affinity.md
   - docs/history/backlog/2026-12-07-cert-fallback-answered-dir-override-parity.md
-  - docs/history/plans/2026-12-09-cert-fallback-answered-dir-override-parity.md
   - docs/history/backlog/2026-12-07-session-rem-codex-adapter-residual-skip.md
-  - docs/history/plans/2026-12-09-session-rem-codex-adapter-residual-skip.md
-  - docs/history/plans/2026-12-11-plan-premise-probes-and-rule-deviation.md
-  - docs/history/plans/2026-12-11-stack-run-gates-check-no-artifact.md
   - docs/history/backlog/2026-12-12-closed-string-sets-and-dependent-config-unchecked.md
   - docs/history/backlog/2026-12-12-documentation-lens-never-asks-for-missing-rationale.md
   - docs/history/backlog/2026-12-12-fail-open-and-cleanup-catch-misses-error-types.md
   - docs/history/backlog/2026-12-12-set-if-absent-reread-race-missing-from-matrix.md
   - docs/history/backlog/2026-12-12-third-party-text-and-behavior-claims-unverified.md
-  - docs/history/plans/2026-12-12-review-catalog-lines-for-five-stack-run-gaps.md
   - docs/history/backlog/2026-12-12-review-panel-downsized-on-risk-bearing-rounds.md
   - docs/history/backlog/2026-12-12-branch-published-while-last-review-says-not-ready.md
-  - docs/history/plans/2026-12-12-review-loop-ignores-panel-floor-and-unreviewed-head.md
 answer: "Analyze all answers so far for the patterns where I always agree to see how we can reduce the frequency of asking and delegate using the less harmful decision by AI first. Create backlog and investigate it"
 ---
 # Question: Should the agent proceed without asking when the fix is the recommended less-harmful option, and ask only for the operator-only classes?

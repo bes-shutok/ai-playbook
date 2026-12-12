@@ -4,6 +4,7 @@ Additional review context for Kotlin/Spring projects. Append to each sub-agent p
 
 ## Kotlin-Specific Concerns
 
+- In fail-open paths, handle `NotImplementedError` as recoverable when policy allows; in suspend code, rethrow `CancellationException` before handling, and rethrow `VirtualMachineError` unconditionally. Use `finally` for must-run cleanup when a failure could skip it.
 - **Null safety**: Kotlin's type system distinguishes nullable (`T?`) from non-nullable (`T`). Flag:
   - Unnecessary `!!` (non-null assertion) when safe call (`?.`) or `let` would work
   - Platform types from Java interop used without null checks

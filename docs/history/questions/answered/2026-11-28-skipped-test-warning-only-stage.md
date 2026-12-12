@@ -2,7 +2,6 @@
 asked: 2026-11-28
 for:
   - docs/history/backlog/2026-11-06-execute-plan-skipped-tests-pass-as-validation-evidence.md
-  - docs/history/plans/2026-11-29-skipped-test-warning-only-validation-evidence.md
 answer: "Yes, stage warning-only reporting now; leave the hard block for a later, witnessed promotion."
 ---
 # Question: Should the shared workflows report skipped tests as a warning before any blocking rule is considered?

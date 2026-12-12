@@ -2,7 +2,6 @@
 asked: 2026-12-07
 for:
   - docs/history/backlog/2026-12-07-stalled-session-claims-hold-plans-no-release-arm.md
-  - docs/history/plans/2026-12-07-claim-stall-release-arm.md
 answer: "Sure, option 4 then. Plus: change 'The 7-day stale threshold' to 1 day or 24h. I don't like option 1 because it discards all the work done so far, but we can do it if there were no progress. I dislike option 2 because it still leaves the stale branch and after completion it will probably leave it too, which is not ideal."
 ---
 # Question: Should the survey release a plan claim when its holder session has stopped?

@@ -52,7 +52,7 @@ Declaration findings are ordinary (non-blocking) when the plan misses its drivin
 
 Read `review-agents/review-panel-selection.md` for the panel. Launch the selected workers in parallel, in waves of at most three, each with a bounded wait (15 minutes). Retry a failed or timed-out worker once. A worker that still fails is recorded as failed. Then replace its lens or record degraded coverage. Never wait without a deadline. While records carry degraded coverage until an answer records a working invocation, lenses run in-session as the deliberate primary path.
 
-Each worker receives the full plan, relevant source excerpts, its lens catalogs, the project `CLAUDE.md`, and this framing: "You are reviewing an IMPLEMENTATION PLAN, not a code diff. Apply your pattern catalog to the changes the plan proposes." Repo-specific rules win over catalog defaults. Output uses the shared fields of `review-agents/severity-calibration.md`. Workers launch no children and make no git changes in the reviewed repository. Each worker prompt spells every required catalog as its exact path (`review-agents/<catalog>.md`, severity calibration included); a catalog named by adjective alone invites a guessed filename.
+Each worker receives the full plan, relevant source excerpts, its lens catalogs, the project `CLAUDE.md`, and this framing: "You are reviewing an IMPLEMENTATION PLAN, not a code diff. Apply your pattern catalog to the changes the plan proposes." Repo-specific rules win over catalog defaults. Add two warning-only questions, never readiness blockers, each answerable in one line: "Are the plan's named files tracked and not ignored, and do its service or container witnesses name a runner with verified skip-or-error behavior before PR creation?" and "Does any plan decision contradict a stated repository rule; if so, is an operator decision recorded?" Report a conflict that has no recorded operator decision as a non-blocking Low finding; a conforming decision is not flagged. Output uses the shared fields of `review-agents/severity-calibration.md`. Workers launch no children and make no git changes in the reviewed repository. Each worker prompt spells every required catalog as its exact path (`review-agents/<catalog>.md`, severity calibration included); a catalog named by adjective alone invites a guessed filename.
 
 | Worker | Lenses and plan focus |
 |--------|-----------------------|
@@ -106,7 +106,7 @@ Report to the user:
 4. After the final pass, write each remaining blocking finding in the plan under `## Residual findings` with its consequence, or fix it. Report the residuals to the user. The user decides whether to execute.
 5. When fixes keep producing new findings across consecutive rounds, or the same root issue recurs, run `review-reconciliation` before the next round.
 
-Related findings follow the backlog admission rule: fix them or drop them. Only findings not related to the plan become backlog items.
+Related findings follow `receiving-review` Backlog admission. Only findings not related to the plan become backlog items.
 
 ## Signal-to-noise rules
 

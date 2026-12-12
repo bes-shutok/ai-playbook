@@ -5,7 +5,6 @@ for:
   - docs/history/backlog/2026-12-09-ceiling-boundary-walk-outcome-unverified.md
   - docs/history/backlog/2026-12-09-no-size-bounded-unit-pick-under-partial-headroom.md
   - docs/history/backlog/2026-12-09-occupied-claim-census-lacks-progress-evidence.md
-  - docs/history/plans/2026-12-09-indefinite-operation-dispatch-continuation.md
 ---
 
 # Question: which remedies may land so the maintenance loop keeps picking until no tasks or the 5h wall, with the successor scheduled right after the wall?

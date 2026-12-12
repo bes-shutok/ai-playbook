@@ -193,7 +193,7 @@ Record format (one `## D-<n>: <title>` section per directive):
     - **Exit tokens** (recorded in the turn's `decision_reason` or the closing report):
         - continuing in-session per D-17 or the parent's cadence is no exit and records no token;
         - the eligible queue emptying stops the loop and records `loop-exit:queue-empty`; dry authoring queue-empty requires no eligible uncovered group after investigate Stage 0/1, one group per permitted pass, no monitor-investigation repeat;
-        - the primary 5h quota pause records `loop-exit:quota-wall` and arms the reset-anchored successor at the probe's `reset_at_epoch` plus the standing arming margin before stopping (the arming shape: agents/skills/maintenance/zcode-scheduling-primitives.md, Reset-anchored successor bullet);
+        - the primary 5h quota pause records `loop-exit:quota-wall` and runs Reset successor before stopping (agents/skills/maintenance/quota-policy.md and the loaded runtime adapter);
         - a blocked stop records `loop-exit:blocked-retry` and arms one bounded retry successor through the chaining duty's arm shape and consult (agents/skills/maintenance/decisions.md, Occupied-lane chaining bullet), its payload re-deriving the block from disk before any dispatch;
         - after two consecutive blocked retries over the same block the session parks for the operator, recording `loop-exit:operator-park` (the automation-cap ladder-terminal park included);
         - an explicit current stop or pause order still stops without arming (D-17 preserved), recording `loop-exit:operator-stop` with the stop reason.

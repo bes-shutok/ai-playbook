@@ -5,7 +5,6 @@ for:
   - docs/history/backlog/2026-11-28-required-suite-shard-label-wraps-real-failures.md
   - docs/history/prompts/plan/2026-11-28-required-suite-shard-label-misclassification.md
   - docs/history/prompts/plan/2026-11-29-required-suite-zero-failure-flap-retry.md
-  - docs/history/plans/2026-11-29-required-suite-shard-label-misclassification.md
 answer: "first for \"timeout\" - we shouldn't really stop scripts which are still running just because of timeout which can easily vary depending on the laptop load. Timeout should only be a thing during script updates and testing, noy mandane use And healthiness of the script should be pulable e.g. by its logs (it should produce logs or at least health updates each 30 seconds or so. If counts are wrong and we suspect its because of paralel landings we definetely can rerun but we might consider a pause of 1m as an option before reruning. Actually we can have a typical scaling retry approach here with total max of 10m. Reorder rider: Allow the reorder (Recommended)"
 ---
 # Question: Should the required-suite runner retry its zero-failure load flaps, or does the corpus-side discipline stay the disposition?

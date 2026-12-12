@@ -77,7 +77,8 @@ When a generic enqueue API accepts typed jobs:
    only enter through the dedicated port method that enforces those invariants.
 2. Dedupe-race lookups must reject foreign job types occupying the same key.
 3. Pattern: `implementation#typed-enqueue-door`.
-- Does the earliest startup gate (a pre-boot environment post-processor, a fail-fast initializer on configuration properties, or a fail-fast binder) enforce documented formats (ISO alpha-2, enum set, regex), or can a bad value pass trim/uppercase and fail later with a vague error?
+- Does the earliest startup gate (pre-boot processor, fail-fast initializer, or binder) enforce formats such as ISO alpha-2, enum sets, or regexes?
+- Can trim/uppercase let invalid values reach a vague later failure, or can relations between dependent properties pass validation? Stage Low unless calibration promotes.
 
 ## Runtime wiring trace (evidence requirement)
 
@@ -93,7 +94,7 @@ Weak or missing tests for wired code stay owned by the `testing` lens (`review-p
 ## Missing Error Handling
 
 1. What happens when inputs are None, empty, or malformed?
-2. Are all failure paths specified, including failures in a fail-open callback's diagnostic reporting and other failure classes delivered by the host? Require the callback to contain every failure without changing the host operation's result.
+2. Are all failure paths specified, including failures in a fail-open callback's diagnostic reporting and other failure classes delivered by the host? Require fail-open paths to contain every recoverable failure without changing the host operation's result, then rethrow fatal errors. For a must-run cleanup path (release, unlock, or context reset), use `finally` when base exceptions do not cover runtime errors.
 3. Are partial-success scenarios handled (e.g. some items succeed, some fail)?
 
 **Ownership (tiered):** wiring, integration, completeness, return-value propagation, API schema alignment, config/env gaps. Do not report runtime algorithm bugs when wiring is correct, or structural layer violations (see `review-panel-selection.md`).

@@ -92,6 +92,8 @@ Process each dirty side repo (`skills_repo_path`, `shared_docs_dir`, facts or do
 
 ## Step 5: Report outcome to the user
 
+For each completed change affecting responsibilities, interfaces, location or workflow, run `python3 -I ~/.agents/skills/using-skills/extension.py report TOPIC REF...` from the resulting checkout once per revision and topic (see `using-skills` Step 0). Use a lowercase hyphenated topic and approved relative technical paths only. Skip planning, routine edits and extension-generated changes. Never include record values, diffs or messages.
+
 Never end `/done` silently. Send a short summary:
 
 - Project repo: report the commit and branch outcome required by the loaded placement module. Otherwise report **working tree clean** with `git log -1 --oneline`.

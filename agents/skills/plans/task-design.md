@@ -33,3 +33,9 @@ When a plan modifies domain types (value objects, entities, enums) in a large fi
 - If the affected types form a cohesive aggregate, propose extracting them to a new module under `domain/` or `application/`. A cohesive aggregate means related domain types that work together.
 - Place the extraction task AFTER the GREEN tasks (implementation works) but BEFORE the final validation task.
 - The extraction task must verify no circular imports and update all import paths in tests and production code.
+
+## Runtime deployment scope
+
+`Investigation Quality Requirements` covers evidence tracing, `TDD Task Ordering` covers test sequence, and `DDD Extraction` covers domain-type extraction; none covers runtime deployment scope.
+
+When a repository has an explicit runtime manifest and a task adds or splits a script imported by a deployed entry, include the manifest file and script path in the task's `Files:` list, ensure the manifest admits the script, and require the repository's deployer and import-closure verifier in validation.

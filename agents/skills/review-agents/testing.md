@@ -28,6 +28,10 @@ When the diff adds or changes a **request-boundary** component that the runtime 
 4. Resolve the local harness type, class-name convention, and runner split from the **Guideline Pack** the orchestrator attached (shared language guidelines; when company-scoped, **company guidelines together with project guidelines**; plus sibling tests in this repo). Do **not** invent a project-specific suffix or runner name in this catalog.
 5. Pattern: `testing#harness-fidelity-gap`. Default **Medium** when the boundary owns a public status or error envelope (for example body-size limits, auth gates, admission control).
 
+## Third-party stand-ins
+
+A fixture for third-party text or an exception must come from the real class. Or it must quote a pinned version. A hand-written plausible message is a finding when production code parses, matches, or branches on that text. The test stays green when real input differs. Stay silent when the test controls the string and the code treats it as opaque. Pattern: `testing#third-party-stand-in`; stage Low.
+
 ## Layer-Confused Coverage
 
 When a new or changed public application/service method has two or more control-flow arms:

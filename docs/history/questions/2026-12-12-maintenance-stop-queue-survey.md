@@ -2,7 +2,7 @@
 asked: 2026-12-12
 for:
   - docs/history/backlog/2026-12-11-maintenance-stops-after-one-plan.md
-answer: ""
+answer: "1"
 ---
 # Question: Can you provide the missing queue survey from the stopped maintenance run?
 

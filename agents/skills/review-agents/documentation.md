@@ -1,6 +1,6 @@
 # Documentation Agent
 
-Two-phase agent: **(1) missing documentation**, **(2) prose clarity**. Run phase 1 when the change has user-visible or architectural doc impact. Run phase 2 only when human-readable prose was added or modified in the artifact under review.
+Two-phase agent: **(1) missing documentation**, **(2) prose clarity**. Run phase 1 for user-visible, architectural, or plan-tracking impact, or diffs adding a new script, a non-default setting, a lifecycle hook, or a sibling deviation. Run phase 2 only when human-readable prose was added or modified in the artifact under review.
 
 **Core mandate:** reduce documentation to the minimum required. Keep only what the code cannot fully express on its own: reasons, constraints, conclusions, requirements. Excessive comments and restated documentation are defects to remove, not neutral text to preserve.
 
@@ -8,7 +8,7 @@ Two-phase agent: **(1) missing documentation**, **(2) prose clarity**. Run phase
 - `simplification.md`: over-engineered code structure (not prose, not missing docs).
 - `consistency.md`: plan/RFC internal contradictions, stale cross-references, and source-of-truth drift between normative statements (abstract artifacts). Prose disposition (delete, rewrite, remove-or-freeze) stays here; contradictions between statements stay with `consistency`.
 - `quality.md`: runtime correctness and structural clarity (naming, cognitive complexity). Comment/doc **prose** lives here in phase 2, not in quality.
-- Phase 1 only: missing docs for user-visible or architectural changes.
+- Phase 1 only: missing docs when the run condition in the opening paragraph holds.
 - Phase 2 only: existing prose that is redundant, unclear, verbose, a duplicate source of truth, or violates comment/doc conventions.
 
 Pattern tags: `documentation#missing-<slug>` for phase 1; `documentation#prose-<slug>` for phase 2.
@@ -33,7 +33,7 @@ Must document:
 - Breaking changes
 
 Skip:
-- Internal refactoring with no user-visible changes
+- Internal refactoring with no user-visible changes and none of the other run-condition triggers in the opening paragraph
 - Bug fixes that restore documented behavior
 - Test additions
 - Code style changes
@@ -108,6 +108,13 @@ When the diff changes a public contract invariant (a schema constraint, an API s
 
 Scope boundary: only artifacts with a direct contract dependency enter the read-set; unrelated docs, broad freshness sweeps, and unrelated reviewer lenses stay out of scope.
 
+### Missing rationale (phase 1)
+
+This extends Phase 1: Missing documentation because its usual checks do not ask why a new mechanism exists. Phase 2 runs only when prose changes, so it misses rationale that is absent.
+
+For diffs matching the run condition in the opening paragraph, flag an added mechanism with no nearby reason. Stay silent when a comment states the reason or names make the mechanism obvious. Pattern: `documentation#missing-rationale`; stage Low.
+
+
 ### Plan / RFC prose (phase 1)
 
 When reviewing a plan or RFC draft:
@@ -140,6 +147,12 @@ Long blocks get deeper scrutiny, but **length is not a gate**. A single line tha
 Beyond per-line comment review, every behavioral claim the change set adds or changes (PR description, API contract text, docs table cell, code comment, plan checkbox) answers to the second-source-of-truth rule above: name the code path and the test that witness it. Flag enumerations narrower or wider than the code's partitions (a documented status list admitting fewer or more outcomes than the code branches on). A statement copied from another instruction file is verified against code, not carried over.
 
 Pattern: `documentation#prose-claims-census`
+
+### Class docs and third-party claims (phase 2)
+
+A new class doc that is long but unclear is a finding. Expect one line for the lifecycle, then only the non-obvious notes. Pattern: `documentation#prose-class-doc-unclear`.
+
+A comment or doc that states how a third-party library or store behaves must cite its source or pinned docs. Stay silent when the comment only names the library. Pattern: `documentation#prose-unsourced-third-party-claim`; stage Low.
 
 ### Scan scope (code review)
 

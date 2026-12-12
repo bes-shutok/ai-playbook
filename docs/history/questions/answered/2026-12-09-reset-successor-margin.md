@@ -2,7 +2,6 @@
 asked: 2026-12-09
 for:
   - docs/history/backlog/2026-12-09-reset-successor-ten-minute-margin-conflicts-with-request.md
-  - docs/history/plans/2026-12-10-runtime-scoped-reset-successors.md
 answer: "First of all, \"agents/skills/maintenance/zcode-scheduling-primitives.md\" is for zcode by name; we should have a separate rule for each agent type. We might need to extract each agent's details from the generic instruction and name those accordingly. Otherwise, I agree with option 1, but maybe add one second just for safety."
 ---
 # Question: Should the reset successor use the exact reset time without its ten-minute margin?

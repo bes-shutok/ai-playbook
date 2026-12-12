@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # land_squash.sh: land a task branch on the base branch with rebase, test, fast-forward.
 #
-#   land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack]
+#   land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack] [--preserve-commits]
 #
-# Outside the lock: squash the branch to one commit (in its own worktree), rebase
-# it onto the base, run the test command. Inside the merge lock (done-lock.sh
+# Outside the lock: squash the branch to one commit (in its own worktree), or
+# preserve its commits when explicitly requested, rebase it onto the base, run
+# the test command. Inside the merge lock (done-lock.sh
 # merge-*, held only for the merge): the primary checkout must be on the base
 # branch, then `git merge --ff-only` updates ref, index, and tree together.
 # If the rebase conflicts, the base moved, or the merge refuses: release the
@@ -74,17 +75,18 @@ holder_facts() {
   HOLDER_FACTS="(holder $branch at $tip, $age)"
 }
 
-[[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack]"
+[[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack] [--preserve-commits]"
 shift
 BRANCH="${1:-}"; [[ -n "$BRANCH" ]] || usage_error "missing task branch"
 shift
-TEST_CMD=""; PRIMARY=""; BASE="main"; ACK_FLAG=""
+TEST_CMD=""; PRIMARY=""; BASE="main"; ACK_FLAG=""; PRESERVE_COMMITS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --test-cmd) TEST_CMD="${2:-}"; shift 2 ;;
     --primary) PRIMARY="${2:-}"; shift 2 ;;
     --base) BASE="${2:-}"; shift 2 ;;
     --operator-ack) ACK_FLAG="--operator-ack"; shift ;;
+    --preserve-commits) PRESERVE_COMMITS=1; shift ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -118,8 +120,19 @@ release_lock() {
 prepare() {
   local fork count msg
   fork="$(git -C "$WT" merge-base "$BASE" "$BRANCH")" || stop "no merge base with $BASE"; count="$(git -C "$WT" rev-list --count "$fork..$BRANCH")"
-  msg="$(git -C "$WT" log --format=%s "$fork..$BRANCH" | awk 'NF && !/^wip:/ { print; found=1; exit } END { if (!found) exit 1 }')" || { [[ "$BRANCH" == */* ]] && msg="${BRANCH%%/*}: ${BRANCH#*/}" || msg="land: $BRANCH"; }
-  if [[ "$count" -gt 1 ]]; then git -C "$WT" reset -q --soft "$fork" && git -C "$WT" commit -q -m "$msg" || stop "squash failed"; elif [[ "$(git -C "$WT" log --format=%s -1 "$BRANCH")" != "$msg" ]]; then git -C "$WT" commit -q --amend -m "$msg" || stop "subject normalization failed"; fi
+  if [[ "$PRESERVE_COMMITS" -eq 1 && "$count" -ne 2 ]]; then
+    stop "--preserve-commits requires exactly two branch commits (found $count)"
+  fi
+  if [[ "$PRESERVE_COMMITS" -eq 1 && "$fork" != "$(git -C "$WT" rev-parse "$BASE")" ]]; then
+    stop "--preserve-commits refuses a moved base because rebasing would rewrite the pinned witness SHA"
+  fi
+  if [[ "$PRESERVE_COMMITS" -eq 0 ]]; then
+    msg="$(git -C "$WT" log --format=%s "$fork..$BRANCH" | awk 'NF && !/^wip:/ { print; found=1; exit } END { if (!found) exit 1 }')" || { [[ "$BRANCH" == */* ]] && msg="${BRANCH%%/*}: ${BRANCH#*/}" || msg="land: $BRANCH"; }
+    if [[ "$count" -gt 1 ]]; then git -C "$WT" reset -q --soft "$fork" && git -C "$WT" commit -q -m "$msg" || stop "squash failed"; elif [[ "$(git -C "$WT" log --format=%s -1 "$BRANCH")" != "$msg" ]]; then git -C "$WT" commit -q --amend -m "$msg" || stop "subject normalization failed"; fi
+  fi
+  if [[ "$PRESERVE_COMMITS" -eq 1 ]]; then
+    return 0
+  fi
   if ! git -C "$WT" rebase -q "$BASE" >/dev/null 2>&1; then
     git -C "$WT" rebase --abort >/dev/null 2>&1
     return 1

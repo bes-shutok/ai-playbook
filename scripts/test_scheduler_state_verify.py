@@ -10,7 +10,7 @@ passes; every test carries the plan's class tag in its docstring
 Contract homes the fixtures derive from (read at authoring; the fixture is the
 mirror, the modules stay the source of record):
 - agents/skills/maintenance/state-file.md: the schema-4 field example, the
-  targeted-edit discipline, and the children keep-last-20 cap;
+  targeted-edit discipline, and child-entry structural validation;
 - agents/skills/maintenance/survey-arms.md (the carrier-liveness consult
   bullet): the carrier-liveness notes newest-30 prefix-scoped cap;
 - scripts/OUTCOME_CONTRACT.md: the four-outcome vocabulary (exit 0 pass,
@@ -253,18 +253,15 @@ def test_required_field_removed_names_field_exit_1(tmp_path):
     assert state.read_bytes() == before[0], "the verifier wrote the checked file"
 
 
-def test_children_over_keep_cap_exit_1(tmp_path):
-    """[class: REPOSITORY_TEST] A children array of 21 entries (the recorded
-    keep cap is 20): exit 1 naming the children keep-cap."""
+def test_children_over_old_keep_cap_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] Structurally valid children arrays above
+    the retired count cap pass while entry-shape validation stays active."""
     state = write_fixture(tmp_path, children=children_entries(21))
 
     proc = run_verifier(state, tmp_path)
 
-    assert proc.returncode == 1
-    text = combined(proc)
-    assert "children" in text, text
-    assert "20" in text, text
-    assert final_outcome(proc) == "OUTCOME: fail"
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
 
 
 def test_carrier_liveness_over_cap_exit_1(tmp_path):
@@ -639,9 +636,8 @@ def test_dead_stdout_pipe_exit_3_no_traceback(tmp_path):
     assert "Traceback" not in stderr, stderr
 
 
-def test_children_at_keep_cap_exit_0(tmp_path):
-    """[class: REPOSITORY_TEST] Exactly 20 children (at the cap, not over):
-    exit 0; pins the cap polarity so an off-by-one regression fails."""
+def test_twenty_children_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] Twenty structurally valid child rows pass."""
     state = write_fixture(tmp_path, children=children_entries(20))
 
     proc = run_verifier(state, tmp_path)
@@ -685,7 +681,7 @@ def test_no_arg_from_subdir_resolves_repo_anchor(tmp_path):
     assert init.returncode == 0, combined(init)
 
     anchor_state = write_fixture(repo / ".ai-playbook")
-    write_fixture(subdir / ".ai-playbook", children=children_entries(21))
+    write_fixture(subdir / ".ai-playbook", children=[True])
 
     proc_pass = subprocess.run(
         [sys.executable, str(SCRIPT)],
@@ -696,7 +692,7 @@ def test_no_arg_from_subdir_resolves_repo_anchor(tmp_path):
     assert final_outcome(proc_pass) == "OUTCOME: pass"
     assert str(anchor_state.resolve()) in proc_pass.stdout, proc_pass.stdout
 
-    write_fixture(repo / ".ai-playbook", children=children_entries(21))
+    write_fixture(repo / ".ai-playbook", children=[True])
     write_fixture(subdir / ".ai-playbook")
 
     proc_fail = subprocess.run(
@@ -706,7 +702,7 @@ def test_no_arg_from_subdir_resolves_repo_anchor(tmp_path):
     )
     assert proc_fail.returncode == 1, combined(proc_fail)
     assert final_outcome(proc_fail) == "OUTCOME: fail"
-    assert "children" in proc_fail.stdout.lower(), proc_fail.stdout
+    assert "children[0]" in proc_fail.stdout, proc_fail.stdout
 
 
 def test_checked_file_bytes_and_mtime_unchanged(tmp_path):
@@ -719,10 +715,11 @@ def test_checked_file_bytes_and_mtime_unchanged(tmp_path):
     assert proc.returncode == 0, combined(proc)
     assert snapshot(clean) == clean_before, "clean run touched the checked file"
 
-    finding = write_fixture(tmp_path / "finding", children=children_entries(21))
+    finding = write_fixture(tmp_path / "finding", children=[True])
     finding_before = snapshot(finding)
     proc = run_verifier(finding, tmp_path)
     assert proc.returncode == 1
+    assert "children[0]" in combined(proc), combined(proc)
     assert snapshot(finding) == finding_before, "finding run touched the checked file"
 
 

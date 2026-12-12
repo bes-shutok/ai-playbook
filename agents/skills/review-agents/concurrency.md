@@ -99,6 +99,14 @@ For compare-and-set updates, deduplication, reconciliation, or job queues:
 2. Trace stale-worker, duplicate-key, failed-update, and idempotent-retry
    interleavings. After a zero-row or conflict result, re-read the complete
    persisted identity tuple, not a stale snapshot or only the state column.
+   In key-value stores, an absent key on re-read after a failed set-if-absent is
+   a race, not a state. Another caller may change or delete the key between the
+   write and re-read. Skip cases that are not eviction of a live key: an expired
+   key, or a cache sharing its caller's lifecycle. Resolve with an atomic command,
+   or a bounded retry of the conditional write only when its holder can release
+   the key. If absence persists, or expiry cannot be ruled out, apply the path's
+   fail policy. For this race, stage Medium, or High when data is lost in an
+   achievable window.
 3. Treat merging into `CLAIMED` work as a lost-wakeup risk. Require a version,
    dirty bit, invalidation, or requeue rule that guarantees a new payload gets a
    worker turn.

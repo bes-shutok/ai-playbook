@@ -62,7 +62,7 @@ When `review-loop` or an `execute-plan` Phase 3 round runs a targeted round afte
 
 ### Risk-signal floor
 
-Before any focused selection is honored, derive risk signals from the plan's explicit must-fix paths and the current diff. A risk signal is a code-mutation signal: the change touches a public API, a cross-service call, a generated or nullable model, a serializer or message converter, or a security or rollout boundary.
+Before any focused selection is honored, derive risk signals from the plan's explicit must-fix paths and the current diff. A risk signal is a code-mutation signal: the change touches a public API, a cross-service call, a generated or nullable model, a serializer or message converter, or a security or rollout boundary. One more signal covers any of: a concurrent or transactional mutation of shared state, a lock or claim, a fail-open path, or log redaction.
 
 - One or more risk signals: the worker set must include `correctness-completeness`, `testing`, `contract-docs`, and `risk`.
 - Two or more risk signals: the full five-worker panel (adding `design-simplicity`).
@@ -110,7 +110,7 @@ metadata worker rule above before launch.
 |------|---------|---------|
 | Tier L | demonstrably narrow scope and low interaction/behavioral complexity, with no risk signals; docs/skill-only work is a common signal | one worker: `correctness-completeness`, or `contract-docs` for a docs-only diff |
 | Tier M | moderate scope or interaction/behavioral complexity, with no risk signals; file count is supporting evidence | `correctness-completeness` plus `testing` |
-| Tier H | any risk signal, a concurrency or transactional mutator marker, or a public-contract change | the `### Risk-signal floor` worker set; the full five-worker panel at two or more risk signals |
+| Tier H | any risk signal or a public-contract change | the `### Risk-signal floor` worker set; the full five-worker panel at two or more risk signals |
 
 Exception at every tier: a diff carrying a changed normative documentation example and no code-mutation signal selects `contract-docs` plus `correctness-completeness` coverage in addition to the tier's own workers, never triggering the risk-signal floor's escalation; prose-only documentation without a changed normative example keeps the tier's own worker set.
 
@@ -184,10 +184,10 @@ Scan all changed files, not diff hunks only, for:
 
 The `contract-docs` worker runs one or two documentation phases:
 
-1. **Missing-docs phase** : always when the artifact has user-visible, architectural, or plan-tracking doc impact.
+1. **Missing-docs phase**: when the run condition in the `documentation.md` opening paragraph holds.
 2. **Prose-clarity phase** : only when human-readable prose was added or modified (same scope as legacy prose-clarity skip inverse).
 
-In a focused panel, skip `contract-docs` only for an internal refactor with no user-visible change and no prose in the reviewed artifact.
+In a focused panel, skip `contract-docs` only when neither phase above runs.
 
 Pattern tags:
 - Missing docs: `documentation#missing-<slug>`
@@ -206,6 +206,7 @@ Ownership boundaries affect which worker and lens lead a dedup group, not silent
 | Missing wiring, incomplete feature, return propagation, API schema drift | `correctness-completeness` | `implementation` |
 | Layer violation or excessive structure | `design-simplicity` | `architecture` or `simplification` |
 | Missing or weak test | `testing` | `testing` |
+| Hand-written third-party text in a test fixture, merged with an unsourced claim about it in the same test file | `testing` | `testing` |
 | Missing compatibility witness for changed direct dependency API usage (`java_guidelines` #24) | `correctness-completeness` | `implementation` |
 | Config incomplete for feature to work | `correctness-completeness` | `implementation` |
 | Cross-service, security, concurrency, or rollout failure | `risk` | closest loaded risk lens |

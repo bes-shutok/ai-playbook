@@ -21,11 +21,12 @@ The plan file is normally checkpoint-committed, so bare `added-lines` scans noth
 Also run `bash scripts/scan-public-hygiene.sh`.
 Also run `python3 scripts/plan_readiness.py --pre-round <the plan path>`; lesson 386 rule (a) is the order's home.
 Gate the first review launch on the exit codes of all three checks.
+Also read each completed plan header field for unresolved template tokens such as `<slug>`, replace a literal `YYYY-MM-DD` with its concrete date (plan-format.md tolerates it but prefers the date), and keep the field-defined `r*` series glob in `Plan review record:` (origin: docs/history/backlog/2026-12-09-plan-readiness-unrendered-placeholder-gap.md).
 After every fold batch, re-run the probe before the next round or the certification attempt; lesson 386 rule (b) is the rule's home.
 The structural failure modes below include the move audit (file and symbol moves).
 A refusal is fixed as a plain pre-review edit, never discovered post-certification.
 When the plan's decision names a question file, add the new plan's path to that file's `for:` list. Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
-This step composes existing scripts at an earlier boundary; it adds no new gate.
+This step composes existing scripts and one header read at an earlier boundary; it adds no new gate.
 
 **Budget gate:**
 Run the Budget gate here per the Budget gate section before each `review-plan` round launch.

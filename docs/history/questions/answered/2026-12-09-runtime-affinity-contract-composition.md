@@ -2,7 +2,6 @@
 asked: 2026-12-09
 for:
   - docs/history/backlog/2026-12-06-entry-selection-ignores-runtime-affinity.md
-  - docs/history/plans/2026-12-09-entry-selection-ignores-runtime-affinity.md
 answer: "1 is good, but \"primitive affinity\" is kinda vague and if we already have other tags like \"Required agent type\" etc, why would we split responsibility and multiply SOT?"
 ---
 # Question: Should runtime-specific tool needs restrict untagged work, or should untagged work remain neutral?

@@ -1,7 +1,6 @@
 ---
 asked: 2026-12-05
-for:
-  - docs/history/plans/2026-12-05-scheduler-state-children-writer-shape-drift-no-repair-path.md
+for: []
 answer: "1"
 ---
 # Question: May the plan add a repair path for completed child records with missing fields and keep the checker strict?

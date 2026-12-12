@@ -61,13 +61,20 @@ blocked ref is <blocked_on>, the bare ref name from the entry's blocked_on field
    re-baselined touched surfaces with the digest re-bound.
 
 GATE-REFUSAL DEFERRAL: on any gate refusal (the peer-checkout hold of step 3, a refused
-ref update in step 4, or a failing validation gate), the child records the deferral as
-its own "children[]" entry outcome write using outcome "failed" with outcome_reason
-"deferred" plus the refused gate named in the same field, sets the entry's "deferred_until"
-to one cadence period out, and stands down, never landing without the gates. The deferral's
-entry update (deferred_until, refusal_count incremented, refused_tip set to the
-resolving-ref tip sha at the refusal) is the unblock child's own targeted entry edit, preserving recorded runtime_id and session_id unchanged.
-
+ref update in step 4, or a failing validation gate), the same agent first uses the existing
+`self-heal` skill to investigate the refused gate, safely fix an in-scope cause, and perform one gate retry. If it passes, continue the existing work order. If it remains refused, write refusal outcome through the existing `record-child-outcome` CLI with the exact row
+selector (`target`, `automation_id`, `fire_at`, `created_at`), expected prior values
+(`outcome`, `outcome_checked_at`, `progress_mark`), and update JSON (`outcome: failed`,
+`outcome_reason: "deferred: <refused gate>"`, preserving progress and identity fields).
+Because the task-index run is not terminal before this child exits, leave
+`outcome_checked_at` unset; Step 1 stamps it after observing the terminal event. Record the
+refusal as a potential blocker on the original plan/dependency, set `deferred_until` one
+cadence period out, increment the existing `refusal_count` once, and set `refused_tip` to
+the resolving-ref tip at refusal. For an unchanged `refused_tip`, treat it as a potential blocker and suppress
+another helper after this same-agent recovery cycle; no helper is dispatched solely to remove or repeat this refusal. A changed tip resets the
+refusal cycle and permits one fresh attempt. A genuine safety or ownership conundrum
+remains held under the existing ownership gates; self-heal does not authorize crossing it. Preserve the existing ownership gates: never
+move a branch held by another worktree, force a ref update, or land without its gates.
 QUOTA-PAUSE RESUME-ARM DUTY: this lane's pause resume-arm duty is the authoring blueprint's QUOTA-PAUSE RESUME-ARM DUTY paragraph (agents/skills/maintenance/template-authoring.md), the definition's one home, applied by reference with nothing restated beyond the lane mapping stated here; the lane mapping: the arming actor and the reduced-toolset terminal follow that paragraph exactly, and this lane owns no boundary probe.
 
 CLOSING PARK DISCHARGE DUTY, before ending: read the primary checkout's

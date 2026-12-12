@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Read-only scheduler-state verifier: asserts the recorded schema-4 shape
-and the keep-caps of `.ai-playbook/scheduler-state.json`; never writes.
+and the note-retention caps of `.ai-playbook/scheduler-state.json`; never writes.
 
 Plan: docs/history/plans/2026-11-24-state-edit-corruption-inline-recovery-gap.md,
 section "### Task 2: implement the read-only verifier (GREEN)". The verifier is
@@ -13,9 +13,8 @@ in the plan):
 - agents/skills/maintenance/state-file.md: the schema-4 state example (the
   required top-level fields, the schema field's recorded value, and the
   children entry keys), the optional `children[].note` member (absent stays
-  valid, a present value must be a string), the children keep-last-20 cap
-  ("The `children` array keeps the last 20 entries"), and the newest-30
-  prefix-scoped retention caps for the `carrier-exit|` and
+  valid, a present value must be a string), and the newest-30 prefix-scoped
+  retention caps for the `carrier-exit|` and
   `carrier-retry-arm|` notes classes (each counted within its own prefix);
 - agents/skills/maintenance/survey-arms.md (the carrier-liveness consult
   bullet): the carrier-liveness notes newest-30 prefix-scoped retention cap
@@ -153,12 +152,11 @@ class SchedulerStateVerify:
         "worktree",
     )
 
-    # Keep-caps: children keep-last-20 (state-file.md scoping note);
-    # carrier-liveness notes newest-30 prefix-scoped (survey-arms.md,
+    # Note retention caps: carrier-liveness notes newest-30 prefix-scoped
+    # (survey-arms.md,
     # the carrier-liveness consult bullet); carrier-exit and
     # carrier-retry-arm notes newest-30 prefix-scoped (state-file.md, the
     # two keyed note-class paragraphs).
-    CHILDREN_KEEP_CAP = 20
     CARRIER_LIVENESS_KEEP_CAP = 30
     CARRIER_EXIT_KEEP_CAP = 30
     CARRIER_RETRY_ARM_KEEP_CAP = 30
@@ -265,12 +263,6 @@ class SchedulerStateVerify:
                 "array; found %s)" % type(children).__name__
             )
             return found
-        if len(children) > self.CHILDREN_KEEP_CAP:
-            found.append(
-                "children keep-cap exceeded: %d entries recorded, cap %d "
-                "(state-file.md: children keeps the last %d entries)"
-                % (len(children), self.CHILDREN_KEEP_CAP, self.CHILDREN_KEEP_CAP)
-            )
         for index, entry in enumerate(children):
             if not isinstance(entry, dict):
                 found.append(
@@ -409,7 +401,7 @@ class OutcomeArgumentParser(argparse.ArgumentParser):
 def parse_args(argv):
     parser = OutcomeArgumentParser(
         description="Read-only scheduler-state verifier: asserts the "
-                    "recorded schema-4 shape and the keep-caps of the "
+                    "recorded schema-4 shape and note-retention caps of the "
                     "scheduler state file; never writes. Prints findings "
                     "one per line and ends with exactly one final "
                     "OUTCOME: line (pass, fail, or tool_error)."
@@ -449,7 +441,7 @@ def main(argv=None):
         print("OUTCOME: %s" % OUTCOME_FAIL)
         return code
     print("scheduler-state verify: %s: no findings (schema-4 shape and "
-          "keep-caps hold)" % state_path)
+          "note-retention caps hold)" % state_path)
     print("OUTCOME: %s" % OUTCOME_PASS)
     return code
 

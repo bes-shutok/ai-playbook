@@ -23,7 +23,16 @@ Commands:
       leading `Recommended:` line is present), age, `for:` count, then answered residue:
       answered question files still standing in the open folder, then malformed question
       files: top-level `.md` files in the open folder whose front matter is missing or
-      unclosed.
+      unclosed. Last, when a `for:` entry names a plan that was archived by a move (the live
+      path is gone and a `completed/` or `rejected/` copy exists), print `stale for: entries: N`
+      and one line per entry; no such entries means no such line.
+  archive-check --repo DIR --arm completed|superseded|rejected PLAN
+      Run before the archive move on the live plan PLAN (a direct child `.md` of
+      docs/history/plans/). Print one line per problem and exit 1 on any: `archive-check:
+      unchecked boxes: N` (completed arm; a box is kept by an `Unchecked-box waiver: <box
+      text>; exercised: <tracked repo path or commit>` line), `archive-check: missing
+      disposition section` (completed and superseded arms), `archive-check: unclosed code fence`, `archive-check: still listed in
+      <question file>`. A bad argument or arm, a non-repo or a failing `git rev-parse` is exit 3; a failing `git ls-files` or commit lookup in the waiver check leaves the waiver unaccepted.
   lean-check --repo DIR --base REF --head REF --plan PATH [--operator-ack]
       Judge a `Resolution: lean` plan against the real diff. PATH is the base-side path.
       With --operator-ack, a matching entry in the operator-owned ack file
@@ -70,6 +79,7 @@ SEEN_THRESHOLD = 3
 HEADER_LINES = 12
 QUESTIONS_DIR = "docs/history/questions"
 ANSWERED_DIR = QUESTIONS_DIR + "/answered"
+PLANS_DIR = "docs/history/plans"
 README = QUESTIONS_DIR + "/README.md"
 SCAN_DIRS = ("docs/history/backlog", "docs/history/plans")
 ARCHIVE_DIRS = ("completed", "deferred", "rejected")
@@ -531,7 +541,175 @@ def cmd_digest(args):
         print("malformed question files: %d" % len(malformed))
         for path in sorted(malformed):
             print("  %s" % path)
+    stale = _stale_entries(args.repo)
+    if stale:
+        print("stale for: entries: %d" % len(stale))
+        for qfile, entry in stale:
+            print("  %s: %s" % (qfile, entry))
     return 0
+
+
+def _stale_entries(repo):
+    """[(question file, entry)] for every `for:` entry naming a plan archived by a move: the
+    live path is gone and a `completed/` or `rejected/` copy exists."""
+    out = []
+    for qfile, data, _ in question_files(repo):
+        for entry in data["for"]:
+            m = re.fullmatch(re.escape(PLANS_DIR) + r"/([^/]+\.md)", entry)
+            if m and not (Path(repo) / entry).exists():
+                if any((Path(repo) / PLANS_DIR / arm / m.group(1)).exists() for arm in ("completed", "rejected")):
+                    out.append((qfile, entry))
+    return out
+
+
+# ---------------------------------------------------------------- archive-check
+
+ARMS = ("completed", "superseded", "rejected")
+WAIVER_MARK = "Unchecked-box waiver:"
+BOX_RE = re.compile(r"^\s*(?:[-*]|\d+\.)\s+\[ \]\s*(.*)$")
+CLASS_TAG_RE = re.compile(r"\s*\[class:[^\]]*\]\s*$")
+FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+DISPOSITION_RE = re.compile(r"^##\s+Disposition\b")
+DISPOSITION_QUESTION_RE = re.compile(r"^##\s+Disposition of question file\s*$")
+TOP_KEY_RE = re.compile(r"^[A-Za-z_][\w-]*:")
+MIN_PREFIX = 12
+FOR_REGION_LINES = 60
+
+
+def _plan_argument(repo, arg):
+    """The repo-relative posix path of the live plan `arg`, or a ToolError naming the cause."""
+    root = Path(repo).resolve()
+    path = (Path(arg) if os.path.isabs(arg) else root / arg).resolve()
+    try:
+        rel = path.relative_to(root).as_posix()
+    except ValueError:
+        raise ToolError("plan is outside the repo: %s" % arg)
+    if not path.is_file():
+        raise ToolError("plan file is missing: %s" % rel)
+    if path.suffix != ".md":
+        raise ToolError("plan is not a .md file: %s" % rel)
+    if PurePosixPath(rel).parent.as_posix() != PLANS_DIR:
+        raise ToolError("plan is not a direct child of %s (archived or deferred path?): %s" % (PLANS_DIR, rel))
+    return rel
+
+
+def _plain_git(repo, *args):
+    """Like `_git`, but strips GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE from the environment and returns (returncode, stdout) instead of raising."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    try:
+        out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return out.returncode, out.stdout
+
+
+def _plan_lines(text):
+    """([(line, in_fence, in_disposition_section)] for each line of a plan, True when a code fence is left open)."""
+    out, fence, disposition = [], None, False
+    for line in text.splitlines():
+        m = FENCE_RE.match(line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            out.append((line, True, disposition))
+        elif m:
+            fence = m.group(1)
+            out.append((line, True, disposition))
+        else:
+            if re.match(r"^#{1,2}\s", line):
+                disposition = bool(DISPOSITION_RE.match(line))
+            out.append((line, False, disposition))
+    return out, fence is not None
+
+
+def _where_ok(repo, where, tracked):
+    """True when a waiver's where-field is a tracked repo path or a resolvable commit id."""
+    if re.fullmatch(r"[0-9a-f]{7,40}", where):
+        return _plain_git(repo, "rev-parse", "--verify", "--quiet", where + "^{commit}")[0] == 0
+    if where.startswith(("-", "/")) or ".." in PurePosixPath(where).parts:
+        return False
+    return where in tracked()
+
+
+def _unwaived_boxes(repo, lines):
+    boxes = [
+        CLASS_TAG_RE.sub("", m.group(1)).strip()
+        for line, fenced, disposition in lines
+        if not fenced and not disposition and (m := BOX_RE.match(line))
+    ]
+    cache = []
+
+    def tracked():
+        if not cache:
+            code, out = _plain_git(repo, "ls-files", "-z")
+            cache.append(set(out.split("\0")) if code == 0 else set())
+        return cache[0]
+
+    for line, fenced, _ in lines:
+        if fenced or not line.startswith(WAIVER_MARK):
+            continue
+        start, sep, where = line[len(WAIVER_MARK):].partition("; exercised:")
+        start, where = start.strip(), where.strip()
+        if not sep or not start or not where or not _where_ok(repo, where, tracked):
+            continue
+        if start in boxes:
+            boxes.remove(start)
+        elif len(start) >= MIN_PREFIX:
+            hits = [b for b in boxes if b.startswith(start)]
+            if len(hits) == 1:
+                boxes.remove(hits[0])
+    return len(boxes)
+
+
+def _for_region(text):
+    """The `for:` line and its continuation lines of the front matter block (the first
+    FOR_REGION_LINES lines when the block never closes)."""
+    lines = text.splitlines()
+    closed = lines and lines[0].strip() == "---"
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None) if closed else None
+    out, inside = [], False
+    for ln in lines[1:end] if end is not None else lines[:FOR_REGION_LINES]:
+        if ln.startswith("for:"):
+            inside = True
+        elif TOP_KEY_RE.match(ln):
+            inside = False
+        if inside:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _listing_files(repo, rel):
+    """Question files (open and answered, malformed ones included) whose `for:` region names
+    the plan's live, `completed/` or `rejected/` path. The folder list repeats `question_files`;
+    change both together."""
+    name = PurePosixPath(rel).name
+    forms = [rel] + ["%s/%s/%s" % (PLANS_DIR, arm, name) for arm in ("completed", "rejected")]
+    pattern = re.compile("|".join(r"(?<![\w/.-])(?:\./)?%s(?![\w/-]|\.\w)" % re.escape(f) for f in forms))
+    open_dir = Path(repo) / QUESTIONS_DIR
+    answered = Path(repo) / answered_dir(repo)
+    folders = [open_dir] + ([answered] if answered.is_dir() and answered != open_dir else [])
+    return sorted(
+        qfile for folder in folders for qfile, _, text in _scan_folder(repo, folder) if pattern.search(_for_region(text))
+    )
+
+
+def cmd_archive_check(args):
+    if args.arm not in ARMS:
+        raise ToolError("unknown --arm %r (expected one of %s)" % (args.arm, ", ".join(ARMS)))
+    _check_repo(args.repo)
+    rel = _plan_argument(args.repo, args.plan)
+    lines, open_fence = _plan_lines(_read(Path(args.repo) / rel))
+    problems = ["unclosed code fence"] if open_fence else []
+    if args.arm == "completed":
+        left = _unwaived_boxes(args.repo, lines)
+        if left:
+            problems.append("unchecked boxes: %d" % left)
+    if args.arm != "rejected" and not any(DISPOSITION_QUESTION_RE.match(ln) for ln, fenced, _ in lines if not fenced):
+        problems.append("missing disposition section")
+    problems += ["still listed in %s" % q for q in _listing_files(args.repo, rel)]
+    for problem in problems:
+        print("archive-check: %s" % problem)
+    return 1 if problems else 0
 
 
 # ---------------------------------------------------------------- plan header and Gate scope
@@ -843,6 +1021,11 @@ def build_parser():
     p = sub.add_parser("digest")
     p.add_argument("--repo", required=True)
     p.set_defaults(fn=cmd_digest)
+    p = sub.add_parser("archive-check")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--arm", required=True)
+    p.add_argument("plan")
+    p.set_defaults(fn=cmd_archive_check)
     p = sub.add_parser("lean-check")
     for flag in ("--repo", "--base", "--head", "--plan"):
         p.add_argument(flag, required=True)

@@ -2,7 +2,6 @@
 asked: 2026-12-06
 for:
   - docs/history/backlog/2026-12-06-entry-selection-ignores-runtime-affinity.md
-  - docs/history/plans/2026-12-09-entry-selection-ignores-runtime-affinity.md
 answer: "ok"
 ---
 # Question: may the runtime-affinity selection rule land as small priced net growth across the three maintenance files and the entry format?

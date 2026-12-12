@@ -3,7 +3,6 @@ asked: 2026-11-29
 for:
   - docs/history/backlog/2026-11-28-run-worktrees-and-branches-need-manual-operator-sweeps.md
   - docs/history/prompts/plan/2026-11-28-finished-run-residue-disposition.md
-  - docs/history/plans/2026-11-29-finished-run-residue-disposition.md
 answer: "Approve clause + residue pass (Recommended)"
 ---
 # Question: Should every landed run's worktree and branch be removed right after landing, or does deletion stay limited to failed runs?

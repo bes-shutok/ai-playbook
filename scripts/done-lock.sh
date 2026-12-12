@@ -615,6 +615,12 @@ try_acquire() {
     install_lock "$label"
     return
   fi
+  if [[ "$LOCK_MODE" == "merge" && ! -d "$lock_dir" \
+      && ( ! -w "$LOCK_ROOT" || ! -x "$LOCK_ROOT" ) ]]; then
+    echo "${PROG}: shell cannot write lock root: ${LOCK_ROOT}" >&2
+    emit_outcome tool_error
+    exit 3
+  fi
   # Do not rm -rf incomplete dirs from the acquire path (TOCTOU with in-flight write_meta).
   # Operator/stale-clean removes aged incomplete dirs.
   if is_stealable_lock; then
@@ -1939,6 +1945,29 @@ cmd_selftest() {
     echo "selftest OK: merge-wait-acquire --max-wait 0 times out with OUTCOME: fail"
   fi
 
+  # M9a) an unwritable merge-lock root is an environment error, not an
+  # ambiguous lock. A zero wait bounds the old behavior to its first result.
+  if ! (
+    cd "$root"
+    readonly_mlock_root="${tmp}/readonly-merge-locks"
+    mkdir -p "$readonly_mlock_root"
+    chmod a-w "$readonly_mlock_root"
+    trap 'chmod u+w "$readonly_mlock_root"' EXIT
+    mlock_root="$readonly_mlock_root"
+    m9a_rc=0
+    mrun merge-wait-acquire --label m9a-unwritable --max-wait 0 \
+      >"${tmp}/m9a-out" 2>"${tmp}/m9a-err" || m9a_rc=$?
+    [[ "$m9a_rc" -eq 3 ]] || { echo "selftest FAIL: unwritable merge root rc=${m9a_rc}, want 3: $(cat "${tmp}/m9a-err")" >&2; exit 1; }
+    [[ "$(tail -n1 "${tmp}/m9a-err")" == "OUTCOME: tool_error" ]] || { echo "selftest FAIL: unwritable merge root outcome mismatch: $(cat "${tmp}/m9a-err")" >&2; exit 1; }
+    grep -Fq "shell cannot write lock root: ${readonly_mlock_root}" "${tmp}/m9a-err" || { echo "selftest FAIL: unwritable merge root error does not name its path: $(cat "${tmp}/m9a-err")" >&2; exit 1; }
+    ! grep -q 'waiting for lock' "${tmp}/m9a-err" || { echo "selftest FAIL: unwritable merge root entered the wait loop: $(cat "${tmp}/m9a-err")" >&2; exit 1; }
+  ); then
+    echo "selftest FAIL: merge_wait_acquire_unwritable_root_fails_fast" >&2
+    fail=1
+  else
+    echo "selftest OK: merge-wait-acquire unwritable root returns tool_error before waiting"
+  fi
+
   # M10) merge_session_carries_only_merge_lock_keys (origin 6): a fresh
   # merge-acquire writes a session fence carrying exactly the two MERGE_LOCK_*
   # identity keys and nothing else. A mis-parameterized writer emitting
@@ -2594,13 +2623,13 @@ FH_MERGE_HOLDER_EOF
 
   # 20) Fixture-count guard: the suite's OK-print count is asserted explicitly
   # (source grep, not output capture) so a dropped or duplicated fixture fails
-  # the suite even when every remaining fixture passes: 44 pre-existing
-  # fixtures + 12 from-holder fixtures = 56. The pattern is anchored to the
-  # echo statements' line starts so this guard's own grep cannot self-match.
+  # the suite even when every remaining fixture passes: 44 original fixtures,
+  # 12 from-holder fixtures, and this regression fixture = 57. The pattern is
+  # anchored to echo statements so the guard cannot self-match.
   local ok_prints
   ok_prints="$(grep -c '^[[:space:]]*echo "selftest OK:' "$script_path" || true)"
-  if [[ "$ok_prints" -ne 56 ]]; then
-    echo "selftest FAIL: fixture count drifted: ${ok_prints} OK prints, want 56" >&2
+  if [[ "$ok_prints" -ne 57 ]]; then
+    echo "selftest FAIL: fixture count drifted: ${ok_prints} OK prints, want 57" >&2
     fail=1
   fi
 

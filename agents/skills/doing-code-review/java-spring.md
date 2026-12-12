@@ -23,6 +23,7 @@ Additional review context for Java/Spring projects. Append to each sub-agent pro
 
 ## Java-Specific Concerns
 
+- In fail-open paths, contain `Exception` and recoverable `Error` types such as `LinkageError`, but rethrow `VirtualMachineError`. Use `finally` for must-run cleanup when an `Exception` or `Error` can bypass it.
 - Enum-to-enum mapping: flag `OtherEnum.valueOf(sourceEnum.name())` in factory methods as a compile-time safety risk. Prefer exhaustive `switch` expressions: they fail at compile time when enum constants drift, while `valueOf` throws `IllegalArgumentException` at runtime. The `valueOf` shortcut can look like a valid simplification when enum names currently match, but it removes the coverage guarantee silently.
 - Null safety: prefer `Optional` return types for query methods. Never return null from a method declared to return a collection.
 - Stream API: streams are single-use. Reusing a closed stream throws `IllegalStateException`.

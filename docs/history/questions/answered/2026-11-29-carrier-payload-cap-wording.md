@@ -3,7 +3,6 @@ asked: 2026-11-29
 answer: "Normalize at arming (Recommended)"
 for:
   - docs/history/backlog/2026-11-29-carrier-payload-stated-caps-defeat-conservation.md
-  - docs/history/plans/2026-11-29-carrier-payload-cap-wording-normalization.md
 ---
 
 # Question: may the arming step treat stated stop clauses in schedule-ask payloads as report-only defaults under the conservation doctrine?

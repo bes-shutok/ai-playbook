@@ -18,6 +18,8 @@ description: >
 
 **Documentation paths:** At Phase 0, read `{plans_dir}`, `{plans_completed_dir}`, `{backlog_dir}`, `{backlog_completed_dir}`, `{reviews_dir}`, `{tmp_dir}`, and `{metrics_dir}` from the opening TOML block in `.ai-playbook/facts.md` (see `using-skills` Step 0). Use `{tmp_dir}/execute-plan/<PLAN_SLUG>/` for session logs. Substitute resolved paths everywhere below that shows `{...}` or legacy `docs/plans/` examples. After doc-hierarchy migration, `{plans_dir}` is often `docs/history/plans/`; treat that path the same as `docs/plans/`.
 
+At Phase 0 load the optional project extension via `using-skills` Step 0. Leave completed-change reporting to final `done` once, including side repositories.
+
 **Announce at start:** "I'm using the execute-plan skill to implement `<plan-path>`."
 
 Orchestrate from the main agent. Run Phase 0 first and delegate heavy work. Use inline fallback only when native delegation is unavailable before launch or a launched worker is verified terminal; never edit task paths while worker liveness is unknown.

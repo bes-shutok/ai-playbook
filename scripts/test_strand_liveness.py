@@ -60,6 +60,8 @@ def run_strand_liveness(payload: dict, repo_root: Path) -> dict:
     # ceiling to the fixture repo root so an ancestor repository of the
     # temp root can never satisfy the probe.
     child_env["GIT_CEILING_DIRECTORIES"] = str(repo_root)
+    child_env["GIT_CONFIG_GLOBAL"] = "/dev/null"
+    child_env["GIT_CONFIG_SYSTEM"] = "/dev/null"
     # The attribution sink leg's second read base is the ambient TMPDIR:
     # pin it to the fixture root so the probe can never discover a sink
     # file in the invoking shell's temp directory.
@@ -82,6 +84,7 @@ def run_strand_liveness(payload: dict, repo_root: Path) -> dict:
         text=True,
         check=False,
         env=child_env,
+        timeout=120,
     )
     assert completed.returncode == 0, (
         f"strand-liveness CLI exited {completed.returncode}: {completed.stderr}"
@@ -1172,6 +1175,92 @@ def test_wall_or_pause_attribution_admits_claim_candidates(tmp_path) -> None:
     assert "unattributed" in row["reason"]
     assert "dispatch_instant_epoch" not in row
     assert_report_only(verdict)
+
+
+def test_terminal_child_timestamp_reader_window_is_inclusive_and_uses_event(
+        tmp_path) -> None:
+    """The local terminal stamp can outlive an old fire_at, and the task
+    index event anchors the inclusive reader window with created_at fallback."""
+    event_ms = (NOW_EPOCH - 24 * 60 * 60) * 1000
+    for terminal_stamp_field in ("updated_at", "created_at"):
+        fixture = _nested_fixture(
+            tmp_path, "terminal-stamp-" + terminal_stamp_field)
+        make_git_repo_with_exec_branches(
+            fixture.repo_root, ["exec/attributed-plan-t1"])
+        add_run_row(
+            fixture.task_index, RUN_ID, AUTOMATION_ID, SESSION_ID,
+            event_ms, updated_at_ms=(event_ms
+                                     if terminal_stamp_field == "updated_at"
+                                     else None))
+        conn = sqlite3.connect(fixture.task_index)
+        conn.execute(
+            "UPDATE automation_runs SET outcome = 'failed' WHERE run_id = ?",
+            (RUN_ID,))
+        conn.commit()
+        conn.close()
+        local_stamp = datetime.fromtimestamp(
+            event_ms / 1000, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fixture.write_state([
+            exec_entry(
+                fixture.worktree,
+                target="docs/history/plans/2026-11-27-attributed-plan.md",
+                outcome="failed", fire_at="2000-01-01T00:00:00Z",
+                outcome_checked_at=local_stamp,
+            )
+        ])
+
+        verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+        assert verdict["status"] == "ok"
+        assert len(verdict["strands"]) == 1
+        assert verdict["strands"][0]["verdict"] == "stranded"
+        assert verdict["strands"][0]["reason"] == "strand-resume-recovery"
+        assert_report_only(verdict)
+
+
+def test_terminal_child_attribution_ends_just_after_event_window(
+        tmp_path) -> None:
+    """The mapped terminal event no longer attributes a child one second
+    beyond the inclusive 24-hour reader window."""
+    event_ms = (NOW_EPOCH - 24 * 60 * 60 - 1) * 1000
+    for terminal_stamp_field in ("updated_at", "created_at"):
+        fixture = _nested_fixture(
+            tmp_path, "terminal-after-" + terminal_stamp_field)
+        make_git_repo_with_exec_branches(
+            fixture.repo_root, ["exec/attributed-plan-t1"])
+        add_run_row(
+            fixture.task_index, RUN_ID, AUTOMATION_ID, SESSION_ID,
+            event_ms, updated_at_ms=(event_ms
+                                     if terminal_stamp_field == "updated_at"
+                                     else None))
+        conn = sqlite3.connect(fixture.task_index)
+        conn.execute(
+            "UPDATE automation_runs SET outcome = 'failed' WHERE run_id = ?",
+            (RUN_ID,))
+        conn.commit()
+        conn.close()
+        # Keep local retention active after the reader's event-time window
+        # closes. An incorrect local-stamp-based reader would still
+        # attribute this event.
+        local_stamp = datetime.fromtimestamp(
+            NOW_EPOCH, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fixture.write_state([
+            exec_entry(
+                fixture.worktree,
+                target="docs/history/plans/2026-11-27-attributed-plan.md",
+                outcome="failed", fire_at="2000-01-01T00:00:00Z",
+                outcome_checked_at=local_stamp,
+            )
+        ])
+
+        verdict = run_strand_liveness(fixture.payload_with(), fixture.repo_root)
+
+        assert verdict["status"] == "ok"
+        assert len(verdict["strands"]) == 1
+        row = verdict["strands"][0]
+        assert row["verdict"] == "unattributed"
+        assert "unattributed" in row["reason"]
+        assert_report_only(verdict)
 
 
 def test_claim_side_stranded_dispatch_shape_and_fresh_activity_live(tmp_path) -> None:

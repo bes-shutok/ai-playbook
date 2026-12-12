@@ -1,9 +1,6 @@
 ---
 asked: 2026-12-04
-for:
-  - docs/history/plans/2026-12-03-rule29-pinned-reporter-disposition-arm.md
-  - docs/history/plans/2026-12-03-required-suite-duration-cap-warning-only.md
-  - docs/history/plans/2026-11-28-session-rem-isolate-manual-windows.md
+for: []
 answer: "resume work"
 answered: 2026-12-04
 ---

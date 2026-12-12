@@ -46,6 +46,7 @@ bash "${DOCS_BRANCH_SYNC_SCRIPT:-${HOME}/.ai-playbook/scripts/docs_branch_sync.s
 If another writer has moved the docs ref, the sync refuses and leaves the competing tip current; it restores no branch-only files. This backend preserves the active checkout and index, keeps earlier docs commits reachable, and never pushes. The runner restores only recent allowed branch-only archives after the branch update succeeds, skipping the restore leg in a linked worktree. It never touches local `docs/tmp/` files (`done` owns the separate `docs-tmp-sweep` gate).
 
 The runner prints any pruned branch paths (including paths absent from the checkout) and the final outcome. Root validation and symlink containment failures stop before docs-branch ref mutation.
+If the merge-lock root is unwritable, run the sync outside the sandbox or allow the shell to write to the lock root.
 
 ## Step 3: Lesson-Scope Drift Witness Append
 

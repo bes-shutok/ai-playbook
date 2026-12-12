@@ -512,3 +512,11 @@ Every plan must include a `## Validation Commands` fenced bash block (see plan t
     A threshold-checker block whose file baseline passes keeps the bare exit-0 form.
     A zero-match stale-reference sweep keeps its no-remaining-hits success condition under the existing rules, not under this one.
     Witnessed adjudication: docs/history/backlog/2026-12-06-plans-validation-threshold-baseline-expectation.md.
+
+49. **Probe file and runner premises (advisory):**
+    When a plan names a file, confirm it is tracked with `git ls-files --error-unmatch` and not excluded with `git check-ignore --no-index`.
+    When a witness needs a service or container, name a runner that can run it, and verify whether missing support skips or errors on that runner.
+    The plan author runs the runner check before PR creation, never after.
+    This reminder is advisory: it adds no readiness blocker. The review-plan worker framing carries the matching warning-only questions.
+    Witness: the 2026-12-10 consumer-project incident (an untracked, locally excluded file and a container test that errored on a runner without the service).
+    Review or remove by 2027-01-31.

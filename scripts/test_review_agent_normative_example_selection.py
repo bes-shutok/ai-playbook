@@ -87,8 +87,8 @@ TIER_ROW_SPANS = (
     "| Tier M | moderate scope or interaction/behavioral complexity, with "
     "no risk signals; file count is supporting evidence | "
     "`correctness-completeness` plus `testing` |",
-    "| Tier H | any risk signal, a concurrency or transactional mutator "
-    "marker, or a public-contract change | the `### Risk-signal floor` "
+    "| Tier H | any risk signal or a public-contract change | the "
+    "`### Risk-signal floor` "
     "worker set; the full five-worker panel at two or more risk signals |",
 )
 TIER_TABLE_PIPE_LINES = 5  # header, separator, three tier rows

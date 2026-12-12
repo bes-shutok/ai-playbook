@@ -2,7 +2,6 @@
 asked: 2026-11-26
 for:
   - docs/history/backlog/2026-11-26-friction-audit-log-phase-whole-delta-rss.md
-  - docs/history/plans/2026-11-26-friction-audit-store-pushdown-gz-contract.md
 answer: "Streaming rewrite approved for the log phase (2026-11-26, interactive, Option 1): the operator declined to create the ack file (Option 2's precondition stayed unmet) and ordered completion via self-heal in the maintenance session, so the streaming `_scan_logs` rewrite landed the same day, panel-reviewed (focused 4-worker r1 + verification passes) with a tracemalloc peak-bound test pinning the non-retaining property; the store-side SQL watermark pushdown (the option's other half) and the .gz rotation-contract note remain open on the for-row; the 2026-11-26 07:2xZ per-day staging recovery stands as the recorded interim shape and is retired by this landing for future cadences."
 ---
 # Question: How should the friction-audit log phase get its memory back: streaming rewrite, raised cap, staging mode, or a mix?

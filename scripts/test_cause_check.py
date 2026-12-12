@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Behavior tests for scripts/cause_check.py (seen, answered, held, lint-question, digest, lean-check)."""
+"""Behavior tests for scripts/cause_check.py (seen, answered, held, lint-question, digest, archive-check, lean-check)."""
 
 import contextlib
 import io
@@ -1397,6 +1397,330 @@ class HeaderParsingTests(unittest.TestCase):
         self.assertFalse(scope(top, {}, date(2026, 11, 20), None))
         for sub in ("completed", "deferred", "rejected"):
             self.assertFalse(scope("docs/history/plans/%s/p.md" % sub, {}, date(2026, 11, 20), readme))
+
+
+ARCH = "docs/history/plans/2026-12-01-arch.md"
+ARCH_DONE = "docs/history/plans/completed/2026-12-01-arch.md"
+ARCH_REJ = "docs/history/plans/rejected/2026-12-01-arch.md"
+OTHER = "docs/history/plans/2026-12-02-other.md"
+DISP = "\n## Disposition of question file\n\nnone\n"
+BOX_A = "Implement the alpha thing"
+BOX_B = "Implement the beta thing"
+ARMS_ALL = ("completed", "superseded", "rejected")
+
+
+def stale_lines(stdout):
+    return [ln for ln in stdout.splitlines() if ln.startswith("stale for:") or ln.startswith("  " + QDIR)]
+
+
+class StaleDigestTests(TempRepoCase):
+    def write(self, rel, text="# plan\n"):
+        path = self.repo.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def digest(self):
+        return run("digest", "--repo", str(self.repo.root))
+
+    def test_moved_away_entries_are_counted_and_listed(self):
+        done_a, done_b = "docs/history/plans/a.md", "docs/history/plans/b.md"
+        rej, done_c, done_d = "docs/history/plans/r.md", "docs/history/plans/c.md", "docs/history/plans/d.md"
+        for name in ("a", "b", "c", "d"):
+            self.write("docs/history/plans/completed/%s.md" % name)
+        self.write("docs/history/plans/rejected/r.md")
+        self.write(QDIR + "/open.md", question(for_=[done_a]))
+        self.write(QDIR + "/answered/ans.md", question('"yes"', for_=[rej]))
+        self.write(QDIR + "/answered/two.md", question('"yes"', for_=[done_c, done_d]))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        lines = proc.stdout.splitlines()
+        self.assertIn("stale for: entries: 4", lines)
+        self.assertIn("  %s/open.md: %s" % (QDIR, done_a), lines)
+        self.assertIn("  %s/answered/ans.md: %s" % (QDIR, rej), lines)
+        self.assertIn("  %s/answered/two.md: %s" % (QDIR, done_c), lines)
+        self.assertIn("  %s/answered/two.md: %s" % (QDIR, done_d), lines)
+        self.assertNotIn(done_b, proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_live_deferred_missing_other_and_archived_form_entries_are_not_stale(self):
+        self.write("docs/history/plans/live.md")
+        self.write("docs/history/plans/deferred/def.md")
+        self.write("docs/history/plans/completed/done.md")
+        entries = [
+            "docs/history/plans/live.md",
+            "docs/history/plans/def.md",
+            "docs/history/plans/nowhere.md",
+            "docs/other/x.md",
+            "docs/history/plans/completed/done.md",
+        ]
+        self.write(QDIR + "/answered/ans.md", question('"yes"', for_=entries))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(stale_lines(proc.stdout), [])
+        self.assertNotIn("stale for", proc.stdout)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+    def test_a_live_plan_with_an_archived_copy_is_not_stale(self):
+        self.write("docs/history/plans/twin.md")
+        self.write("docs/history/plans/completed/twin.md")
+        self.write(QDIR + "/answered/ans.md", question('"yes"', for_=["docs/history/plans/twin.md"]))
+        proc = self.digest()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(stale_lines(proc.stdout), [])
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+
+
+class ArchiveCheckTests(TempRepoCase):
+    def put(self, rel, text):
+        path = self.repo.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def check(self, arm="completed", plan=ARCH, repo=None):
+        return run("archive-check", "--repo", str(repo or self.repo.root), "--arm", arm, plan)
+
+    def plan(self, body, tail=DISP, rel=ARCH):
+        self.put(rel, "# Plan\n\n" + body + tail)
+
+    def assertClean(self, proc):
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(proc.stdout.splitlines(), ["OUTCOME: pass"])
+
+    def assertRefused(self, proc, line):
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("archive-check: " + line, proc.stdout.splitlines())
+        self.assertEqual(outcome(proc), "OUTCOME: fail")
+
+    def assertToolError(self, proc, text):
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertEqual(outcome(proc), "OUTCOME: tool_error")
+        self.assertIn(text, proc.stderr)
+        self.assertNotIn("invalid choice", proc.stderr)
+
+    # ---- boxes
+
+    def test_unchecked_boxes_are_counted_without_waivers(self):
+        self.plan("- [ ] %s [class: X]\n- [x] done\n- [ ] %s\n" % (BOX_A, BOX_B))
+        self.assertRefused(self.check(), "unchecked boxes: 2")
+
+    def test_checked_boxes_pass(self):
+        self.plan("- [x] %s\n" % BOX_A)
+        self.assertClean(self.check())
+
+    def test_a_waiver_waives_its_box_only(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        self.plan("- [ ] %s [class: X]\n- [ ] %s\n" % (BOX_A, BOX_B),
+                  "\nUnchecked-box waiver: %s; exercised: notes/evidence.txt\n" % BOX_A + DISP)
+        self.assertRefused(self.check(), "unchecked boxes: 1")
+
+    def test_waiver_where_field_cases(self):
+        self.repo.commit({"notes/evidence.txt": "e\n", "-dash.txt": "d\n", ".gitignore": "ignored.txt\n"})
+        (self.repo.root / "ignored.txt").write_text("i\n")
+        commit = self.repo.git("rev-parse", "HEAD").strip()
+        tree = self.repo.git("rev-parse", "HEAD^{tree}").strip()
+        cases = [
+            ("notes/evidence.txt", True),
+            (commit, True),
+            (commit[:7], True),
+            ("", False),
+            ("<repo path or commit>", False),
+            ("n/a", False),
+            ("none", False),
+            ("tbd", False),
+            ("notes/missing.txt", False),
+            ("ignored.txt", False),
+            ("../evidence.txt", False),
+            ("notes/../notes/evidence.txt", False),
+            ("notes/*", False),
+            ("notes", False),
+            ("-dash.txt", False),
+            (tree, False),
+            ("1234567890abcdef1234567890abcdef12345678", False),
+            ("notes/evidence.txt and more", False),
+            ("notes/evidence.txt; exercised: notes/evidence.txt", False),
+        ]
+        for where, waives in cases:
+            with self.subTest(where=where):
+                self.plan("- [ ] %s\n" % BOX_A, "\nUnchecked-box waiver: %s; exercised: %s\n" % (BOX_A, where) + DISP)
+                proc = self.check()
+                if waives:
+                    self.assertClean(proc)
+                else:
+                    self.assertRefused(proc, "unchecked boxes: 1")
+
+    def test_waiver_form_cases_that_waive_nothing(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        ok = "%s; exercised: notes/evidence.txt" % BOX_A
+        cases = {
+            "fenced": "```\nUnchecked-box waiver: %s\n```" % ok,
+            "bullet": "- Unchecked-box waiver: %s" % ok,
+            "quote": "> Unchecked-box waiver: %s" % ok,
+            "indented": "  Unchecked-box waiver: %s" % ok,
+            "no separator": "Unchecked-box waiver: %s" % BOX_A,
+            "empty start": "Unchecked-box waiver: ; exercised: notes/evidence.txt",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.plan("- [ ] %s\n" % BOX_A, "\n" + text + "\n" + DISP)
+                self.assertRefused(self.check(), "unchecked boxes: 1")
+
+    def test_waiver_inside_disposition_section_counts(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        self.plan("- [ ] %s\n" % BOX_A, DISP + "\nUnchecked-box waiver: %s; exercised: notes/evidence.txt\n" % BOX_A)
+        self.assertClean(self.check())
+
+    def test_prefix_waivers(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        where = "; exercised: notes/evidence.txt\n"
+        self.plan("- [ ] %s\n" % BOX_A, "\nUnchecked-box waiver: %s%s" % (BOX_A[:11], where) + DISP)
+        self.assertRefused(self.check(), "unchecked boxes: 1")
+        self.plan("- [ ] %s\n" % BOX_A, "\nUnchecked-box waiver: %s%s" % (BOX_A[:12], where) + DISP)
+        self.assertClean(self.check())
+
+    def test_a_prefix_matching_two_boxes_waives_nothing(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        self.plan("- [ ] %s\n- [ ] %s\n" % (BOX_A, BOX_B),
+                  "\nUnchecked-box waiver: Implement the ; exercised: notes/evidence.txt\n" + DISP)
+        self.assertRefused(self.check(), "unchecked boxes: 2")
+
+    def test_each_waiver_is_used_once(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        waiver = "Unchecked-box waiver: %s; exercised: notes/evidence.txt\n" % BOX_A
+        self.plan("- [ ] %s\n- [ ] %s\n" % (BOX_A, BOX_A), "\n" + waiver + DISP)
+        self.assertRefused(self.check(), "unchecked boxes: 1")
+        self.plan("- [ ] %s\n- [ ] %s\n" % (BOX_A, BOX_A), "\n" + waiver + waiver + DISP)
+        self.assertClean(self.check())
+
+    def test_boxes_outside_the_counted_area_are_ignored(self):
+        self.plan("```\n- [ ] in a fence\n```\n~~~~\n- [ ] in a tilde fence\n~~~~\n`- [ ] begins with a backtick`\n",
+                  "\n## Disposition of question file\n\n- [ ] in the disposition section\n")
+        self.assertClean(self.check())
+
+    def test_nested_indented_and_numbered_boxes_are_counted(self):
+        self.plan("- parent\n  - [ ] nested box\n    * [ ] deeper box\n1. [ ] numbered box\n")
+        self.assertRefused(self.check(), "unchecked boxes: 3")
+
+    def test_a_box_after_a_later_heading_counts_beyond_the_disposition_section(self):
+        self.plan("text\n", DISP + "\n## Later section\n\n- [ ] a real open box\n")
+        self.assertRefused(self.check(), "unchecked boxes: 1")
+
+    def test_a_tracked_path_waiver_counts_with_git_dir_set_to_another_repo(self):
+        self.repo.commit({"notes/evidence.txt": "e\n"})
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        Repo(other.name)
+        self.plan("- [ ] %s\n" % BOX_A, "\nUnchecked-box waiver: %s; exercised: notes/evidence.txt\n" % BOX_A + DISP)
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "archive-check", "--repo", str(self.repo.root), "--arm", "completed", ARCH],
+            capture_output=True, text=True, env=dict(os.environ, GIT_DIR=str(Path(other.name) / ".git")),
+        )
+        self.assertClean(proc)
+
+    def test_an_unclosed_code_fence_is_refused(self):
+        self.plan("text\n", DISP + "\n```\n- [ ] hidden box\n")
+        for arm in ARMS_ALL:
+            with self.subTest(arm):
+                self.assertRefused(self.check(arm), "unclosed code fence")
+
+    def test_other_arms_ignore_unchecked_boxes(self):
+        self.plan("- [ ] %s\n" % BOX_A)
+        for arm in ("superseded", "rejected"):
+            with self.subTest(arm):
+                self.assertClean(self.check(arm))
+
+    # ---- closeout witnesses
+
+    def test_missing_disposition_section_refuses_completed_and_superseded(self):
+        for body in ("text\n", "```\n## Disposition of question file\n```\n"):
+            self.plan(body, tail="")
+            for arm in ("completed", "superseded"):
+                with self.subTest(arm=arm, body=body):
+                    self.assertRefused(self.check(arm), "missing disposition section")
+            with self.subTest(arm="rejected", body=body):
+                self.assertClean(self.check("rejected"))
+
+    def test_a_listing_question_file_refuses_each_plan_form(self):
+        self.plan("text\n")
+        for form in (ARCH, ARCH_DONE, ARCH_REJ):
+            for folder in ("", "/answered"):
+                with self.subTest(form=form, folder=folder):
+                    rel = "%s%s/q.md" % (QDIR, folder)
+                    self.put(rel, question('"yes"' if folder else '""', for_=[OTHER, form]))
+                    self.assertRefused(self.check(), "still listed in " + rel)
+                    (self.repo.root / rel).unlink()
+
+    def test_the_listing_refusal_holds_for_every_arm_with_a_clean_twin(self):
+        for arm in ARMS_ALL:
+            with self.subTest(arm=arm):
+                self.plan("text\n")
+                self.assertClean(self.check(arm))
+                rel = QDIR + "/q.md"
+                self.put(rel, question(for_=[OTHER, ARCH]))
+                self.assertRefused(self.check(arm), "still listed in " + rel)
+                (self.repo.root / rel).unlink()
+
+    def test_a_dot_slash_prefixed_entry_is_a_listing(self):
+        self.plan("text\n")
+        for form in (ARCH, ARCH_DONE):
+            with self.subTest(form=form):
+                rel = QDIR + "/dot.md"
+                self.put(rel, question(for_=["./" + form]))
+                self.assertRefused(self.check(), "still listed in " + rel)
+                (self.repo.root / rel).unlink()
+
+    def test_lookalike_names_are_not_a_listing(self):
+        self.plan("text\n")
+        for lookalike in (ARCH + "-old", ARCH + "x", ARCH + ".bak", ARCH + "/x", "old-" + ARCH, "x" + ARCH, "../" + ARCH):
+            with self.subTest(lookalike=lookalike):
+                self.put(QDIR + "/look.md", question(for_=[lookalike]))
+                self.assertClean(self.check())
+
+    def test_listing_is_found_in_broken_and_wrapped_front_matter(self):
+        self.plan("text\n")
+        broken = "---\nasked: 2026-12-01\nfor:\n  - %s\n# Question: no closing marker\n" % ARCH
+        wrapped = "---\nfor: [%s,\n  %s]\nanswer: \"\"\n---\n# Q\n" % (OTHER, ARCH)
+        for name, text in (("broken", broken), ("wrapped", wrapped)):
+            with self.subTest(name):
+                rel = "%s/%s.md" % (QDIR, name)
+                self.put(rel, text)
+                self.assertRefused(self.check(), "still listed in " + rel)
+                (self.repo.root / rel).unlink()
+
+    def test_non_listing_question_files_pass(self):
+        self.plan("text\n")
+        self.put(QDIR + "/quote.md", question('"see %s for details"' % ARCH, for_=[OTHER]))
+        self.put(QDIR + "/open.md", question(for_=[OTHER, "docs/history/plans/2026-12-09-anticipated.md"]))
+        self.put(QDIR + "/answered/a.md", question('"yes"', for_=[OTHER]))
+        self.assertClean(self.check())
+
+    # ---- safety
+
+    def test_bad_arguments_are_tool_errors(self):
+        self.plan("text\n")
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        (Path(outside.name) / "p.md").write_text("# p\n")
+        self.put("docs/history/plans/notes.txt", "x\n")
+        self.put("docs/history/plans/completed/2026-12-01-arch.md", "# p\n")
+        self.put("docs/history/plans/deferred/2026-12-01-arch.md", "# p\n")
+        cases = [
+            (self.check(plan=str(Path(outside.name) / "p.md")), "outside the repo"),
+            (self.check(plan="docs/history/plans/missing.md"), "missing"),
+            (self.check(plan="docs/history/plans/notes.txt"), "not a .md file"),
+            (self.check(plan=ARCH_DONE), "direct child"),
+            (self.check(plan="docs/history/plans/deferred/2026-12-01-arch.md"), "direct child"),
+            (self.check(arm="archived"), "unknown --arm"),
+            (self.check(repo=outside.name), "git"),
+        ]
+        for proc, text in cases:
+            with self.subTest(text=text):
+                self.assertToolError(proc, text)
+
+    def test_control_valid_plan_passes_for_every_arm(self):
+        self.plan("- [x] done\n")
+        for arm in ("completed", "superseded", "rejected"):
+            with self.subTest(arm):
+                self.assertClean(self.check(arm))
 
 
 if __name__ == "__main__":

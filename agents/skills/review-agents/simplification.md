@@ -102,7 +102,8 @@ If nothing to cut: `Lean already. Ship.` (report zero simplification findings; d
 - Middleware stacking: multiple middlewares that could be one
 - Hand-written code that a generator available in the build (Lombok, for example) can produce: builders, constructors, getters/setters, utility classes, `toString`/`equals`/`hashCode`
 - Switch/if-else dispatch: enumerate every chain in new or modified code; flag discriminators with more than 4 cases (prefer EnumMap or enum-with-behavior); flag parallel switches on the same discriminator across methods
-- Raw string literals for field names, operation names, or error keys from an API contract or enum: use constants or `.name()` on the source enum
+- Raw string literals for field names, operation names, or error keys from an API contract or enum: use constants or `.name()` on the source enum. Flag a closed string set (fields, operations, tags, outcomes, error keys) recurring across call sites or API boundaries with no enum; add one, even private. Skip a one-off label or spelling frozen by an explicit mapping; default Low unless calibration promotes.
+- Move a hardcoded duration, size, or limit into a safe-default property when already tuned per environment or named in a tuning scenario (batch size, timeout). Skip protocol or invariant constants and untuned limits with no named scenario; default Low unless calibration promotes.
 - Fully-qualified type names in the PR diff's added annotations, constructor calls, declaration-level type references, and method bodies when the type is already imported, or when a normal import matches the file's existing style (`simplification#shrink-fqcn-import`). Default **Low**. Do not invent language-specific import rules beyond what the overlay and local file style show, and do not rewrite pre-existing FQN style outside the PR diff just for uniformity.
 
 ### `stdlib:` / `native:` reinvented wheels

@@ -159,6 +159,7 @@ _TASKS_TABLE = "tasks"
 _AUTOMATIONS_TABLE = "automations"
 
 DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000
+IN_SESSION_LANE_WINDOW_MS = 6 * 60 * 60 * 1000
 
 _ISO_TS_RE = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})"
 _ARMED_LINE_RE = re.compile(
@@ -193,6 +194,8 @@ def _parse_ts_ms(token):
         return None
     if isinstance(token, int):
         return token
+    if not isinstance(token, str):
+        return None
     if token.isdigit():
         return int(token)
     try:
@@ -1872,7 +1875,6 @@ CARRIER_EXIT_PREFIX = "carrier-exit|"
 PERMIT_NOTE_PREFIX = "child-create-in-progress|"
 PERMIT_PHASES = ("before-create", "create-submitted")
 FIRE_LINEAGE_VALUES = ("ordinary", "retry")
-CHILD_RETENTION_CAP = 20
 MARKER_RETENTION_CAP = 30
 RUNTIME_LOCAL_CAP = 3
 LIVE_OUTCOMES = ("pending", "progress", "in_progress")
@@ -2324,21 +2326,38 @@ def _member_lineage_fields(state_children, automation_id, scheduled_at_ms,
     return fields
 
 
-def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state"):
+def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state",
+                         now_ms=None, precondition=None):
     """The targeted-edit worker for Task 1's keyed state writes: acquire
     the shared state-write lock, read, let ``mutate(state)`` decide and
-    mutate in place, re-read immediately before replace, and retry once on
-    drift. ``mutate`` returns an outcome dict; a truthy ``no_write`` key
-    records a decision-only outcome (a failed recheck, idempotent reuse)
-    and performs no write. Lock timeout and unresolved drift report
-    unknown without writing."""
+    mutate in place, apply child lifecycle cleanup before the mutation,
+    re-read immediately before replace, and retry once on drift. ``mutate``
+    returns an outcome dict; a truthy ``no_write`` key records a
+    decision-only outcome (a failed recheck, idempotent reuse) and performs
+    no write. An optional precondition can reject stale/missing keyed writes
+    before cleanup and preserve their selected row through the mutation.
+    Lock timeout and unresolved drift report unknown without writing."""
     try:
         with scheduler_state_write_lock(state_path, operation=operation):
             for _attempt in (0, 1):
                 raw, state = _load_state(state_path)
+                preserve_entry = None
+                if precondition is not None:
+                    precondition_result = precondition(state)
+                    if precondition_result is not None:
+                        decision, preserve_entry = precondition_result
+                        if decision is not None:
+                            return decision
+                cleanup = _cleanup_child_rows(
+                    state, _now_ms() if now_ms is None else int(now_ms),
+                    preserve_entry=preserve_entry)
                 decision = mutate(state)
                 if decision.get("no_write"):
                     return decision
+                if operation == "child-append":
+                    decision.setdefault("pruned_targets", [])
+                    if cleanup["released"]:
+                        decision["released_targets"] = cleanup["released"]
                 fresh_raw, _ = _load_state(state_path)
                 if fresh_raw != raw:
                     continue  # retry against fresh bytes while still locked
@@ -2367,18 +2386,10 @@ def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state"):
     }
 
 
-def _child_entry_protected(entry, now_ms=None, lineage_keys=None):
-    """A children[] entry every appender and trim path must preserve: an
-    unresolved permit row, a row still needed by lane or liveness rules
-    (a non-terminal outcome), or a terminal row whose parseable
-    ``fire_at`` sits inside its own 24-hour own-slot window (the
-    ``carrier-retry-arm|`` marker paragraph's slot protection mirrored for
-    the fire-time lineage snapshot). A claimant row carrying an unresolved
-    intent's ``retry_origin`` lineage key (added 2026-12-05, the
-    retry-claim-execution-recovery plan) is also preserved while the
-    caller passes the unresolved marker keys. Terminal rows whose fire
-    time is outside their own slot or unparseable are the only
-    proven-safe release candidates."""
+def _child_entry_protected(entry, lineage_keys=None):
+    """Return whether the row has no terminal disposition yet or is an
+    unresolved create permit/claimant. Time-window readers are evaluated by
+    :func:`_cleanup_child_rows` against the whole state."""
     if not isinstance(entry, dict):
         return True
     note = entry.get("note")
@@ -2388,17 +2399,15 @@ def _child_entry_protected(entry, now_ms=None, lineage_keys=None):
             return True
     if entry.get("outcome") in LIVE_OUTCOMES:
         return True
-    current_ms = _now_ms() if now_ms is None else int(now_ms)
-    fire_ms = _parse_ts_ms(entry.get("fire_at"))
-    if fire_ms is None:
-        if lineage_keys and isinstance(note, str):
-            tokens = lineage_tokens(note)
-            if tokens.get("state") == "ok" and \
-                    tokens.get("fire_lineage") == "retry" and \
-                    tokens.get("retry_origin") in lineage_keys:
-                return True
-        return False
-    return within_own_slot(fire_ms, current_ms)
+    if entry.get("outcome") not in TERMINAL_OUTCOMES:
+        return True
+    if lineage_keys and isinstance(note, str):
+        tokens = lineage_tokens(note)
+        if tokens.get("state") == "ok" and \
+                tokens.get("fire_lineage") == "retry" and \
+                tokens.get("retry_origin") in lineage_keys:
+            return True
+    return False
 
 
 def _unresolved_marker_keys(notes):
@@ -2418,55 +2427,163 @@ def _unresolved_marker_keys(notes):
     return keys
 
 
-def _plan_children_trim(children, cap=CHILD_RETENTION_CAP, now_ms=None,
-                        lineage_keys=None):
-    """Plan the keep-last-20 trim for one append without mutating: the
-    oldest proven-safe pre-existing victims the append must evict, and
-    whether enough of them exist (False when protected entries keep the
-    list over the cap, so the append and its create defer). The plan reads
-    the pre-append list, so the appended entry never counts as its own
-    trim victim. Callers holding the marker context pass the unresolved
-    ``carrier-retry-arm|`` keys so claimant rows carrying those lineage
-    keys are preserved (added 2026-12-05, the retry-claim-execution-
-    recovery plan)."""
-    needed = len(children) + 1 - cap
-    if needed <= 0:
-        return [], True
-    current_ms = _now_ms() if now_ms is None else int(now_ms)
-    safe = [index for index, entry in enumerate(children)
-            if not _child_entry_protected(entry, current_ms,
-                                          lineage_keys=lineage_keys)]
-    if len(safe) < needed:
-        return safe, False
-    return safe[:needed], True
+def _task_index_terminal_event_ms(entry):
+    """Read the unique matching terminal task-index event time, or return
+    ``None`` when the store, row, terminal state, or timestamp is unknown.
+    Child rows lack a workspace key, so ambiguous cross-workspace matches
+    fail closed."""
+    automation_id = entry.get("automation_id")
+    scheduled_at = _parse_ts_ms(entry.get("fire_at"))
+    if not automation_id:
+        return None
+    try:
+        conn = _connect_ro(resolve_db_path())
+    except (OSError, sqlite3.Error):
+        return None
+    try:
+        columns = _table_columns(conn, _RUNS_TABLE)
+        if columns is None or not REQUIRED_RUN_COLUMNS.issubset(columns):
+            return None
+        query = (
+            "SELECT outcome, dispatch_status, attempts, updated_at, created_at"
+            " FROM %s WHERE automation_id = ?" % _RUNS_TABLE)
+        params = (automation_id,)
+        if scheduled_at is not None:
+            query += " AND scheduled_at = ?"
+            params += (int(scheduled_at),)
+        rows = conn.execute(query, params).fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        conn.close()
+    if len(rows) != 1:
+        return None
+    outcome, dispatch_status, attempts, updated_at, created_at = rows[0]
+    if outcome not in TERMINAL_OUTCOMES:
+        try:
+            dispatch_event = dispatch_terminal_class(dispatch_status, attempts)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if dispatch_event is None:
+            return None
+    updated_ms = _task_index_stamp_ms(updated_at)
+    return updated_ms if updated_ms is not None else \
+        _task_index_stamp_ms(created_at)
 
 
-def append_child_row(state_path, entry, cap=CHILD_RETENTION_CAP,
-                     now_ms=None):
-    """Append one children[] entry through the shared protected trim: the
-    unresolved permits, the lane/liveness rows, and the in-slot fire-time
-    snapshots are never pruned; when no proven-safe victim exists the
-    append defers with ``child-permit-retention-saturated`` and preserves
-    existing state."""
+def _task_index_stamp_ms(value):
+    """Parse the task-index epoch or ISO timestamp, accepting numeric REAL
+    timestamps without changing the state-file ISO parser."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        try:
+            return int(value)
+        except (OverflowError, ValueError):
+            return None
+    return _parse_ts_ms(value)
+
+
+def _retry_reader_needs_row(entry, children, now_ms):
+    """Whether the exact retry reader can still select this failed row."""
+    if not isinstance(entry, dict) or entry.get("outcome") != "failed":
+        return False
+    fire_ms = _parse_ts_ms(entry.get("fire_at"))
+    if fire_ms is None or not within_own_slot(fire_ms, now_ms):
+        return False
+    snapshot = lineage_from_children(children, entry.get("automation_id"),
+                                     fire_ms)
+    return snapshot.get("state") == "ordinary"
+
+
+def _cleanup_child_rows(state, now_ms, preserve_entry=None):
+    """Apply lifecycle retention in-place while the caller holds the state
+    write lock. Rows without terminal outcomes, unresolved permits, and
+    unresolved claimant lineage remain. Failed scheduled rows remain for
+    the retry reader's own-slot window or the task-index liveness reader's
+    24-hour terminal-event window. When that event is readable but the row
+    lacks a local anchor, stamp it at max(now, event time); an unreadable or
+    nonterminal event keeps the row for a later mutation. In-session rows
+    use the six-hour in-session lane horizon and never invent task-index
+    evidence."""
+    children = state.get("children")
+    if not isinstance(children, list):
+        return {"released": []}
+    lineage_keys = _unresolved_marker_keys(state.get("notes") or [])
+    retained = []
+    released = []
+    for entry in children:
+        if entry is preserve_entry:
+            retained.append(entry)
+            continue
+        if _child_entry_protected(entry, lineage_keys=lineage_keys):
+            retained.append(entry)
+            continue
+        if not isinstance(entry, dict):
+            retained.append(entry)
+            continue
+        fire_ms = _parse_ts_ms(entry.get("fire_at"))
+        has_task_index_identity = bool(entry.get("automation_id") and
+                                        fire_ms is not None)
+        checked_ms = _parse_ts_ms(entry.get("outcome_checked_at"))
+        if entry.get("outcome") == "failed" and \
+                entry.get("automation_id") and fire_ms is None:
+            # An unparseable fire time cannot satisfy retry lineage. Resolve
+            # terminal evidence by automation id only when that lookup is
+            # unique; unknown or ambiguous evidence remains fail-closed.
+            if checked_ms is None:
+                event_ms = _task_index_terminal_event_ms(entry)
+                if event_ms is None:
+                    retained.append(entry)
+                    continue
+                checked_ms = max(int(now_ms), event_ms)
+                entry["outcome_checked_at"] = iso_from_epoch_ms(checked_ms)
+            if now_ms <= checked_ms + DEFAULT_WINDOW_MS:
+                retained.append(entry)
+            else:
+                released.append(entry.get("target"))
+            continue
+        if entry.get("outcome") == "failed" and has_task_index_identity:
+            if checked_ms is None:
+                event_ms = _task_index_terminal_event_ms(entry)
+                if event_ms is None:
+                    retained.append(entry)
+                    continue
+                checked_ms = max(int(now_ms), event_ms)
+                entry["outcome_checked_at"] = iso_from_epoch_ms(checked_ms)
+            if now_ms <= checked_ms + DEFAULT_WINDOW_MS or \
+                    _retry_reader_needs_row(entry, children, now_ms):
+                retained.append(entry)
+                continue
+        elif not entry.get("automation_id"):
+            if _parse_ts_ms(entry.get("outcome_checked_at")) is None:
+                entry["outcome_checked_at"] = iso_from_epoch_ms(now_ms)
+            created_ms = _parse_ts_ms(entry.get("created_at"))
+            if created_ms is None or \
+                    now_ms <= created_ms + IN_SESSION_LANE_WINDOW_MS:
+                retained.append(entry)
+                continue
+        # Successful scheduled rows have no failure-attribution or retry
+        # reader; expired failed scheduled rows also reach this release arm.
+        released.append(entry.get("target"))
+    state["children"] = retained
+    return {"released": released}
+
+
+def append_child_row(state_path, entry, now_ms=None):
+    """Append one child row through the shared lock-bound lifecycle cleanup.
+    There is no retained-row count limit or count-driven append deferral."""
     def mutate(state):
         children = state.get("children")
         if not isinstance(children, list):
             children = []
             state["children"] = children
-        victim_indices, complete = _plan_children_trim(children, cap=cap,
-                                                       now_ms=now_ms)
-        if not complete:
-            return {"status": "deferred",
-                    "reason": "child-permit-retention-saturated",
-                    "cap": cap, "no_write": True}
         validate_children_required_keys([entry])
         children.append(entry)
-        pruned = []
-        for index in sorted(victim_indices, reverse=True):
-            pruned.append(children.pop(index).get("target"))
         return {"status": "appended", "reason": "child-row-recorded",
-                "target": entry.get("target"), "pruned_targets": pruned}
-    return _targeted_state_edit(state_path, mutate, operation="child-append")
+                "target": entry.get("target")}
+    return _targeted_state_edit(state_path, mutate, operation="child-append",
+                                now_ms=now_ms)
 
 
 def runtime_local_capacity(children, live_worker_rows, deciding_runtime,
@@ -2673,24 +2790,16 @@ def acquire_child_create_permit(state_path, target, kind, claim_runtime,
         if not capacity["admits"]:
             return {"status": UNKNOWN, "reason": "runtime-local-capacity-full",
                     "target": target, "capacity": capacity, "no_write": True}
-        victim_indices, complete = _plan_children_trim(
-            children, now_ms=current_ms,
-            lineage_keys=_unresolved_marker_keys(state.get("notes") or []))
-        if not complete:
-            return {"status": "deferred",
-                    "reason": "child-permit-retention-saturated",
-                    "target": target, "no_write": True}
         entry = _new_permit_child_entry(target, kind, note, stamp,
                                         dispatch_plan_sha=dispatch_plan_sha)
         validate_children_required_keys([entry])
         children.append(entry)
-        for index in sorted(victim_indices, reverse=True):
-            children.pop(index)
         return {"status": "recorded", "reason": "permit-recorded",
                 "target": target, "expected_fire_at": expected_fire_at,
                 "note": note}
     return _targeted_state_edit(state_path, mutate,
-                                operation="child-create-permit")
+                                operation="child-create-permit",
+                                now_ms=current_ms)
 
 
 def _replace_note_token(note_text, key, value):
@@ -2853,7 +2962,8 @@ def finalize_child_success(state_path, target, automation_id, scheduled_at_ms,
                 "target": target, "automation_id": automation_id,
                 "scheduled_at": int(scheduled_at_ms)}
     return _targeted_state_edit(state_path, mutate,
-                                operation="child-success")
+                                operation="child-success",
+                                now_ms=current_ms)
 
 
 def _record_lane_reason(state, kind, reason):
@@ -2959,7 +3069,8 @@ def finalize_child_refusal(state_path, target, kind, reason, now_iso=None,
         return {"status": "queued", "reason": "foreign-park-preserved",
                 "target": target}
     return _targeted_state_edit(state_path, mutate,
-                                operation="child-refusal")
+                                operation="child-refusal",
+                                now_ms=current_ms)
 
 
 def _entry_note(entry):
@@ -3346,7 +3457,8 @@ def repair_child_automation_id(state_path, target, expected_fire_at_ms,
                 "target": target, "automation_id": matched_id,
                 "scheduled_at": int(expected_fire_at_ms)}
     return _targeted_state_edit(state_path, mutate,
-                                operation="repair-child-row")
+                                operation="repair-child-row",
+                                now_ms=now_ms)
 
 
 def transfer_before_create_permit(state_path, target, expected_fire_at_ms,
@@ -3687,16 +3799,6 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
         if not capacity["admits"]:
             return {"status": "held", "reason": "runtime-local-capacity-full",
                     "capacity": capacity, "no_write": True}
-        # unresolved intent keys: claimant rows carrying one of these
-        # lineage keys survive the trim (added 2026-12-05, the
-        # retry-claim-execution-recovery plan)
-        victim_indices, complete = _plan_children_trim(
-            children, now_ms=_parse_ts_ms(stamp),
-            lineage_keys=_unresolved_marker_keys(state.get("notes") or []))
-        if not complete:
-            return {"status": "deferred",
-                    "reason": "child-permit-retention-saturated",
-                    "no_write": True}
         entry = {
             "automation_id": None,
             "kind": "execute",
@@ -3724,8 +3826,6 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
         }
         validate_children_required_keys([entry])
         children.append(entry)
-        for index in sorted(victim_indices, reverse=True):
-            children.pop(index)
         marker_entry["note"] = retry_marker_text(
             automation_id, int(scheduled_at_ms), "armed", carrier=None,
             carrier_scheduled_at=None, payload_path=payload_path)
@@ -3734,14 +3834,15 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
         # record finalizes the intent
         return {"status": "claimed", "reason": "in-session-claim-recorded",
                 "target": target, "payload_path": payload_path}
-    outcome = _targeted_state_edit(state_path, mutate,
-                                   operation="parked-retry-discharge")
+    outcome = _targeted_state_edit(
+        state_path, mutate, operation="parked-retry-discharge",
+        now_ms=_parse_ts_ms(stamp))
     return outcome
 
 
 def finalize_parked_retry_discharge(state_path, automation_id,
                                     scheduled_at_ms, target=None,
-                                    payload_root=None):
+                                    payload_root=None, now_ms=None):
     """The claimant's completion-time finalization of a parked-retry
     discharge claim (added 2026-12-05, plan
     docs/history/plans/2026-12-04-retry-claim-execution-recovery.md):
@@ -3791,8 +3892,9 @@ def finalize_parked_retry_discharge(state_path, automation_id,
                 "reason": "completion-record-resolution",
                 "target": target, "park_cleared": cleared}
 
-    outcome = _targeted_state_edit(state_path, mutate,
-                                   operation="parked-retry-finalization")
+    outcome = _targeted_state_edit(
+        state_path, mutate, operation="parked-retry-finalization",
+        now_ms=now_ms)
     if outcome.get("status") == "finalized" and payload_path and \
             payload_root is not None:
         # consume-after-survival: the paired copy is removed only after the
@@ -3958,6 +4060,100 @@ def iso_from_epoch_ms(epoch_ms):
     return datetime.fromtimestamp(int(epoch_ms) / 1000, tz=timezone.utc).isoformat()
 
 
+def record_child_outcome(state_path, selector, expected, update, now_ms=None):
+    """Compare-and-set one exact child row and apply its outcome update and
+    lifecycle cleanup in the same lock-protected state mutation."""
+    selector_keys = ("target", "automation_id", "fire_at", "created_at")
+    expected_keys = ("outcome", "outcome_checked_at", "progress_mark")
+    if not isinstance(selector, dict) or any(
+            key not in selector for key in selector_keys):
+        return _unknown("selector-invalid", no_write=True)
+    if not isinstance(expected, dict) or any(
+            key not in expected for key in expected_keys):
+        return _unknown("expected-invalid", no_write=True)
+    if not isinstance(update, dict) or "outcome" not in update:
+        return _unknown("update-invalid", no_write=True)
+    if update["outcome"] not in TERMINAL_OUTCOMES | set(LIVE_OUTCOMES):
+        return _unknown("update-invalid", no_write=True)
+    terminal_event_ms = update.get("task_index_terminal_ms")
+    if terminal_event_ms is not None:
+        try:
+            terminal_event_ms = int(terminal_event_ms)
+        except (TypeError, ValueError):
+            return _unknown("update-invalid", no_write=True)
+    allowed = {"outcome", "outcome_reason", "progress_mark", "resume_count",
+               "dispatch_plan_sha", "quota_signal", "runtime_id", "session_id",
+               "worktree"}
+    extra = set(update) - allowed - {"task_index_terminal_ms"}
+    if extra:
+        return _unknown("update-invalid", fields=sorted(extra), no_write=True)
+    current_ms = _now_ms() if now_ms is None else int(now_ms)
+
+    def precondition(state):
+        children = state.get("children")
+        matches = [entry for entry in children or []
+                   if isinstance(entry, dict) and all(
+                       entry.get(key) == selector[key]
+                       for key in selector_keys)]
+        if not matches:
+            return ({"status": UNKNOWN, "reason": "child-row-missing",
+                     "no_write": True}, None)
+        if len(matches) != 1:
+            return ({"status": UNKNOWN, "reason": "child-row-ambiguous",
+                     "no_write": True}, None)
+        entry = matches[0]
+        if any(entry.get(key) != expected[key] for key in expected_keys):
+            return ({"status": UNKNOWN, "reason": "child-row-stale",
+                     "no_write": True}, None)
+        return None, entry
+
+    def mutate(state):
+        children = state.get("children")
+        if not isinstance(children, list):
+            children = []
+            state["children"] = children
+        matches = [entry for entry in children
+                   if isinstance(entry, dict) and all(
+                       entry.get(key) == selector[key]
+                       for key in selector_keys)]
+        if not matches:
+            return {"status": UNKNOWN, "reason": "child-row-missing",
+                    "no_write": True}
+        if len(matches) != 1:
+            return {"status": UNKNOWN, "reason": "child-row-ambiguous",
+                    "no_write": True}
+        entry = matches[0]
+        if any(entry.get(key) != expected[key] for key in expected_keys):
+            return {"status": UNKNOWN, "reason": "child-row-stale",
+                    "no_write": True}
+        for key, value in update.items():
+            if key != "task_index_terminal_ms":
+                entry[key] = value
+        outcome = update.get("outcome")
+        if outcome in TERMINAL_OUTCOMES:
+            if terminal_event_ms is not None:
+                entry["outcome_checked_at"] = iso_from_epoch_ms(
+                    max(current_ms, terminal_event_ms))
+            elif not entry.get("automation_id"):
+                entry["outcome_checked_at"] = iso_from_epoch_ms(current_ms)
+            else:
+                # A refusal can be recorded before its task-index run turns
+                # terminal. The next outcome check supplies the event time.
+                entry["outcome_checked_at"] = None
+        else:
+            # Progress checks retain the field's established last-check
+            # meaning, independently of terminal retention.
+            entry["outcome_checked_at"] = iso_from_epoch_ms(current_ms)
+        return {"status": "recorded", "reason": "child-outcome-recorded",
+                "target": entry.get("target"),
+                "automation_id": entry.get("automation_id")}
+
+    return _targeted_state_edit(state_path, mutate,
+                                operation="record-child-outcome",
+                                now_ms=current_ms,
+                                precondition=precondition)
+
+
 # ---------------------------------------------------------------------------
 # CLI (explicit paths; the survey arm invokes these mechanically)
 # ---------------------------------------------------------------------------
@@ -4001,6 +4197,20 @@ def main(argv=None):
                           help="explicit scheduler-state path (required; never defaulted)")
     p_record.add_argument("--at", default=None, help="ISO 8601 stamp for the note")
 
+    p_child_outcome = sub.add_parser(
+        "record-child-outcome",
+        help="compare-and-set one child ledger outcome row")
+    p_child_outcome.add_argument("--state", required=True,
+                                 help="explicit scheduler-state path")
+    p_child_outcome.add_argument("--selector-json", required=True,
+                                 help="exact four-field child-row selector")
+    p_child_outcome.add_argument("--expected-json", required=True,
+                                 help="expected outcome fields")
+    p_child_outcome.add_argument("--update-json", required=True,
+                                 help="outcome fields to write")
+    p_child_outcome.add_argument("--now-ms", type=int, default=None,
+                                 help="inject fixed mutation time")
+
     p_correction = sub.add_parser("append-correction",
                                   help="append the keyed memory correction")
     _add_common(p_correction)
@@ -4038,7 +4248,7 @@ def main(argv=None):
     _add_session_db(p_census)
 
     args = parser.parse_args(argv)
-    db_path = resolve_db_path(args.db)
+    db_path = resolve_db_path(getattr(args, "db", None))
     # the commands that read terminal outcomes cross-check the session
     # store; resolution is pure path math, so carrying it for every
     # subcommand touches nothing
@@ -4076,6 +4286,20 @@ def main(argv=None):
         recorded["outcome_read"] = result
         print(json.dumps(recorded, indent=2, sort_keys=True))
         return 0
+
+    if args.command == "record-child-outcome":
+        try:
+            selector = json.loads(args.selector_json)
+            expected = json.loads(args.expected_json)
+            update = json.loads(args.update_json)
+        except json.JSONDecodeError as exc:
+            result = _unknown("json-invalid", detail=str(exc))
+            print(json.dumps(result, indent=2, sort_keys=True))
+            return 1
+        result = record_child_outcome(args.state, selector, expected, update,
+                                      now_ms=args.now_ms)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return 0 if result.get("status") == "recorded" else 1
 
     if args.command == "append-correction":
         result = read_fire_outcome(db_path, args.automation_id, args.scheduled_at,

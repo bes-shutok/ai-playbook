@@ -12,7 +12,7 @@ Run after all tasks are implemented and final validation passes.
 |------|-------|
 | `max_review_rounds` | 3 (full-panel and focused rounds both count) |
 | Early exit | A round with zero unresolved blocking findings ends the loop. If fixes preceded it, that round is the final pass. |
-| At the cap | Fix the blocking findings, run **one final pass** (a fresh review of the current head), fix or drop each blocking finding it reports, and stop. No further round. |
+| At the cap | Fix the blocking findings, run **one final pass** (a fresh review of the current head), fix or drop each blocking finding it reports per **Backlog admission**, and stop. No further round. |
 | Escalation | At most one escalation worker in the run. A second one stops for user direction. |
 | Residuals | A blocking finding left after the final pass is written in the exit report with its consequence. The user decides whether to land. |
 
@@ -33,7 +33,7 @@ After Step 3.3 changes code, the **next** Step 3.1 is a **fresh adversarial revi
 | Pass type | When | Prompt framing |
 |-----------|------|----------------|
 | **Verify-fix** (optional, inline in address-review) | Inside Step 3.3 after fixes | Confirm each fixed finding's artifact; re-run validation commands |
-| **Fresh review** (every Step 3.1) | Initial full panel or post-fix targeted panel | Current full branch diff; prior findings are context, not a filter |
+| **Fresh review** (every Step 3.1) | Initial pass or post-fix targeted panel per `review-agents/review-panel-selection.md` | Current full branch diff; prior findings are context, not a filter |
 
 A Step 3.1 launched after an accepted fix states in its worker prompt: "Prior findings are context, not a review filter; re-derive findings from a fresh read of the full diff." Do not use verification-only framing in Step 3.1 prompts. A verify-fix pass never replaces a fresh round.
 
@@ -50,7 +50,7 @@ A Step 3.1 launched after an accepted fix states in its worker prompt: "Prior fi
 1. Read `~/.agents/skills/doing-code-review/SKILL.md` and run it in **branch review** mode (PR mode only when the user supplied a PR URL).
 2. Pick the worker set from `review-agents/review-panel-selection.md`:
    - Initial pass: per the selection file. A focused panel is allowed when all tasks are small and there is no risk signal (docs-only or test-only).
-   - After fixes: blind `correctness-completeness` plus every worker that owned an accepted finding or whose area the fixes changed. The final pass uses the panel the change size selects.
+   - After fixes: blind `correctness-completeness` plus every worker that owned an accepted finding or whose area the fixes changed. The final pass uses the panel that `review-agents/review-panel-selection.md` selects for the full diff. When the Risk-signal floor triggers, it, read from the full diff, overrides the focused-panel allowance above.
    - Derive risk signals from the plan's must-fix paths and the current diff.
    - When concurrency signals exist, load premortem and concurrency inside `risk`. Do not launch persona children.
    - For plans covered by a language overlay, follow the `doing-code-review` Step 2.5 guideline evidence rules for that overlay.
@@ -90,7 +90,7 @@ Read the record at the verified path. Count unresolved findings with `Blocking: 
 | Finding | Action |
 |---------|--------|
 | `Blocking: true` and unresolved | Launch Step 3.3 (`receiving-review`) |
-| `Blocking: false` | Triage by consequence. It does not block by itself. A valid one not fixed here follows `receiving-review` **Backlog capture**: a related one is dropped with `not important now`; only a not-related one becomes a durable backlog item. |
+| `Blocking: false` | Triage by consequence. It does not block by itself. A valid one not fixed here follows `receiving-review` **Backlog capture**: a related one follows **Backlog admission**; only a not-related one becomes a durable backlog item. |
 
 Do not use Step 3.2 counts for loop exit. They only decide whether Step 3.3 runs.
 
@@ -152,8 +152,8 @@ Update `manifest.md` with `review_round`, `escalation_count`, `re_entry_count` (
 
 | Condition | Action |
 |-----------|--------|
-| A round with zero unresolved blocking findings and the quality bar passed (early exit, or the final pass) | Proceed to Phase 4. Route every valid finding not fixed per `receiving-review` **Backlog capture**. Write the exit tally. |
-| `review_round` reached `max_review_rounds` and the last round had blocking findings | Run Step 3.3 on them, then run one final pass (Step 3.1 on the new head). After it, fix or drop what it reports and proceed to Phase 4 with any remaining blocking finding written in the exit report. |
+| A round with zero unresolved blocking findings and the quality bar passed (early exit, or the final pass) | Proceed to Phase 4. Route every valid finding not fixed per `receiving-review` **Backlog capture**. List each held rule-backed finding in the exit report per `receiving-review` **Backlog admission**. Write the exit tally. |
+| `review_round` reached `max_review_rounds` and the last round had blocking findings | Run Step 3.3 on them, then run one final pass (Step 3.1 on the new head). After it, triage what it reports and list each held rule-backed finding in the exit report, both per **Backlog admission**, and proceed to Phase 4 with any remaining blocking finding written in the exit report. |
 | A second escalation is required | Stop. Report unresolved blocking findings and ask the user. |
 | Fix-risk stop conditions met (a must-stay-blocking finding with no additive path, per `receiving-review` **Fix-risk triage when fixes regenerate findings**) | Stop. Ask the user for direction. |
 | Otherwise | Return to Step 3.1 with the targeted worker set. |

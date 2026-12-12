@@ -75,7 +75,7 @@ Apply in order; the first match wins:
 | Finding type | Default | Promote to Medium when | Promote to High/Critical when |
 |--------------|---------|------------------------|--------------------------------|
 | **Simplification / yagni / over-engineering** | Low | Complexity hides a correctness bug or makes a safe fix impossible | (rare) abstraction causes active data loss |
-| **Metrics / observability** | Low | Missing telemetry masks an active production problem on a hot path | (essentially never) |
+| **Metrics / observability** | Low | Missing telemetry masks an active production problem on a hot path. Specific override of the Low default: a rule-backed finding (`receiving-review` **Backlog admission**) that is a missing metric, or a flag default, that a rule the finding cites requires rates at least **Medium**, a floor and not a cap; `blocking` is unchanged | (essentially never) |
 | **Missing test** | Low | Untested path is the **only** guard for a real failure mode (blast-radius bound) | Untested path allows data loss or security bypass |
 | **Documentation / inline comment** | Low | Two plausible implementations plus a realistic harmful outcome | Following it likely causes wrong normal-path behavior or an incompatible contract |
 | **Comment or operator-doc inventory contradicting a path in the same diff** (relocatable identifier inventory; wired by documentation.md's Relocatable identifier inventory gate) | **Medium** (operability drift; operators follow the named file). Specific override of the **Documentation / inline comment** Low default and of the **Document calibration** rule that document inconsistency alone is Low, for this same-diff contradiction class | (default is already Medium) | The stale inventory gates a release or recovery procedure → **High** |
@@ -88,6 +88,8 @@ Apply in order; the first match wins:
 | **Environment-dependent test** (a test that can inherit an unpinned ambient input reachable from the code under test) | Medium | (default is already Medium) | The reachable input can hit paid/live APIs or read gitignored personal data → **High** |
 
 **Environment-dependent tests are blocking** when the reachable input can hit paid/live APIs or read gitignored personal data: `blocking: true`, because running the suite itself creates concrete side-effect or privacy risk and a green run in a clean environment verifies nothing; the same logic as an unverifiable change in the **Blocking decision procedure**.
+
+**Rule-required flag default:** a finding about a flag default that a cited rule requires takes the **Metrics / observability** row override above, whatever row it first matches; decision step 1 can still raise it.
 
 **Pre-existing pattern** does not reduce severity of **new** code introduced by this PR. Note pre-existing instances as EXISTING debt at **Low** or omit (`doing-code-review` §4.11).
 

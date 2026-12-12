@@ -2,7 +2,6 @@
 asked: 2026-11-29
 for:
   - docs/history/backlog/2026-11-18-execute-plan-preacceptance-recovery-preserve-plan-edits.md
-  - docs/history/plans/2026-11-29-execute-plan-preacceptance-recovery-preserve-plan-edits.md
   - docs/history/prompts/plan/2026-11-29-execute-plan-preacceptance-recovery-preserve-plan-edits.md
 answer: "ok, then how will I know about the plan in question? will it be another question like here that should unblock the process? If so - yes"
 ---
