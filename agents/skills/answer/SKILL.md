@@ -40,7 +40,7 @@ Precedent: `docs/history/plans/completed/2026-11-26-governor-constrained-defer-d
 
 ## Stage 4: Dispose the served file
 
-The deletion mechanics live in agents/skills/plans/plan-lifecycle.md; this skill routes and never restates them.
+In maintenance, "No" to a squash merge offer keeps the caller's authoring task active. "Stop authoring" ends it.
 
 A file is served when every document on its `for:` list got what it needed or the document no longer exists.
 

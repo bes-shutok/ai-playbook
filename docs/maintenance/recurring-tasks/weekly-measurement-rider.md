@@ -12,7 +12,7 @@ You are running the `recurring task weekly-measurement-rider lane` in the reposi
 
 Cost-question rule: single-homed in `friction-audit.md` (Cost-question rule, added 2026-10-10); this body's passes stay scoped to their non-cost sources, byte-untouched.
 
-Weekly gate (the task's own due-read): when the newest prior report under the report home (`tool-runtime-stats/` under the resolved tmp directory, newest = lexicographically greatest run-stamped filename) is absent or at least 7 days old, run `scripts/py_guard.sh python3 scripts/tool_runtime_stats.py` (offline; the store path resolves from the `session_store_path` facts key, fallback `$HOME/.zcode/cli/db/db.sqlite`).
+Weekly gate (the task's own due-read): when the newest prior report under the report home (`tool-runtime-stats/` under the resolved tmp directory, newest = lexicographically greatest run-stamped filename) is absent or at least 7 days old, run `scripts/py_guard.sh python3 scripts/tool_runtime_stats.py --runtime zcode` (the flag is ZCode-adapter-only; other runtimes omit it and read no store; offline; the store path resolves from the `session_store_path` facts key, fallback `$HOME/.zcode/cli/db/db.sqlite`).
 
 On success: append the digest as one new section to `docs/maintenance/tool-runtime-stats-log.md` (create-if-absent; aggregates only), and for every candidate at or above the filing threshold (total >= 300 seconds/day, or mean >= 10 seconds at >= 50 calls/day) file one backlog item under the resolved backlog directory with the front matter per receiving-review's Backlog capture item shape, naming the measured row, the proposed replacement shape, and the estimated saving. When no candidate clears the threshold, record one no-action verdict line, naming the report's top row and its measured cost, in the same digest-log section as the appended digest.
 
@@ -22,7 +22,7 @@ Throughput block (added 2026-09-28, the maintenance autonomous pipeline plan): a
 
 ## Fail open
 
-Fail open: a rider error is reported in the turn output without failing the turn; the turn's decisions and state are never blocked by measurement. Absent store or tables produce the script's own one-line report and exit 0. A failed pass records `last_result` and takes the consult's one-day failure advance, so a persistently failing rider does not re-execute every turn.
+No input: when the adapter supplies no session source, or the script reports nothing collected, the rider appends no digest and emits no backlog item. Fail open: a rider error is reported in the turn output without failing the turn; the turn's decisions and state are never blocked by measurement. Absent store or tables produce the script's own one-line report and exit 0. A failed pass records `last_result` and takes the consult's one-day failure advance, so a persistently failing rider does not re-execute every turn.
 
 ## State advance
 

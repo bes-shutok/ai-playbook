@@ -1,5 +1,5 @@
 ---
-seen: 48
+seen: 50
 level: cause
 ---
 # Maintenance exec session stops after one completed plan
@@ -35,3 +35,21 @@ Self-made check: the maintenance session owns the lane choice. Missing automatio
 ## Scope
 
 Keep the trace and cause limits with this report. The absence of automation creation does not stop in-session lane decisions. Do not add a gate or claim a queue state without a contemporaneous census. The neighbor session's reset-successor work remains held at an explicit landing decision. Its open plan covers that work.
+
+## Recurrence (2026-12-14)
+
+The 2026-12-13 interactive author-mode session stopped after an automation lookup failed. Its quota probe read 1% primary usage with 204 minutes remaining. The five-hour pause was not binding. The session first checked the wrong state-file path. It then found `.ai-playbook/scheduler-state.json` but did not finish the required survey or lane decision. Automation `peek` returned “not found or not accessible” for the recorded parent id. No listing result was available, so the parent was not proven absent. The session ended without checking whether either lane could proceed.
+
+The adjacent scheduler trace records a 2026-12-13 turn. Primary usage was 28%, with 239 minutes remaining. Both lanes were held by `class-guard-survey-only`. Queued work remained. This supports a guard-held no-op, not a five-hour stop. The current local facts file says `project_type = "pet"`. It is gitignored and absent from that turn's recorded HEAD. The trace cannot establish which class input that turn read.
+
+These records do not show a missing indefinite-operation rule. D-17 and D-18 already require work to continue while eligible tasks remain. They also require a reset successor at the five-hour wall. The interactive turn failed to finish its survey after a tool lookup error. The adjacent turn recorded a project-class guard. Exact authoring eligibility and the adjacent class input remain unverified. Do not infer a quota stop from either trace.
+
+## Recurrence (2026-12-14, exec session)
+
+An interactive `$maintenance exec` turn finished one plan, closed it out, and then ended with a closing report while eligible open plans remained. The operator asked why the session had stopped and told it to take the next plan. The stop was not forced by quota, a guard, or an empty queue. It is the same decision-path failure as the 2026-12-11 witness, with the session's own closing report as the stop.
+
+## Recurrence (2026-12-14, recurring scheduler and neighbor session)
+
+The saved scheduler payload asks the agent to “survey the work surface.” The maintenance mode rule treats survey wording as an explicit survey-only instruction, which resolves both execution and authoring to D3. The 14:18 UTC turn therefore did not pick work, despite five certified plans, eight eligible prompt entries, and a fresh quota reading of 28% used with 159 minutes remaining. Its state record reports `class-guard-survey-only`, but the decisive input was the payload wording: the mode rule gives survey wording precedence over the confirmed `pet` project class. The same saved payload governs each recurring turn, so cadence alone repeatedly surveys and never processes this queue.
+
+The adjacent interactive author-mode session had a separate stop. Its quota probe read 1% used with 204 minutes remaining, then an automation lookup failed. It stopped before completing the required survey and lane decision. No evidence makes quota a cause in either session. Existing rules require lane work to continue until the eligible queue is empty, with the five-hour reset path used at the quota wall. The missing piece for the recurring carrier is a payload that requests that work without binding itself to survey-only mode. The neighbor failure is incomplete error recovery after a failed lookup, already described in the earlier recurrence above.

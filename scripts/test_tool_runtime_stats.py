@@ -372,10 +372,39 @@ class ToolRuntimeStatsTests(StatsFixtureMixin, unittest.TestCase):
         _build_store(store, [("tu1", "s1", "t1", "c1", "Grep", "completed", base, base + 1000, 1000, None)])
         missing_facts = self.tmpdir / "absent-facts.md"
         with mock.patch.object(self.module, "DEFAULT_STORE", store):
-            rc, stdout, _ = run_main(self.module, ["--facts", str(missing_facts), "--out-root", str(self.tmpdir / "out")])
+            rc, stdout, _ = run_main(
+                self.module,
+                ["--runtime", "zcode", "--facts", str(missing_facts), "--out-root", str(self.tmpdir / "out")],
+            )
         self.assertEqual(rc, 0)
         report = json.loads(stdout)
         self.assertEqual(report["days"][0]["tool"], "Grep")
+
+    def test_no_runtime_reads_no_store(self):
+        # a shared invocation without an adapter never opens the ZCode home
+        # store, even when it holds valid rows
+        from unittest import mock
+
+        fakehome = self.tmpdir / "fakehome-noruntime"
+        store = fakehome / ".zcode" / "cli" / "db" / "db.sqlite"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        base = _ms(2026, 9, 21)
+        _build_store(store, [("tu1", "s1", "t1", "c1", "Grep", "completed", base, base + 1000, 1000, None)])
+        with mock.patch.object(self.module, "DEFAULT_STORE", store):
+            rc, stdout, _ = run_main(self.module, ["--out-root", str(self.tmpdir / "out-none")])
+        self.assertEqual(rc, 0)
+        self.assertIn("no session source for this runtime", stdout)
+        self.assertFalse((self.tmpdir / "out-none").exists() and any((self.tmpdir / "out-none").iterdir()))
+
+    def test_facts_store_ignored_without_zcode_runtime(self):
+        facts = self.tmpdir / "facts-foreign.md"
+        store_a = self.tmpdir / "foreign.sqlite"
+        base = _ms(2026, 9, 21)
+        _build_store(store_a, [("tu1", "s1", "t1", "c1", "Edit", "completed", base, base + 1000, 1000, None)])
+        facts.write_text("```toml\nsession_store_path = \"%s\"\n```\n" % store_a, encoding="utf-8")
+        rc, stdout, _ = run_main(self.module, ["--facts", str(facts), "--out-root", str(self.tmpdir / "out-f")])
+        self.assertEqual(rc, 0)
+        self.assertIn("no session source for this runtime", stdout)
 
     def test_null_tool_name_buckets_under_unknown(self):
         store = self.tmpdir / "store.sqlite"
@@ -415,11 +444,14 @@ class ToolRuntimeStatsTests(StatsFixtureMixin, unittest.TestCase):
             encoding="utf-8",
         )
         # no --store: the facts value resolves the store
-        report = self._capture_json(["--facts", str(facts), "--out-root", str(self.tmpdir / "out1")])
+        report = self._capture_json(
+            ["--runtime", "zcode", "--facts", str(facts), "--out-root", str(self.tmpdir / "out1")]
+        )
         self.assertEqual([r["tool"] for r in report["days"]], ["Edit"])
         # --store wins over the facts value
         report = self._capture_json(
-            ["--facts", str(facts), "--store", str(store_b), "--out-root", str(self.tmpdir / "out2")]
+            ["--runtime", "zcode", "--facts", str(facts), "--store", str(store_b),
+             "--out-root", str(self.tmpdir / "out2")]
         )
         self.assertEqual([r["tool"] for r in report["days"]], ["Grep"])
 

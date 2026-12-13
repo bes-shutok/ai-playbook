@@ -5,7 +5,7 @@ Load this file only when you write a question for the operator. The ask conditio
 
 ## Question file
 
-Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered. A Gate-scope plan relying on a standing answered file under `docs/history/questions/answered/` also appends its plan path to `for:`. The plan path is pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`.
+Path: `docs/history/questions/<date>-<slug>.md`. One open file per surface. Later work on the same surface is added to the file's `for:` list while the file stands unanswered. A Gate-scope plan relying on a standing answered file under `docs/history/questions/answered/` also adds its plan path to `for:`. Add each entry with `python3 scripts/cause_check.py add-for <file> <path>` (repo copy first, then the deployed copy when the repo copy has no `add-for`), never by hand edit. The plan path is pruned back out at archive per `agents/skills/plans/plan-lifecycle.md`.
 
 Front matter:
 
@@ -19,7 +19,7 @@ answer: ""
 ```
 
 - `asked`: the date the question was written.
-- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, its anticipated plan path joins `for:` at emission time. The path follows `docs/history/plans/<emission-date>-<entry-slug>.md` and lands beside the origin row. The investigate skill's Stage 4 emission rule owns the composition duty. This file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty. A decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
+- `for`: a list of the repo-relative paths of the plans and backlog rows that the file decides. When an investigate emission routes a plan-lane entry this file decides, its anticipated plan path is added to `for:` at emission time with `cause_check.py add-for <file> <path>` (repo copy first, then the deployed copy when the repo copy has no `add-for`). The path follows `docs/history/plans/<emission-date>-<entry-slug>.md` and lands beside the origin row. The investigate skill's Stage 4 emission rule owns the composition duty. This file states the same requirement so the two homes do not drift. The listed targets are not deleted while `answer:` stands empty. A decline or other target-consuming deletion records the pending question and leaves the target's disposition to the answer.
 - `answer`: empty until the operator answers. Then it holds the operator's answer recorded per `agents/skills/answer/SKILL.md` Stage 2, in double quotes.
   It may span lines. Recording the answer carries the Answer-recording disposition duty of
   `agents/skills/plans/plan-lifecycle.md` (prune dead entries; dispose when the list holds no

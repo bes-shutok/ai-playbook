@@ -11,7 +11,7 @@ Resolution: operator
 Operator decision: docs/history/questions/answered/2026-12-04-operator-question-frequency-standing-defaults.md
 Plan review record: `.ai-playbook/reviews/2026-12-13-plan-review-execute-plan-review-loop-context-and-inline-fix-r*.md`
 Execution budget: 1h total, largest task 0.5h
-Executed: no
+Executed: yes (848d45c76)
 
 ## Terms
 
@@ -128,9 +128,9 @@ Files:
 - `agents/skills/execute-plan/implementation-loop.md`
 - `agents/skills/execute-plan/subagent-prompts.md`
 
-- [ ] In the "Changed context only" paragraph of Step 1.2b, add a short clause group: the changed context also holds the origin rows the task closes or names and, when the task's diff edits a rule or header field that another doc defines, that governing doc's defining section only; the parent passes those paths in the worker prompt, and a task with neither adds nothing. In the worker template of `subagent-prompts.md`, add one bullet to the "Changed context" list that names the origin rows and the governing doc section, or `none`, so the worker's rule to review only the changed context covers them. Witness: given a task that edits a plan-header field defined in `agents/skills/plans/plan-format.md` and closes a backlog row, the prompt lists that row and the defining section; given a task with neither, the bullet reads `none` and the review reads nothing more [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the validation commands and check that the template gains one bullet and nothing else [class: REPOSITORY_TEST]
-- [ ] Commit: `docs: give the task review its governing doc section and origin rows`
+- [x] In the "Changed context only" paragraph of Step 1.2b, add a short clause group: the changed context also holds the origin rows the task closes or names and, when the task's diff edits a rule or header field that another doc defines, that governing doc's defining section only; the parent passes those paths in the worker prompt, and a task with neither adds nothing. In the worker template of `subagent-prompts.md`, add one bullet to the "Changed context" list that names the origin rows and the governing doc section, or `none`, so the worker's rule to review only the changed context covers them. Witness: given a task that edits a plan-header field defined in `agents/skills/plans/plan-format.md` and closes a backlog row, the prompt lists that row and the defining section; given a task with neither, the bullet reads `none` and the review reads nothing more [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the validation commands and check that the template gains one bullet and nothing else [class: REPOSITORY_TEST]
+- [x] Commit: `docs: give the task review its governing doc section and origin rows`
 
 ### Task 2: Give Step 3.3 one bounded inline arm
 
@@ -139,6 +139,19 @@ Context surface: the plan's Terms, this task, and `## Standing constraints`; ref
 Files:
 - `agents/skills/execute-plan/phase-3-review.md`
 
-- [ ] In Step 3.3, add one arm of about three sentences, worded as an exception to the sentence that says to launch one address-review worker: the parent may fix inline a blocking finding that it has verified as `receiving-review` requires, when the finding proposes a concrete change, the parent applies only that change to text the run's base-to-head diff added, the finding has not recurred, and the changed lines stay within the carve-out cap of Step 1.2b summed across the round; this is a separate arm from the non-blocking carve-out and borrows only its number. The inline fix counts as the address pass for Step 3.4 and is never treated as comment-only: the parent writes the round's `review-r<R>-receiving-review.log.md` itself as a terminal Pass block with `Status: success` that records the changed-line count, keeps `receiving-review` handling for every finding it does not fix, runs the plan's Validation Commands for the touched paths, and the next Step 3.1 is the fresh review (or the final pass at the cap); any other fix keeps the address worker. Add `or the parent applied an inline fix` to the Step 3.4 `<ADDRESS_LOG_PATH>` bullet. Witness: given a verified blocking finding whose proposed three-line change edits text the diff added, the parent applies it, writes the log, and the next round is a fresh review; given a finding that fails verification, proposes no concrete change, recurred, edits text the diff did not add, or needs lines above the cap, the address worker runs [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the validation commands and check that the arm adds no number and no `agent-logs.md` edit [class: REPOSITORY_TEST]
-- [ ] Commit: `docs: give the address step one bounded inline arm`
+- [x] In Step 3.3, add one arm of about three sentences, worded as an exception to the sentence that says to launch one address-review worker: the parent may fix inline a blocking finding that it has verified as `receiving-review` requires, when the finding proposes a concrete change, the parent applies only that change to text the run's base-to-head diff added, the finding has not recurred, and the changed lines stay within the carve-out cap of Step 1.2b summed across the round; this is a separate arm from the non-blocking carve-out and borrows only its number. The inline fix counts as the address pass for Step 3.4 and is never treated as comment-only: the parent writes the round's `review-r<R>-receiving-review.log.md` itself as a terminal Pass block with `Status: success` that records the changed-line count, keeps `receiving-review` handling for every finding it does not fix, runs the plan's Validation Commands for the touched paths, and the next Step 3.1 is the fresh review (or the final pass at the cap); any other fix keeps the address worker. Add `or the parent applied an inline fix` to the Step 3.4 `<ADDRESS_LOG_PATH>` bullet. Witness: given a verified blocking finding whose proposed three-line change edits text the diff added, the parent applies it, writes the log, and the next round is a fresh review; given a finding that fails verification, proposes no concrete change, recurred, edits text the diff did not add, or needs lines above the cap, the address worker runs [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the validation commands and check that the arm adds no number and no `agent-logs.md` edit [class: REPOSITORY_TEST]
+- [x] Commit: `docs: give the address step one bounded inline arm`
+
+## Disposition of migrated backlog items
+
+- `docs/history/backlog/2026-12-13-intermediate-review-lacks-governing-doc-and-origin-row.md`: fixed by Task 1 (Step 1.2b changed context now holds the origin rows and the governing doc's defining section; the worker template carries the `<ORIGIN_ROWS_AND_GOVERNING_DOC_SECTION>` placeholder, passed as file path plus section heading).
+- `docs/history/backlog/2026-12-13-address-step-has-no-inline-arm-for-small-prose-fixes.md`: fixed by Task 2 (Step 3.3 gains one bounded inline arm under the Step 1.2b carve-out cap, counted per Phase 3 round, with a parent-written address log and a mandatory fresh review).
+- Review round 1 had no blocking finding. It folded four prose edits (a failed inline validation reverts and hands the set to the address worker, the review record status update, "recurred" pointing to Step 3.2 Recurrence, and one wording form for the placeholder). Four non-blocking findings were dropped as not important now.
+
+## Disposition of question file
+
+- Question file: `docs/history/questions/answered/2026-12-04-operator-question-frequency-standing-defaults.md` (standing policy answer; it stays in `answered/` because other plans and rows remain in its `for:` list). This plan and its two origin rows were removed from its `for:` list at archive.
+- Resolution: operator.
+- Operator answer: the standing defaults in that file settle recommended options for small priced net growth; no new question was asked for this plan.
+- Deciding commit: none; the file is cited, not decided, by this plan.

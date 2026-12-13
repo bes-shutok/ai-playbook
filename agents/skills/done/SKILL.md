@@ -65,6 +65,7 @@ Run from the placement root resolved by the Project worktree policy (`agents/ski
    For skill changes, finish with the [discovery and pre-commit review checks](../how-to-write-skills/SKILL.md#testing-your-skills).
 5. Commit with a why-first subject. Use the story key from the branch name when the branch has one; otherwise use a plain descriptive subject. Never add `Co-Authored-By:` trailers and never use `git commit --trailer` for agent attribution. Never use `--no-verify`. Never commit secrets, PII files, or personal or org-specific information into public repositories.
 6. A commit reachable from the base branch is never amended. A correction lands as a new commit.
+   On a kept branch (`agents/skills/execute-plan/placement-primary.md` **Kept-branch selection**), commit through `scripts/selected_commit.py` with the approved set from the run notes. Excluded pre-existing edits stay staged or unstaged as they were and are not dangling session work.
 7. Dangling session-owned work (modified, staged, or untracked files the session owns) is a named stop: commit the listed paths or stand down with the list recorded.
 
 When the session used a passive review workflow, report every tracked thread's disposition before completion. A local commit does not replace a required reviewer reply, and a reply does not imply a push.
@@ -96,7 +97,7 @@ For each completed change affecting responsibilities, interfaces, location or wo
 
 Never end `/done` silently. Send a short summary:
 
-- Project repo: report the commit and branch outcome required by the loaded placement module. Otherwise report **working tree clean** with `git log -1 --oneline`.
+- Project repo: report the commit and branch outcome required by the loaded placement module. Otherwise report **working tree clean** with `git log -1 --oneline`. When a choice between equal options affects users and a caller-listed log records its reason, add that reason in one sentence, for example: "We kept the old reader so existing exports still open during migration." Read no log the caller did not list.
 - Skills and shared-docs repos: commits created or none.
 - If `blocked` at learn or the lesson-scope audit: state why and what the user should run.
 - Before a record-bearing claim (a statement about repository state that goes into a durable file), re-derive it with two independent commands (a filesystem probe and a git probe). A mismatch stops the record write.

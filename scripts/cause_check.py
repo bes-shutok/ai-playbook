@@ -17,6 +17,11 @@ Commands:
       Check FILE against the Question standard; exit 1 with one line per hard failure,
       and print warning-only `lint-question: warning:` lines (exit 0) for missing, empty,
       misordered, or buried leading `Recommended:` / `Why:` lines.
+  add-for FILE PATH
+      Add PATH to the `for:` list of FILE and change no other byte. Exit 0 when added or
+      already listed; exit 1 with the file unchanged when the header block is not valid;
+      exit 3 for a bad PATH (absolute, `..`, space, colon, not `.md` or a folder) or an
+      unreadable FILE.
   digest --repo DIR
       Print each unanswered question in the open folder: question line, structured
       `recommended:` and optional `why:` lines (falling back to the first option when no
@@ -67,6 +72,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 
@@ -500,6 +506,105 @@ def cmd_lint_question(args):
     for warning in warnings:
         print("lint-question: warning: %s" % warning)
     return 1 if problems else 0
+
+
+ADD_FOR_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):(?:[ \t]+(.*))?$")
+ADD_FOR_ENTRY_RE = re.compile(r"^  - ([^\s:]+)$")
+ADD_FOR_ANSWER_RE = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
+
+
+def _strict_header(text: str):
+    """The header block under the question-file Terms, or (None, refusal reason)."""
+    lines = text.splitlines()
+    if not lines or lines[0] != "---":
+        return None, "no opening --- fence"
+    end = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
+    if end is None:
+        return None, "no closing --- fence"
+    counts, entries, answer, open_list = {}, [], None, False
+    for_index = last_index = None
+    for i in range(1, end):
+        ln = lines[i]
+        m = ADD_FOR_KEY_RE.match(ln)
+        if m:
+            key, value = m.group(1), (m.group(2) or "").strip()
+            counts[key] = counts.get(key, 0) + 1
+            open_list = key == "for" and value == ""
+            if key == "for":
+                if value not in ("", "[]"):
+                    return None, "for: is neither [] nor a block list"
+                for_index = last_index = i
+            if key == "answer":
+                am = ADD_FOR_ANSWER_RE.match(value)
+                if am is None:
+                    return None, "answer: is not one double-quoted string"
+                answer = am.group(1)
+            continue
+        em = ADD_FOR_ENTRY_RE.match(ln)
+        if em is None or not open_list:
+            return None, "unexpected header line: %r" % ln
+        entries.append(em.group(1))
+        last_index = i
+    if counts.get("answer") != 1 or answer is None:
+        return None, "need exactly one answer: key"
+    if counts.get("for") != 1:
+        return None, "need exactly one for: key"
+    return {"answer": answer, "for": entries, "for_index": for_index, "last_index": last_index}, None
+
+
+def _add_for_path(raw: str) -> str:
+    path = raw[2:] if raw.startswith("./") else raw
+    if (
+        not path
+        or path.startswith("/")
+        or ".." in path.split("/")
+        or re.search(r"[\s:]", path)
+        or not (path.endswith(".md") or path.endswith("/"))
+    ):
+        raise ToolError("add-for: %r is not a repo-relative .md or folder path" % raw)
+    return path
+
+
+def _replace_file(path: Path, text: str):
+    mode = path.stat().st_mode & 0o777
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix="." + path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def cmd_add_for(args):
+    new = _add_for_path(args.path)
+    try:
+        text = Path(args.file).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ToolError("cannot read %s: %s" % (args.file, exc))
+    head, problem = _strict_header(text)
+    if problem:
+        print("add-for: %s refused, %s; file unchanged" % (args.file, problem))
+        return 1
+    if new in head["for"]:
+        print("add-for: %s already lists %s" % (args.file, new))
+        return 0
+    lines = text.splitlines(keepends=True)
+    if head["for"]:
+        lines.insert(head["last_index"] + 1, "  - %s\n" % new)
+    else:
+        lines[head["for_index"]] = "for:\n"
+        lines.insert(head["for_index"] + 1, "  - %s\n" % new)
+    updated = "".join(lines)
+    check, problem = _strict_header(updated)
+    if problem or check["answer"] != head["answer"] or check["for"] != head["for"] + [new]:
+        raise ToolError("add-for: read-back of %s did not match; file unchanged" % args.file)
+    _replace_file(Path(args.file), updated)
+    print("add-for: added %s to %s" % (new, args.file))
+    return 0
 
 
 def cmd_digest(args):
@@ -1018,6 +1123,10 @@ def build_parser():
     p = sub.add_parser("lint-question")
     p.add_argument("file")
     p.set_defaults(fn=cmd_lint_question)
+    p = sub.add_parser("add-for")
+    p.add_argument("file")
+    p.add_argument("path")
+    p.set_defaults(fn=cmd_add_for)
     p = sub.add_parser("digest")
     p.add_argument("--repo", required=True)
     p.set_defaults(fn=cmd_digest)

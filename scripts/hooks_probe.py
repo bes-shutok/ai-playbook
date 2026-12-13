@@ -15,6 +15,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -430,6 +431,45 @@ def _codex_skill_gate_symlink_only(agent: str, hook: str, wiring: Wiring, sym: s
     return agent == "Codex" and hook == "skill-gate" and wiring == "NONE" and sym == "ok"
 
 
+PR_SKILL_REMINDER_SOURCE = "agents/hooks/pr-skill-reminder/pr-skill-reminder.sh"
+_PROBE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def primary_checkout(probe_root: Path = _PROBE_ROOT) -> Path | None:
+    """Return the main checkout of the probe's repository, or None when git cannot answer."""
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(probe_root), "worktree", "list", "--porcelain"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    for line in out.stdout.splitlines():
+        if line.startswith("worktree "):
+            return Path(line[len("worktree "):]).resolve()
+    return None
+
+
+def pr_skill_reminder_source(probe_root: Path = _PROBE_ROOT) -> Path | None:
+    checkout = primary_checkout(probe_root)
+    if checkout is None:
+        return None
+    source = checkout / PR_SKILL_REMINDER_SOURCE
+    return source if source.is_file() else None
+
+
+def _pr_skill_reminder_target_verdict(link: Path) -> str | None:
+    """Return a FAIL detail when the link does not resolve to the repository source."""
+    source = pr_skill_reminder_source()
+    if source is None:
+        return "adapter source cannot be established: no pr-skill-reminder source in the primary checkout"
+    if link.resolve() != source.resolve():
+        return f"wrong adapter target: {link.resolve()} is not {source.resolve()}"
+    return None
+
+
 def _probe_one(
     agent: str,
     hook: str,
@@ -462,6 +502,11 @@ def _probe_one(
             f"malformed adapter: {sym_detail}" if sym == "regular" else "missing adapter",
             expected,
         )
+
+    if agent == "Claude" and hook == "pr-skill-reminder":
+        verdict = _pr_skill_reminder_target_verdict(symlink_path)
+        if verdict is not None:
+            return ProbeResult(agent, hook, "FAIL", verdict, expected)
 
     wiring = _assess_wiring(agent, hook, home or Path.home())
     ceiling = _product_ceiling(agent, hook)

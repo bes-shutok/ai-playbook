@@ -32,7 +32,7 @@ Moved sections and their one-hop homes:
 |---|---|
 | `Lifecycle`, `Provisioned-worktree adoption`, `Transfer-in implementation`, `Transfer-out-and-deletion implementation` | `agents/skills/execute-plan/placement-worktrees.md` |
 | the `worktree_root` location rule; the fallback location rule | `agents/skills/execute-plan/placement-worktrees.md` |
-| `Held-root test`, `commit-and-report closeout`, `Persisted-primary branch choice` | `agents/skills/execute-plan/placement-primary.md` |
+| `Held-root test`, `Kept-branch selection`, `commit-and-report closeout`, `Persisted-primary branch choice` | `agents/skills/execute-plan/placement-primary.md` |
 
 Direct-to-base writers (investigate entry files, backlog capture, learn, and plan checkpoint commits) follow the same resolution.
 

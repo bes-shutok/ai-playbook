@@ -100,3 +100,7 @@ quota_sources.py
 # row (execute_plan_runtime.py plain-imports this sibling inside its
 # carrier-liveness and zero-turn-census arms, so the closure criterion admits it):
 maintenance_fire_outcomes.py
+# Import-closure member joined by the 2026-12-14 deploy-helpers closure-gap fix
+# (scheduler_state_lock.py plain-imports this sibling inside a function; it
+# imports only the standard library):
+scheduler_state_verify.py

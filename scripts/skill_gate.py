@@ -151,6 +151,27 @@ GatedClassEntry = tuple[
 resolve_project_key = facts_paths.resolve_project_key
 
 
+def _target_anchor_dir(target: str | Path, start_dir: str | Path) -> str:
+    """Nearest existing directory at or above ``target``; ``start_dir`` if none.
+
+    A relative ``target`` is taken relative to ``start_dir``. The anchor is the
+    directory the consult keys a marker from first; ``start_dir`` remains the
+    second key (see ``_consult``).
+    """
+    try:
+        raw = Path(str(target))
+        if not raw.is_absolute():
+            raw = Path(str(start_dir)) / raw
+        current = Path(os.path.realpath(str(raw)))
+        while not current.is_dir():
+            if current.parent == current:
+                return str(start_dir)
+            current = current.parent
+        return str(current)
+    except (OSError, ValueError):
+        return str(start_dir)
+
+
 # --------------------------------------------------------------------------- #
 # Session component derivation (per Terms "Session key").
 # --------------------------------------------------------------------------- #
@@ -451,7 +472,7 @@ def _consult(
     1. LOUD keying: append one hooks.log line (env-var vs project-only).
     2. Classify the target path against the gated-class set.
     3. If NOT gated -> ALLOW.
-    4. If gated -> consult the marker. ALLOW iff fresh; BLOCK otherwise.
+    4. If gated -> consult the marker keyed to the target's anchor directory first, then (when that key is not fresh and differs) the marker keyed to ``start_dir``. ALLOW iff either is fresh; BLOCK otherwise. ``start_dir`` still drives step 2's plans-dir resolution.
 
     Measurement-only: when ``timing_stages`` is a dict, each step's duration
     is recorded into it (see ``TIMING_PATH_ENV``); ``None`` (the default)
@@ -512,24 +533,40 @@ def _consult(
         _class_name, marker_prefix, deny_message = gated
 
         # Step 4: gated -> consult the per-class marker.
-        project = _tstage(
-            timing_stages, "project_key_resolve",
-            lambda: resolve_project_key(start_dir),
-        )
+        # Consult the marker keyed to the TARGET's own anchor first (the root
+        # the plans skill writes with --cwd = placement root). If that key is
+        # not fresh, consult the key of the hook's start_dir as well, which
+        # keeps markers written from a session workspace admitting writes.
+        # A worktree target under a primary-checkout hook cwd otherwise found
+        # no marker and blocked a fresh one.
         session = _tstage(
             timing_stages, "session_derive",
             lambda: _derive_session_component(session_id),
         )
+        project_target = _tstage(
+            timing_stages, "project_key_resolve",
+            lambda: resolve_project_key(_target_anchor_dir(target, start_dir)),
+        )
         fresh = _tstage(
             timing_stages, "marker_check",
             lambda: check_marker(
-                project,
+                project_target,
                 session,
                 marker_prefix=marker_prefix,
                 now=now,
                 runtime_dir=runtime_dir,
             ),
         )
+        if not fresh:
+            project_start = resolve_project_key(start_dir)
+            if project_start != project_target:
+                fresh = check_marker(
+                    project_start,
+                    session,
+                    marker_prefix=marker_prefix,
+                    now=now,
+                    runtime_dir=runtime_dir,
+                )
     except OSError as e:
         # Fail-open on ANY marker-store OSError (r2-M1: was PermissionError
         # only, which let EROFS/EIO/ELOOP/ENOSPC escape to main's generic
@@ -2282,6 +2319,102 @@ def selftest() -> int:
             "write_marker_cli_cwd_passthrough_keys_worktree: consult ALLOW from worktree",
             allow_cli,
             f"allow={allow_cli} reason={reason_cli!r}",
+        )
+
+    # ------------------------------------------------------------------ #
+    # consult_admits_target_keyed_marker_from_primary_hook_cwd: a worktree plan write whose hook
+    # cwd is the PRIMARY checkout is admitted by the worktree marker. Keying
+    # from start_dir (the primary) found no marker and blocked the write.
+    # ------------------------------------------------------------------ #
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        primary = td_path / "primary_tgt"
+        make_git_repo(primary)
+        (primary / "docs" / "history" / "plans").mkdir(parents=True)
+        (primary / "docs" / "history" / "plans" / "seed.md").write_text("seed", encoding="utf-8")
+        import subprocess as _sp
+        env = dict(os.environ)
+        env["GIT_AUTHOR_NAME"] = "selftest"
+        env["GIT_AUTHOR_EMAIL"] = "selftest@example.com"
+        env["GIT_COMMITTER_NAME"] = "selftest"
+        env["GIT_COMMITTER_EMAIL"] = "selftest@example.com"
+        _sp.run(["git", "-C", str(primary), "add", "-A"], check=True, env=env)
+        _sp.run(["git", "-C", str(primary), "commit", "-q", "-m", "plans"], check=True, env=env)
+        wt = td_path / "linked_wt_tgt"
+        _sp.run(["git", "-C", str(primary), "worktree", "add", "-q", str(wt)], check=True, env=env)
+        (wt / "docs" / "history" / "plans" / "new.md").write_text("new", encoding="utf-8")
+        home_dir = td_path / "home"
+        home_dir.mkdir()
+        runtime_dir = home_dir / ".ai-playbook" / "runtime" / "skill-invoked"
+        cli_env = dict(os.environ)
+        cli_env["HOME"] = str(home_dir)
+        _sp.run(
+            [sys.executable, str(Path(__file__).resolve()), "--write-marker",
+             "--cwd", str(wt), "--session-id", "sess-TGT"],
+            capture_output=True, text=True, env=cli_env,
+        )
+        target = str(wt / "docs" / "history" / "plans" / "new.md")
+        allow_tgt, reason_tgt = run_consult(
+            target,
+            start_dir=primary,
+            home_dir=home_dir,
+            session_id="sess-TGT",
+            runtime_dir=runtime_dir,
+        )
+        check(
+            "consult_admits_target_keyed_marker_from_primary_hook_cwd: worktree target admitted from primary hook cwd",
+            allow_tgt is True,
+            f"allow={allow_tgt} reason={reason_tgt!r}",
+        )
+
+        # Negative cases on the same worktree fixture.
+        allow_other, _ = run_consult(
+            target, start_dir=primary, home_dir=home_dir,
+            session_id="sess-OTHER", runtime_dir=runtime_dir,
+        )
+        check(
+            "consult_admits_target_keyed_marker_from_primary_hook_cwd: other session BLOCKED",
+            allow_other is False,
+            f"allow={allow_other}",
+        )
+        empty_home = td_path / "empty_home"
+        empty_home.mkdir()
+        allow_none, reason_none = run_consult(
+            target, start_dir=primary, home_dir=empty_home,
+            session_id="sess-TGT", runtime_dir=empty_home / ".ai-playbook" / "runtime" / "skill-invoked",
+        )
+        check(
+            "consult_admits_target_keyed_marker_from_primary_hook_cwd: no marker BLOCKED",
+            allow_none is False and reason_none != "",
+            f"allow={allow_none} reason={reason_none!r}",
+        )
+
+        # Fallback: a marker keyed to the hook cwd (primary) still admits.
+        _sp.run(
+            [sys.executable, str(Path(__file__).resolve()), "--write-marker",
+             "--cwd", str(primary), "--session-id", "sess-FB"],
+            capture_output=True, text=True, env=cli_env,
+        )
+        allow_fb, reason_fb = run_consult(
+            target, start_dir=primary, home_dir=home_dir,
+            session_id="sess-FB", runtime_dir=runtime_dir,
+        )
+        check(
+            "consult_admits_target_keyed_marker_from_primary_hook_cwd: start_dir fallback marker ALLOWED",
+            allow_fb is True,
+            f"allow={allow_fb} reason={reason_fb!r}",
+        )
+
+        # Target in a not-yet-created subdirectory anchors to the existing ancestor.
+        newdir_target = str(wt / "docs" / "history" / "plans" / "newdir" / "x.md")
+        allow_new, reason_new = run_consult(
+            newdir_target, start_dir=primary, home_dir=home_dir,
+            session_id="sess-TGT", runtime_dir=runtime_dir,
+        )
+        check(
+            "consult_admits_target_keyed_marker_from_primary_hook_cwd: missing subdir target ALLOWED",
+            allow_new is True,
+            f"allow={allow_new} reason={reason_new!r}",
         )
 
     # ------------------------------------------------------------------ #

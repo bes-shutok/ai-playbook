@@ -214,7 +214,7 @@ rfc-design/             # Orchestrating skill; Step 2 review pass reads from rev
 
 **Key design rules:**
 - Library skill `SKILL.md` frontmatter description must say "not meant to be invoked directly"
-- Agent files contain **only pattern catalogs** (what to detect); no execution instructions, no output format
+- Agent files contain **only pattern catalogs** (what to detect); no execution instructions, no output format. Place each check under the phase or lens section whose run condition admits the changes it targets, and give it its pattern tag there: a comment-clarity check goes in the prose phase (`documentation#prose-class-doc-unclear`), not in the missing-documentation phase that skips comment-only changes
 - Execution framing (what to read, how to analyze) and output format (`{path, line, side}` vs `{location_in_plan, fix}`) live in each orchestrating skill's sub-agent prompt
 - Adding a new agent = drop one `.md` file in the library **and** update **every** orchestrating skill that should launch it: Step 3 (or equivalent) launch table, parallel agent count in frontmatter/description, output template agent lists, and bidirectional Integration Points. Cataloging the agent in `review-agents/SKILL.md` alone does **not** wire it into `doing-code-review`, `review-plan`, `rfc-design`, or `review-confluence-doc`.
 

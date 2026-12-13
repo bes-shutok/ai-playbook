@@ -71,10 +71,15 @@ def load_facts(facts_path: Path) -> dict:
     return tomllib.loads(match.group(1))
 
 
-def resolve_store_path(args: argparse.Namespace, facts: dict) -> Path:
-    """--store override wins; then the facts key; then the adapter default."""
+def resolve_store_path(args: argparse.Namespace, facts: dict) -> Path | None:
+    """--store override wins. Without it, only the ZCode adapter (--runtime
+    zcode) reads the facts key, then its home default. Any other or absent
+    runtime resolves to no store: facts paths and host files never select
+    a runtime's store for a shared invocation."""
     if getattr(args, "store", None):
         return Path(args.store).expanduser()
+    if getattr(args, "runtime", None) != "zcode":
+        return None
     from_facts = facts.get("session_store_path")
     if from_facts:
         return Path(str(from_facts)).expanduser()
@@ -875,6 +880,9 @@ def run_collection(args: argparse.Namespace) -> int:
     out_root = resolve_out_root(args, facts)
     repo_root = resolve_repo_root(args)
 
+    if store is None:
+        print("tool runtime stats: no session source for this runtime; nothing collected")
+        return 0
     if not store.exists():
         print(f"tool runtime stats: no session store at {store}; nothing collected")
         return 0
@@ -924,6 +932,10 @@ def run_collection(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--store", default=None, help="session store path override")
+    common.add_argument(
+        "--runtime", default=None, choices=["zcode"],
+        help="adapter whose session store the run reads; absent means no store is read",
+    )
     common.add_argument("--facts", default=None, help="facts document path override")
     common.add_argument("--out-root", default=None, dest="out_root", help="output root override")
     common.add_argument("--repo-root", default=None, dest="repo_root", help="repo root override")

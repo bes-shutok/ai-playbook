@@ -5,9 +5,6 @@ for:
   - docs/history/plans/completed/2026-12-07-review-panel-misses-design-config-readability.md
   - docs/history/backlog/2026-12-06-idle-quota-exhaustion-stalls-audit-dispatch-leg.md
   - docs/history/backlog/2026-12-04-stuck-worktree-census-gaps.md
-  - docs/history/backlog/2026-12-13-intermediate-review-lacks-governing-doc-and-origin-row.md
-  - docs/history/backlog/2026-12-13-address-step-has-no-inline-arm-for-small-prose-fixes.md
-  - docs/history/plans/2026-12-13-execute-plan-review-loop-context-and-inline-fix.md
   - docs/history/backlog/2026-12-06-entry-selection-ignores-runtime-affinity.md
   - docs/history/backlog/2026-12-07-cert-fallback-answered-dir-override-parity.md
   - docs/history/backlog/2026-12-07-session-rem-codex-adapter-residual-skip.md

@@ -697,3 +697,4 @@ operations. Use the current execute-plan skill and runtime contract for runs.
 #657: Verify Helpers Over Primary-Only Audit Homes Run Against the Primary Checkout (family-b.md)
 #658: A Mechanical Verdict Grep Reads the Whole Record, So Keep Gate Tokens Out of Finding Titles (family-h1.md)
 #659: A New Lens Rule Sits Under the Phase Whose Run Condition Covers Its Target Diffs (family-h1.md)
+#660: A Claim Slug Follows the Branch Convention, Not the Dated Plan Filename (family-h1.md)

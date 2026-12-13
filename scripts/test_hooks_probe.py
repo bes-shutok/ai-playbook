@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import hooks_probe
 
@@ -28,9 +30,7 @@ class PrSkillReminderWiringTest(unittest.TestCase):
     def _install_adapter(self, home: Path) -> None:
         adapter = hooks_probe._expand(PR_SKILL_REMINDER_ADAPTER, home)
         adapter.parent.mkdir(parents=True, exist_ok=True)
-        target = home / "adapter-pr-skill-reminder.sh"
-        target.write_text("# probe fixture\n", encoding="utf-8")
-        adapter.symlink_to(target)
+        adapter.symlink_to(hooks_probe.pr_skill_reminder_source())
 
     def _write_user_prompt_submit(self, home: Path, command: str) -> None:
         path = home / ".claude" / "settings.json"
@@ -72,6 +72,76 @@ class PrSkillReminderWiringTest(unittest.TestCase):
             self.assertEqual(
                 hooks_probe._assess_wiring("Claude", "pr-skill-reminder", home), "NONE"
             )
+
+
+class PrSkillReminderTargetTest(unittest.TestCase):
+    """The Claude pr-skill-reminder link must resolve to the primary checkout's source."""
+
+    def _home_with_registration(self, home: Path) -> None:
+        path = home / ".claude" / "settings.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        command = f"bash {PR_SKILL_REMINDER_ADAPTER}"
+        hooks = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": command}]}]}
+        path.write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
+
+    def _link(self, home: Path, target: Path | str) -> None:
+        adapter = hooks_probe._expand(PR_SKILL_REMINDER_ADAPTER, home)
+        adapter.parent.mkdir(parents=True, exist_ok=True)
+        adapter.symlink_to(target)
+
+    def _cell(self, home: Path):
+        return hooks_probe._probe_one("Claude", "pr-skill-reminder", "FULL", home=home)
+
+    def test_absolute_link_to_repository_source_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            self._home_with_registration(home)
+            self._link(home, hooks_probe.pr_skill_reminder_source())
+            self.assertEqual(self._cell(home).status, "PASS")
+
+    def test_relative_link_to_repository_source_passes(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td).resolve()
+            self._home_with_registration(home)
+            source = hooks_probe.pr_skill_reminder_source()
+            adapter = hooks_probe._expand(PR_SKILL_REMINDER_ADAPTER, home)
+            adapter.parent.mkdir(parents=True, exist_ok=True)
+            adapter.symlink_to(os.path.relpath(source, adapter.parent))
+            self.assertEqual(self._cell(home).status, "PASS")
+
+    def test_copy_with_identical_bytes_elsewhere_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            self._home_with_registration(home)
+            source = hooks_probe.pr_skill_reminder_source()
+            copy = home / "other-clone" / "agents" / "hooks" / "pr-skill-reminder" / "pr-skill-reminder.sh"
+            copy.parent.mkdir(parents=True)
+            copy.write_bytes(source.read_bytes())
+            self._link(home, copy)
+            cell = self._cell(home)
+            self.assertEqual(cell.status, "FAIL")
+            self.assertIn("wrong adapter target", cell.detail)
+
+    def test_source_not_found_in_primary_checkout_fails_closed(self):
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            hooks_probe, "primary_checkout", return_value=None
+        ):
+            home = Path(td)
+            self._home_with_registration(home)
+            self._link(home, hooks_probe._PROBE_ROOT / hooks_probe.PR_SKILL_REMINDER_SOURCE)
+            cell = self._cell(home)
+            self.assertEqual(cell.status, "FAIL")
+            self.assertIn("cannot be established", cell.detail)
+
+    def test_wrong_link_with_missing_registration_reports_target_first(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            copy = home / "copy.sh"
+            copy.write_text("# unrelated\n", encoding="utf-8")
+            self._link(home, copy)
+            cell = self._cell(home)
+            self.assertEqual(cell.status, "FAIL")
+            self.assertIn("wrong adapter target", cell.detail)
 
 
 class SkillNameExtractionTest(unittest.TestCase):

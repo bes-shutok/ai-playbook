@@ -284,16 +284,38 @@ def _classify_target_plan(plans_root, target_plan):
 
 
 def resolve_db_path(explicit=None, env=None, home=None):
-    """Resolve the task-index database path: explicit, then
-    ``ZCODE_DATA_BASE_DIR``/v2/tasks-index.sqlite, then the home fallback.
-    Existence is the reader's unknown case, not the resolver's."""
+    """Resolve the task-index database path from caller-supplied input
+    only: the explicit argument, then an ``env`` base directory the caller
+    passes. The environment is never read here; the ZCode adapter's
+    variable is read by ``zcode_default_paths`` alone. With neither, return
+    ``None`` (no ledger selected): no home directory is inferred, and the
+    readers treat ``None`` as the unknown case."""
     if explicit:
         return Path(expand_path(explicit, home=home))
-    base = env if env is not None else os.environ.get("ZCODE_DATA_BASE_DIR")
-    if base:
-        return Path(base) / "v2" / "tasks-index.sqlite"
-    home_dir = Path(expand_path("~", home=home))
-    return home_dir / ".zcode" / "v2" / "tasks-index.sqlite"
+    if env:
+        return Path(env) / "v2" / "tasks-index.sqlite"
+    return None
+
+
+# The runtime whose task-index ledger the cleanup may read. A row stamped by
+# another runtime, or a legacy row with no runtime identity, never takes this
+# ledger's terminal evidence: equal automation keys do not prove shared lineage.
+LEDGER_RUNTIME_ID = "zcode"
+
+
+def zcode_default_paths(home=None, env=None):
+    """ZCode adapter defaults, selected only when a caller passes
+    ``--runtime zcode``: the task-index ledger (``ZCODE_DATA_BASE_DIR``
+    override, else the home path) and the session store (home path).
+    Returns ``(ledger_path, session_store_path)``."""
+    if env is None:
+        env = os.environ.get("ZCODE_DATA_BASE_DIR")
+    home_dir = Path(home) if home is not None else Path(os.path.expanduser("~"))
+    if env:
+        ledger = Path(env) / "v2" / "tasks-index.sqlite"
+    else:
+        ledger = home_dir / ".zcode" / "v2" / "tasks-index.sqlite"
+    return ledger, home_dir / ".zcode" / "cli" / "db" / "db.sqlite"
 
 
 def expand_path(value, home=None):
@@ -305,14 +327,13 @@ def expand_path(value, home=None):
 
 
 def resolve_session_db_path(explicit=None, home=None):
-    """Resolve the session-store database path: the explicit argument,
-    then the home fallback ``~/.zcode/cli/db/db.sqlite`` (the
-    session_store_path contract's home default). Existence is the
-    consult's unknown case, not the resolver's."""
+    """Resolve the session-store database path from the explicit,
+    adapter-selected argument only. Without one, return ``None``: no home
+    default is inferred, and the consult treats ``None`` as unknown.
+    Existence is the consult's unknown case, not the resolver's."""
     if explicit:
         return Path(expand_path(explicit, home=home))
-    home_dir = Path(expand_path("~", home=home))
-    return home_dir / ".zcode" / "cli" / "db" / "db.sqlite"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -321,6 +342,8 @@ def resolve_session_db_path(explicit=None, home=None):
 
 
 def _connect_ro(db_path):
+    if db_path is None:
+        raise FileNotFoundError("no adapter-selected store")
     path = Path(db_path)
     if not path.is_file():
         raise FileNotFoundError(str(path))
@@ -2327,7 +2350,7 @@ def _member_lineage_fields(state_children, automation_id, scheduled_at_ms,
 
 
 def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state",
-                         now_ms=None, precondition=None):
+                         now_ms=None, precondition=None, db_path=None):
     """The targeted-edit worker for Task 1's keyed state writes: acquire
     the shared state-write lock, read, let ``mutate(state)`` decide and
     mutate in place, apply child lifecycle cleanup before the mutation,
@@ -2350,7 +2373,7 @@ def _targeted_state_edit(state_path, mutate, operation="fire-outcome-state",
                             return decision
                 cleanup = _cleanup_child_rows(
                     state, _now_ms() if now_ms is None else int(now_ms),
-                    preserve_entry=preserve_entry)
+                    preserve_entry=preserve_entry, db_path=db_path)
                 decision = mutate(state)
                 if decision.get("no_write"):
                     return decision
@@ -2427,17 +2450,18 @@ def _unresolved_marker_keys(notes):
     return keys
 
 
-def _task_index_terminal_event_ms(entry):
+def _task_index_terminal_event_ms(entry, db_path=None):
     """Read the unique matching terminal task-index event time, or return
     ``None`` when the store, row, terminal state, or timestamp is unknown.
-    Child rows lack a workspace key, so ambiguous cross-workspace matches
-    fail closed."""
+    ``db_path`` is the caller's adapter-selected ledger; an absent one is
+    no evidence (no home fallback). Child rows lack a workspace key, so
+    ambiguous cross-workspace matches fail closed."""
     automation_id = entry.get("automation_id")
     scheduled_at = _parse_ts_ms(entry.get("fire_at"))
-    if not automation_id:
+    if not automation_id or db_path is None:
         return None
     try:
-        conn = _connect_ro(resolve_db_path())
+        conn = _connect_ro(Path(db_path))
     except (OSError, sqlite3.Error):
         return None
     try:
@@ -2496,7 +2520,7 @@ def _retry_reader_needs_row(entry, children, now_ms):
     return snapshot.get("state") == "ordinary"
 
 
-def _cleanup_child_rows(state, now_ms, preserve_entry=None):
+def _cleanup_child_rows(state, now_ms, preserve_entry=None, db_path=None):
     """Apply lifecycle retention in-place while the caller holds the state
     write lock. Rows without terminal outcomes, unresolved permits, and
     unresolved claimant lineage remain. Failed scheduled rows remain for
@@ -2512,6 +2536,14 @@ def _cleanup_child_rows(state, now_ms, preserve_entry=None):
     lineage_keys = _unresolved_marker_keys(state.get("notes") or [])
     retained = []
     released = []
+
+    def ledger_event_ms(entry):
+        # Rows without runtime_id predate runtime tagging (commit 80cc535db);
+        # the ZCode runtime was the only writer then, so they stay eligible.
+        if entry.get("runtime_id") not in (None, LEDGER_RUNTIME_ID):
+            return None
+        return _task_index_terminal_event_ms(entry, db_path)
+
     for entry in children:
         if entry is preserve_entry:
             retained.append(entry)
@@ -2532,7 +2564,7 @@ def _cleanup_child_rows(state, now_ms, preserve_entry=None):
             # terminal evidence by automation id only when that lookup is
             # unique; unknown or ambiguous evidence remains fail-closed.
             if checked_ms is None:
-                event_ms = _task_index_terminal_event_ms(entry)
+                event_ms = ledger_event_ms(entry)
                 if event_ms is None:
                     retained.append(entry)
                     continue
@@ -2545,7 +2577,7 @@ def _cleanup_child_rows(state, now_ms, preserve_entry=None):
             continue
         if entry.get("outcome") == "failed" and has_task_index_identity:
             if checked_ms is None:
-                event_ms = _task_index_terminal_event_ms(entry)
+                event_ms = ledger_event_ms(entry)
                 if event_ms is None:
                     retained.append(entry)
                     continue
@@ -2570,7 +2602,7 @@ def _cleanup_child_rows(state, now_ms, preserve_entry=None):
     return {"released": released}
 
 
-def append_child_row(state_path, entry, now_ms=None):
+def append_child_row(state_path, entry, now_ms=None, db_path=None):
     """Append one child row through the shared lock-bound lifecycle cleanup.
     There is no retained-row count limit or count-driven append deferral."""
     def mutate(state):
@@ -2583,7 +2615,7 @@ def append_child_row(state_path, entry, now_ms=None):
         return {"status": "appended", "reason": "child-row-recorded",
                 "target": entry.get("target")}
     return _targeted_state_edit(state_path, mutate, operation="child-append",
-                                now_ms=now_ms)
+                                now_ms=now_ms, db_path=db_path)
 
 
 def runtime_local_capacity(children, live_worker_rows, deciding_runtime,
@@ -2698,7 +2730,8 @@ def acquire_child_create_permit(state_path, target, kind, claim_runtime,
                                 retry_origin=None, now_iso=None,
                                 live_worker_rows=None, cap=RUNTIME_LOCAL_CAP,
                                 same_target_park="preserve",
-                                dispatch_plan_sha=None, now_ms=None):
+                                dispatch_plan_sha=None, now_ms=None,
+                                db_path=None):
     """One per-target child-create permit acquisition under
     ``scheduler_state_write_lock``: recheck target collisions, the
     same-target park, retry-origin state, the absence of an unresolved
@@ -2799,7 +2832,7 @@ def acquire_child_create_permit(state_path, target, kind, claim_runtime,
                 "note": note}
     return _targeted_state_edit(state_path, mutate,
                                 operation="child-create-permit",
-                                now_ms=current_ms)
+                                now_ms=current_ms, db_path=db_path)
 
 
 def _replace_note_token(note_text, key, value):
@@ -2817,7 +2850,7 @@ def _strip_note_token(note_text, key):
         if not ("=" in chunk and chunk.partition("=")[0] == key))
 
 
-def mark_permit_submitted(state_path, target):
+def mark_permit_submitted(state_path, target, db_path=None):
     """Atomically move the target's permit ``phase=before-create`` to
     ``phase=create-submitted`` under the lock, preserving every other
     token. This runs immediately before the external create call, which
@@ -2841,7 +2874,7 @@ def mark_permit_submitted(state_path, target):
         return {"status": "recorded", "reason": "phase-create-submitted",
                 "target": target}
     return _targeted_state_edit(state_path, mutate,
-                                operation="permit-submitted")
+                                operation="permit-submitted", db_path=db_path)
 
 
 def _find_origin_marker(state, origin_token):
@@ -2900,7 +2933,7 @@ def _finalize_marker_for_origin(state, origin_token, carrier_id,
 
 def finalize_child_success(state_path, target, automation_id, scheduled_at_ms,
                            fire_at_iso, now_iso=None, mutation_session=None,
-                           now_ms=None):
+                           now_ms=None, db_path=None):
     """Verified success: update the permit row with the returned automation
     id and the exact schedule, drop the phase token (the row stops being an
     unresolved permit), write mutation attribution beside the preserved
@@ -2963,7 +2996,7 @@ def finalize_child_success(state_path, target, automation_id, scheduled_at_ms,
                 "scheduled_at": int(scheduled_at_ms)}
     return _targeted_state_edit(state_path, mutate,
                                 operation="child-success",
-                                now_ms=current_ms)
+                                now_ms=current_ms, db_path=db_path)
 
 
 def _record_lane_reason(state, kind, reason):
@@ -2978,7 +3011,7 @@ def _record_lane_reason(state, kind, reason):
 def finalize_child_refusal(state_path, target, kind, reason, now_iso=None,
                            fire_lineage=None, retry_origin=None,
                            paired_payload_path=None, popped_from_queue=False,
-                           now_ms=None):
+                           now_ms=None, db_path=None):
     """A confirmed refusal: remove the permit and apply the park rules.
     For a refused retry, write ``disposition=parked`` with the exact
     retry-origin payload in the origin-keyed pair, and touch
@@ -3070,7 +3103,7 @@ def finalize_child_refusal(state_path, target, kind, reason, now_iso=None,
                 "target": target}
     return _targeted_state_edit(state_path, mutate,
                                 operation="child-refusal",
-                                now_ms=current_ms)
+                                now_ms=current_ms, db_path=db_path)
 
 
 def _entry_note(entry):
@@ -3458,7 +3491,7 @@ def repair_child_automation_id(state_path, target, expected_fire_at_ms,
                 "scheduled_at": int(expected_fire_at_ms)}
     return _targeted_state_edit(state_path, mutate,
                                 operation="repair-child-row",
-                                now_ms=now_ms)
+                                now_ms=now_ms, db_path=db_path)
 
 
 def transfer_before_create_permit(state_path, target, expected_fire_at_ms,
@@ -3554,7 +3587,8 @@ def transfer_before_create_permit(state_path, target, expected_fire_at_ms,
         return {"status": "transferred",
                 "reason": "before-create-permit-transferred",
                 "target": target, "operator_evidence": operator_line}
-    return _targeted_state_edit(state_path, mutate, operation="claim-transfer")
+    return _targeted_state_edit(state_path, mutate, operation="claim-transfer",
+                                db_path=db_path)
 
 
 def within_own_slot(scheduled_at_ms, now_ms, window_ms=DEFAULT_WINDOW_MS):
@@ -3717,7 +3751,7 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
                                  deciding_runtime, deciding_session,
                                  target=None, live_worker_rows=None,
                                  cap=RUNTIME_LOCAL_CAP, now_iso=None,
-                                 payload_root=None):
+                                 payload_root=None, db_path=None):
     """The parked-retry in-session discharge claim: verify the exact paired
     payload, then inside one locked targeted edit reread runtime-local live
     workers and unresolved permits (unknown identities conservative),
@@ -3835,14 +3869,15 @@ def claim_parked_retry_discharge(state_path, automation_id, scheduled_at_ms,
         return {"status": "claimed", "reason": "in-session-claim-recorded",
                 "target": target, "payload_path": payload_path}
     outcome = _targeted_state_edit(
-        state_path, mutate, operation="parked-retry-discharge",
+        state_path, mutate, operation="parked-retry-discharge", db_path=db_path,
         now_ms=_parse_ts_ms(stamp))
     return outcome
 
 
 def finalize_parked_retry_discharge(state_path, automation_id,
                                     scheduled_at_ms, target=None,
-                                    payload_root=None, now_ms=None):
+                                    payload_root=None, now_ms=None,
+                                    db_path=None):
     """The claimant's completion-time finalization of a parked-retry
     discharge claim (added 2026-12-05, plan
     docs/history/plans/2026-12-04-retry-claim-execution-recovery.md):
@@ -3894,7 +3929,7 @@ def finalize_parked_retry_discharge(state_path, automation_id,
 
     outcome = _targeted_state_edit(
         state_path, mutate, operation="parked-retry-finalization",
-        now_ms=now_ms)
+        now_ms=now_ms, db_path=db_path)
     if outcome.get("status") == "finalized" and payload_path and \
             payload_root is not None:
         # consume-after-survival: the paired copy is removed only after the
@@ -3933,7 +3968,8 @@ def _session_message_count(session_db_path, session_id):
 
 
 def record_carrier_exit_note(state_path, automation_id, scheduled_at_ms,
-                             outcome, detail, now_iso, dedup="exact-note"):
+                             outcome, detail, now_iso, dedup="exact-note",
+                             db_path=None):
     """Record one ``carrier-exit|`` note in the existing notes[] array
     under the dedup axis its writer class owns. The closing report's axis
     (the default ``exact-note``) reuses only a byte-identical note, so a
@@ -3997,7 +4033,7 @@ def record_carrier_exit_note(state_path, automation_id, scheduled_at_ms,
         return {"status": "recorded", "reason": reason, "note": note_text,
                 "pruned": pruned}
     return _targeted_state_edit(state_path, mutate,
-                                operation="carrier-exit-note")
+                                operation="carrier-exit-note", db_path=db_path)
 
 
 def observe_zero_turn_exit(db_path, session_db, state_path, automation_id,
@@ -4048,7 +4084,8 @@ def observe_zero_turn_exit(db_path, session_db, state_path, automation_id,
     stamp = now_iso or iso_from_epoch_ms(_now_ms())
     return record_carrier_exit_note(
         state_path, automation_id, int(scheduled_at_ms), "no-op",
-        "zero-turn carrier death observed by survey", stamp, dedup="key")
+        "zero-turn carrier death observed by survey", stamp, dedup="key",
+        db_path=db_path)
 
 
 # ---------------------------------------------------------------------------
@@ -4060,7 +4097,8 @@ def iso_from_epoch_ms(epoch_ms):
     return datetime.fromtimestamp(int(epoch_ms) / 1000, tz=timezone.utc).isoformat()
 
 
-def record_child_outcome(state_path, selector, expected, update, now_ms=None):
+def record_child_outcome(state_path, selector, expected, update, now_ms=None,
+                         db_path=None):
     """Compare-and-set one exact child row and apply its outcome update and
     lifecycle cleanup in the same lock-protected state mutation."""
     selector_keys = ("target", "automation_id", "fire_at", "created_at")
@@ -4151,6 +4189,7 @@ def record_child_outcome(state_path, selector, expected, update, now_ms=None):
     return _targeted_state_edit(state_path, mutate,
                                 operation="record-child-outcome",
                                 now_ms=current_ms,
+                                db_path=db_path,
                                 precondition=precondition)
 
 
@@ -4174,6 +4213,10 @@ def _add_session_db(parser):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--runtime", choices=["zcode"], default=None,
+                        help="the active runtime adapter (pass before the "
+                             "subcommand); zcode selects the ZCode ledger and "
+                             "session-store defaults, none selects no store")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_read = sub.add_parser("read-outcome", help="read one terminal fire outcome")
@@ -4248,11 +4291,15 @@ def main(argv=None):
     _add_session_db(p_census)
 
     args = parser.parse_args(argv)
-    db_path = resolve_db_path(getattr(args, "db", None))
+    # stores come from explicit flags, then the runtime adapter's defaults;
+    # a shared invocation (no --runtime) selects no store and reads none
+    zcode_ledger, zcode_session = (
+        zcode_default_paths() if args.runtime == "zcode" else (None, None))
+    db_path = resolve_db_path(getattr(args, "db", None)) or zcode_ledger
     # the commands that read terminal outcomes cross-check the session
     # store; resolution is pure path math, so carrying it for every
     # subcommand touches nothing
-    session_db = resolve_session_db_path(getattr(args, "session_db", None))
+    session_db = resolve_session_db_path(getattr(args, "session_db", None)) or zcode_session
 
     if args.command == "read-outcome":
         result = read_fire_outcome(db_path, args.automation_id, args.scheduled_at,
@@ -4296,8 +4343,12 @@ def main(argv=None):
             result = _unknown("json-invalid", detail=str(exc))
             print(json.dumps(result, indent=2, sort_keys=True))
             return 1
-        result = record_child_outcome(args.state, selector, expected, update,
-                                      now_ms=args.now_ms)
+        # the adapter-selected ledger arrives through --db or --runtime zcode;
+        # absent both, the lifecycle cleanup reads no ledger evidence
+        result = record_child_outcome(
+            args.state, selector, expected, update, now_ms=args.now_ms,
+            db_path=(Path(args.db).expanduser() if getattr(args, "db", None)
+                     else zcode_ledger))
         print(json.dumps(result, indent=2, sort_keys=True))
         return 0 if result.get("status") == "recorded" else 1
 

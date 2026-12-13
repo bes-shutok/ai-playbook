@@ -46,7 +46,7 @@ Read these keys from the opening TOML block of `.ai-playbook/facts.md`. This is 
 | `facts_path` | Path of the facts document whose opening TOML block provides the keys above | `.ai-playbook/facts.md` |
 | `child_lane_spacing_hours` | Lane-guard (`G1e` / `G1a`) spacing in hours (the `CHILD_LANE_SPACING_HOURS` constant in Step 2) | 5 |
 | `tmp_dir` | Scratch directory for session manifests and validation blocks | `docs/tmp/` |
-| `session_store_path` | Host session store location for the weekly measurement rider (Step 7); read-only, never written | `$HOME/.zcode/cli/db/db.sqlite` |
+| `session_store_path` | Host session store location for the weekly measurement rider (Step 7), read only when the rider runs under the ZCode adapter (`--runtime zcode`); other runtimes read no store and report unavailable data. Read-only, never written | `$HOME/.zcode/cli/db/db.sqlite` |
 | `friction_audit_dir` | Legacy lane state home; its consumers after the registry migration are the registry entries' `state_file` overrides and task files (the overlay audit recipe stub points there): the audit watermark state and digests (`state.json`) plus the re-triage record (`retriage-state.json`) | `.ai-playbook/friction-audit/` |
 | `friction_audit_cadence_days` | Legacy audit lane cadence fallback; the registry task file's `cadence_days` header is the operative cadence, this facts row is the legacy fallback whose deletion rides the proof window | 7 |
 | `deferred_retriage_cadence_days` | Legacy re-triage lane cadence fallback; the registry task file's `cadence_days` header is the operative cadence, this facts row is the legacy fallback whose deletion rides the proof window | 30 |

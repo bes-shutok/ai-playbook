@@ -616,7 +616,7 @@ try_acquire() {
     return
   fi
   if [[ "$LOCK_MODE" == "merge" && ! -d "$lock_dir" \
-      && ( ! -w "$LOCK_ROOT" || ! -x "$LOCK_ROOT" ) ]]; then
+      && ( ! -d "$LOCK_ROOT" || ! -w "$LOCK_ROOT" || ! -x "$LOCK_ROOT" ) ]]; then
     echo "${PROG}: shell cannot write lock root: ${LOCK_ROOT}" >&2
     emit_outcome tool_error
     exit 3

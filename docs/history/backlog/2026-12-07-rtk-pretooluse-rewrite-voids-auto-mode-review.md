@@ -21,3 +21,7 @@ Not the same: the PreToolUse Write|Edit guard hook silent-failure row (2026-12-0
 ## Witness 2026-12-11 (third window)
 
 A Claude-runtime documentation session in another repository hit the same refusal three times in one day: twice on commands run with the sandbox disabled (a docs-branch sync retry and a `git worktree add`), once on a plain read-only pipeline. Each time the hook had prefixed `rtk` to `git` and `grep`, and the identical re-issue passed. Cost: one extra turn per command shape, and on unsandboxed commands the abstention lands on exactly the calls that most need review. Seen in three separate daily windows now, so this is a standing cost, not noise.
+
+## Witness 2026-12-13 (fourth window)
+
+One Claude-runtime maintenance run in this repository had the same refusal at least three times. Each cost one re-issue turn, and each identical re-issue passed.

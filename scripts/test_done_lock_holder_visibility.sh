@@ -26,7 +26,7 @@ fail() {
   exit 1
 }
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/done-lock-holder-visibility.XXXXXX")"
+TMP="$(mktemp -d "/tmp/done-lock-holder-visibility.XXXXXX")"
 HOLDER_PIDS=""
 cleanup() {
   local pid
@@ -91,6 +91,70 @@ run_merge() {
       bash "$LOCK_SCRIPT" "$@"
   )
 }
+
+run_merge_isolated() {
+  local lock_dir="${MERGE_LOCK_DIR-}" lock_token="${MERGE_LOCK_TOKEN-}"
+  local holder_pid="${MERGE_LOCK_HOLDER_PID-}"
+  (
+    cd "$REPO"
+    env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin HOME="$TMP" TMPDIR="$TMP" LC_ALL=C \
+      GIT_CONFIG_GLOBAL="${TMP}/git-config" GIT_CONFIG_SYSTEM="${TMP}/git-config" \
+      MERGE_LOCK_ROOT="$MERGE_ROOT" MERGE_LOCK_POLL_SECS=1 MERGE_LOCK_STALE_SECS=600 \
+      MERGE_LOCK_INCOMPLETE_SECS=5 MERGE_LOCK_DEAD_HOLDER_GRACE_SECS=5 \
+      MERGE_LOCK_HOLDER_PID="$holder_pid" MERGE_LOCK_HOLD_PIN= \
+      MERGE_LOCK_DIR="$lock_dir" MERGE_LOCK_TOKEN="$lock_token" \
+      bash "$LOCK_SCRIPT" "$@"
+  )
+}
+
+# ---- 0) a writable, executable regular-file merge root fails before waiting ----
+MERGE_ROOT_ORIGINAL="$MERGE_ROOT"
+MERGE_ROOT_FILE="${TMP}/merge-root-file"
+: >"$MERGE_ROOT_FILE"
+chmod 700 "$MERGE_ROOT_FILE"
+[[ -w "$MERGE_ROOT_FILE" && -x "$MERGE_ROOT_FILE" ]] \
+  || fail "regular-file merge root fixture is not writable and executable"
+MERGE_ROOT="$MERGE_ROOT_FILE"
+
+assert_invalid_merge_root() {
+  local cmd="$1" label="$2"; shift 2
+  local rc=0
+  MERGE_LOCK_DIR= MERGE_LOCK_TOKEN= MERGE_LOCK_HOLDER_PID= \
+    run_merge_isolated "$cmd" --label "$label" "$@" \
+    >"${TMP}/${label}.out" 2>"${TMP}/${label}.err" || rc=$?
+  [[ "$rc" -eq 3 ]] \
+    || fail "${label} rc=${rc}, want 3: $(cat "${TMP}/${label}.err")"
+  [[ ! -s "${TMP}/${label}.out" ]] || fail "${label} wrote to stdout"
+  grep -Fq "merge-lock: shell cannot write lock root: ${MERGE_ROOT_FILE}" "${TMP}/${label}.err" \
+    || fail "${label} did not name the invalid root: $(cat "${TMP}/${label}.err")"
+  [[ "$(tail -n1 "${TMP}/${label}.err")" == "OUTCOME: tool_error" ]] \
+    || fail "${label} stderr does not end with OUTCOME: tool_error"
+  ! grep -Eq '(waiting for lock|lock holder record unreadable|merge lock held:)' "${TMP}/${label}.err" \
+    || fail "${label} entered the wait path: $(cat "${TMP}/${label}.err")"
+}
+
+assert_invalid_merge_root merge-acquire regular-root-acquire
+assert_invalid_merge_root merge-wait-acquire regular-root-wait-zero --max-wait 0
+assert_invalid_merge_root merge-wait-acquire regular-root-wait-positive --max-wait 2
+echo "selftest OK: writable executable regular-file merge root returns tool_error before waiting"
+
+# Missing roots are created, and a symlink to a valid directory remains valid.
+MERGE_ROOT="${TMP}/missing-merge-root"
+eval "$(MERGE_LOCK_DIR= MERGE_LOCK_TOKEN= MERGE_LOCK_HOLDER_PID= \
+  run_merge_isolated merge-acquire --label missing-root)" \
+  || fail "missing merge root acquire failed"
+run_merge_isolated merge-release-repo >/dev/null 2>&1 || fail "missing merge root release failed"
+
+MERGE_ROOT_TARGET="${TMP}/merge-root-target"
+MERGE_ROOT_LINK="${TMP}/merge-root-link"
+mkdir -p "$MERGE_ROOT_TARGET"
+ln -s "$MERGE_ROOT_TARGET" "$MERGE_ROOT_LINK"
+MERGE_ROOT="$MERGE_ROOT_LINK"
+eval "$(MERGE_LOCK_DIR= MERGE_LOCK_TOKEN= MERGE_LOCK_HOLDER_PID= \
+  run_merge_isolated merge-acquire --label symlink-root)" \
+  || fail "symlink merge root acquire failed"
+run_merge_isolated merge-release-repo >/dev/null 2>&1 || fail "symlink merge root release failed"
+MERGE_ROOT="$MERGE_ROOT_ORIGINAL"
 
 # Interpose one failed mkdir for a lock path without creating it, then use the
 # real mkdir on the retry. Parent-directory mkdir -p calls always pass through.

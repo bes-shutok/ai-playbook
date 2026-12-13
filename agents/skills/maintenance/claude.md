@@ -1,6 +1,6 @@
 # Claude Code runtime overlay
 
-Load for Claude Code. This overlay owns quota source acquisition and the successor carrier; `quota-policy.md`, D-17, and D-18 own every decision and arm, taken unchanged. A section absent here (peak-pricing deferral, recurring-parent re-arm) means that behavior is absent on Claude, as with `codex.md`.
+Load for Claude Code. This overlay owns quota source acquisition and the successor carrier; `quota-policy.md`, D-17, and D-18 own every decision and arm, taken unchanged. This overlay also states whether high context can block a pick. A section absent here (peak-pricing deferral, recurring-parent re-arm) means that behavior is absent on Claude, as with `codex.md`.
 
 ## Identity and quota source
 
@@ -12,7 +12,7 @@ Load for Claude Code. This overlay owns quota source acquisition and the success
 
 ## Arm binding
 
-Every `quota-policy.md` arm (pause, stop-before-exhaustion, wait-for-reset, mid-run usage-limit) and every D-18 exit arm is taken unchanged. This overlay supplies only the carrier: where an arm arms a resume or successor, arm a scheduled task at that time; record the parked pick in the existing `pending_dispatch` record.
+Every `quota-policy.md` arm (pause, stop-before-exhaustion, wait-for-reset, mid-run usage-limit) and every D-18 exit arm is taken unchanged. This overlay supplies only the carrier: where an arm arms a resume or successor, arm a scheduled task at that time; record the parked pick in the existing `pending_dispatch` record. High context alone never ends a Claude run while `autoCompactsAtPercent` is readable and no compaction has failed: the run keeps its state on disk, records no `loop-exit:context-wall`, arms or offers no successor for context alone, and takes the next pick. After a summary replaces earlier conversation, the run re-reads operator directives, the scheduler state file and plan state from disk before it acts. If `autoCompactsAtPercent` is absent or unreadable, or a compaction failed, the shared context-wall rule and its D-18 route apply. An execute-plan checkpoint above 85 percent while compaction works is handled by automatic compaction: record the reading with telemetry action `shed`, and do not count the checkpoint as capped.
 
 ## Carrier
 

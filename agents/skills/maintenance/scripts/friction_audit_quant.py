@@ -63,8 +63,8 @@ line is silently dropped from the histogram.
 
 CLI (all optional; tilde-form and repo-relative defaults, never commit
 resolved absolute paths):
-  --db           sqlite db path            (default ~/.zcode/cli/db/db.sqlite)
-  --logs-dir     daily zcode-*.jsonl dir   (default ~/.zcode/cli/log)
+  --db           sqlite db path            (no default; absent reads no db; the ZCode adapter passes ~/.zcode/cli/db/db.sqlite)
+  --logs-dir     daily zcode-*.jsonl dir   (no default; absent reads no logs; the ZCode adapter passes ~/.zcode/cli/log)
   --out-dir      audit artifacts dir       (default .ai-playbook/friction-audit,
                                             repo/working-dir relative, the audit
                                             recipe's friction_audit_dir fallback)
@@ -312,6 +312,9 @@ def _scan_tool_usage(db_path: Path, since_dt, floor_dt, warnings: list):
     """Delta rows from tool_usage: (tool_name, status, error_code,
     error_message, started_at); started_at is epoch milliseconds. Numeric
     rows at or before the floor or before --since are excluded in SQL."""
+    if db_path is None:
+        warnings.append("no session source for this runtime; tool_usage contributes no rows")
+        return []
     if not db_path.exists():
         warnings.append(f"db not found: {db_path.name}; tool_usage contributes no rows")
         return []
@@ -332,6 +335,9 @@ def _scan_session_input(db_path: Path, since_dt, floor_dt, warnings: list):
     """Delta rows from session_input: (time_created, session_id, payload);
     time_created is epoch milliseconds. Numeric rows at or before the floor
     or before --since are excluded in SQL."""
+    if db_path is None:
+        warnings.append("no session source for this runtime; session_input contributes no rows")
+        return []
     if not db_path.exists():
         warnings.append(f"db not found: {db_path.name}; session_input contributes no rows")
         return []
@@ -351,6 +357,9 @@ def _scan_session_input(db_path: Path, since_dt, floor_dt, warnings: list):
 def _daily_log_files(logs_dir: Path, warnings: list):
     """Daily logs, sorted: files named zcode-YYYY-MM-DD.jsonl under the logs
     dir; the embedded YYYY-MM-DD span is the day bucket."""
+    if logs_dir is None:
+        warnings.append("no log source for this runtime; log histogram empty")
+        return []
     if not logs_dir.exists():
         warnings.append(f"logs dir not found: {logs_dir.name}; log histogram empty")
         return []
@@ -636,13 +645,15 @@ def _parse_args(argv) -> argparse.Namespace:
     )
     parser.add_argument(
         "--db",
-        default="~/.zcode/cli/db/db.sqlite",
-        help="sqlite db path; tilde-form default, expanded at use time",
+        default=None,
+        help="sqlite db path (the calling runtime adapter's session store); "
+             "absent means no tool_usage or session_input source is read",
     )
     parser.add_argument(
         "--logs-dir",
-        default="~/.zcode/cli/log",
-        help="daily zcode-*.jsonl logs dir; tilde-form default, expanded at use time",
+        default=None,
+        help="daily zcode-*.jsonl logs dir (the calling runtime adapter's log dir); "
+             "absent means no log source is read",
     )
     parser.add_argument(
         "--out-dir",
@@ -676,8 +687,8 @@ def main(argv=None) -> int:
         print(f"error: --since is not an ISO-8601 timestamp: {args.since}", file=sys.stderr)
         return 2
     counts = run_audit(
-        db=Path(args.db).expanduser(),
-        logs_dir=Path(args.logs_dir).expanduser(),
+        db=Path(args.db).expanduser() if args.db else None,
+        logs_dir=Path(args.logs_dir).expanduser() if args.logs_dir else None,
         out_dir=Path(args.out_dir).expanduser(),
         since=args.since,
         cadence_days=args.cadence_days,

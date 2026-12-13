@@ -1960,17 +1960,15 @@ def test_session_store_out_of_map_and_null_tokens_never_corroborate(tmp_path):
     assert "outcome" not in result
 
 
-def test_session_store_fallback_resolution_stays_inside_redirected_home(
+def test_session_store_unselected_is_unknown_without_home_probe(
         tmp_path, monkeypatch):
-    # hermeticity: with HOME redirected to a fixture home carrying no
-    # session store, the fallback resolution lands inside it and a consult
-    # through the fallback demotes instead of reaching the live store
+    # hermeticity: with HOME redirected to a fixture home, no session store
+    # is selected, so the resolver yields None and the consult reports
+    # unknown instead of inferring a store from the home directory
     home = tmp_path / "redirected-home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    resolved = mfo.resolve_session_db_path()
-    assert resolved == home / ".zcode" / "cli" / "db" / "db.sqlite"
-    assert str(REAL_HOME_AT_IMPORT) not in str(resolved)
+    assert mfo.resolve_session_db_path() is None
     ledger = build_db(
         tmp_path,
         runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, RUN_END_MS)],
@@ -1979,8 +1977,6 @@ def test_session_store_fallback_resolution_stays_inside_redirected_home(
     result = mfo.read_fire_outcome(ledger, AUTO_ID, FIRE_MS, WORKSPACE)
     assert result["status"] == "unknown"
     assert result["reason"] == "session-store-unavailable"
-    assert str(home) in result["path"]
-    assert str(REAL_HOME_AT_IMPORT) not in result["path"]
 
 
 def test_session_store_consult_is_read_only_and_closes_connections(tmp_path):
@@ -2305,21 +2301,36 @@ def test_resolver_precedence(tmp_path, monkeypatch):
     assert mfo.resolve_db_path(explicit=explicit) == explicit
     assert mfo.resolve_db_path(env=str(env_base)) == env_base / "v2" / "tasks-index.sqlite"
     monkeypatch.delenv("ZCODE_DATA_BASE_DIR", raising=False)
-    assert mfo.resolve_db_path(home=home) == home / ".zcode" / "v2" / "tasks-index.sqlite"
+    assert mfo.resolve_db_path(home=home) is None
 
 
 def test_resolver_defaults_never_probe_live_paths(tmp_path, monkeypatch):
-    # with the env and home redirected, no resolution can reach the live
-    # store; the live task-index is only read via an explicit path.
+    # with no explicit or env selection, no resolution infers a store, so
+    # no default can reach the live store; stores are read only when named
     monkeypatch.delenv("ZCODE_DATA_BASE_DIR", raising=False)
-    monkeypatch.setattr(mfo, "expand_path", lambda value, home=None: str(tmp_path))
-    resolved = mfo.resolve_db_path()
-    assert str(tmp_path) in str(resolved)
-    assert "~" not in str(resolved)
-    # the session-store fallback resolves inside the redirected home too
-    session_resolved = mfo.resolve_session_db_path()
-    assert str(tmp_path) in str(session_resolved)
-    assert "~" not in str(session_resolved)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert mfo.resolve_db_path() is None
+    assert mfo.resolve_session_db_path() is None
+
+
+def test_zcode_defaults_are_runtime_selected_and_env_distinct(tmp_path):
+    # the ZCode adapter's defaults: the env override wins over the home
+    # path, and the home path is the only default when no override is set
+    home = tmp_path / "home"
+    env_base = tmp_path / "envbase"
+    ledger, session = mfo.zcode_default_paths(home=home, env="")
+    assert ledger == home / ".zcode" / "v2" / "tasks-index.sqlite"
+    assert session == home / ".zcode" / "cli" / "db" / "db.sqlite"
+    env_ledger, env_session = mfo.zcode_default_paths(home=home, env=str(env_base))
+    assert env_ledger == env_base / "v2" / "tasks-index.sqlite"
+    assert env_ledger != ledger
+    assert env_session == session
+
+
+def test_shared_resolver_ignores_environment_without_adapter(tmp_path, monkeypatch):
+    # a shared invocation reads no ZCode locator from the environment
+    monkeypatch.setenv("ZCODE_DATA_BASE_DIR", str(tmp_path / "envbase"))
+    assert mfo.resolve_db_path() is None
 
 
 def test_cli_record_and_append(tmp_path, failed_db, capsys):
@@ -5216,18 +5227,18 @@ def test_unparseable_fire_time_stamps_readable_event_then_releases_after_window(
     unresolved = child_row(
         TARGET_A, automation_id=AUTO_ID, fire_at="not-a-fire-time",
         outcome="failed", outcome_checked_at=None)
+    unresolved["runtime_id"] = "zcode"
     live = [child_row("unresolved-event-live-%d" % index, outcome="pending")
             for index in range(20)]
     state_path = sched_state(tmp_path, children=live + [unresolved],
                              name="unparseable-fire-unresolved.json")
     unavailable_db = tmp_path / "task-index-unavailable.sqlite"
-    monkeypatch.setattr(mfo, "resolve_db_path", lambda *_a, **_k: unavailable_db)
-    assert mfo._task_index_terminal_event_ms(unresolved) is None
+    assert mfo._task_index_terminal_event_ms(unresolved, unavailable_db) is None
 
     event_ms = FIRE_MS + 36 * 60 * 60 * 1000
     result = mfo.append_child_row(
         state_path, child_row("trigger-unresolved-event", outcome="failed"),
-        now_ms=event_ms - 1)
+        now_ms=event_ms - 1, db_path=unavailable_db)
 
     assert result["status"] == "appended", result
     state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -5242,12 +5253,11 @@ def test_unparseable_fire_time_stamps_readable_event_then_releases_after_window(
         runs=[run_row(AUTO_ID, FIRE_MS, "failed", SESSION_ID, event_ms,
                       dispatch_status="failed_to_dispatch", attempts=1)],
         name="unparseable-fire-readable-event.sqlite")
-    monkeypatch.setattr(mfo, "resolve_db_path", lambda *_a, **_k: db_path)
-    assert mfo._task_index_terminal_event_ms(unresolved) == event_ms
+    assert mfo._task_index_terminal_event_ms(unresolved, db_path) == event_ms
 
     observed = mfo.append_child_row(
         state_path, child_row("trigger-readable-event", outcome="failed"),
-        now_ms=event_ms - 1)
+        now_ms=event_ms - 1, db_path=db_path)
     assert observed["status"] == "appended", observed
     state = json.loads(state_path.read_text(encoding="utf-8"))
     stamped = next(row for row in state["children"]
@@ -5384,6 +5394,7 @@ def test_unstamped_outcome_cleanup_uses_created_at_fallback(
         name="unstamped-created-at-fallback.sqlite")
     entry = child_row(TARGET_A, automation_id=AUTO_ID, fire_at=FIRE_ISO,
                       outcome="pending")
+    entry["runtime_id"] = "zcode"
     state_path = sched_state(
         tmp_path, children=[entry], name="unstamped-created-at-fallback.json")
     selector = {key: entry[key] for key in
@@ -5398,21 +5409,10 @@ def test_unstamped_outcome_cleanup_uses_created_at_fallback(
     assert json.loads(state_path.read_text(encoding="utf-8"))["children"][0][
         "outcome_checked_at"] is None
 
-    resolved_paths = []
-
-    def fixture_db_path(*_args, **_kwargs):
-        resolved_paths.append(db_path)
-        return db_path
-
-    monkeypatch.setattr(mfo, "resolve_db_path", fixture_db_path)
-    assert mfo.resolve_db_path() == db_path
-    resolved_paths.clear()
-
     first = mfo.append_child_row(
         state_path, child_row("trigger-fallback-stamp", outcome="failed"),
-        now_ms=event_ms - 1)
+        now_ms=event_ms - 1, db_path=db_path)
     assert first["status"] == "appended", first
-    assert resolved_paths and all(path == db_path for path in resolved_paths)
     state = json.loads(state_path.read_text(encoding="utf-8"))
     stamped = next(row for row in state["children"]
                    if row["target"] == TARGET_A)
@@ -5420,7 +5420,7 @@ def test_unstamped_outcome_cleanup_uses_created_at_fallback(
 
     boundary = mfo.append_child_row(
         state_path, child_row("trigger-fallback-boundary", outcome="failed"),
-        now_ms=event_ms + 24 * 60 * 60 * 1000)
+        now_ms=event_ms + 24 * 60 * 60 * 1000, db_path=db_path)
     assert boundary["status"] == "appended", boundary
     at_boundary = json.loads(state_path.read_text(encoding="utf-8"))
     assert any(row["target"] == TARGET_A for row in at_boundary["children"])

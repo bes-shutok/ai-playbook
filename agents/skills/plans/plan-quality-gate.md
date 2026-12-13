@@ -25,7 +25,7 @@ Also read each completed plan header field for unresolved template tokens such a
 After every fold batch, re-run the probe before the next round or the certification attempt; lesson 386 rule (b) is the rule's home.
 The structural failure modes below include the move audit (file and symbol moves).
 A refusal is fixed as a plain pre-review edit, never discovered post-certification.
-When the plan's decision names a question file, add the new plan's path to that file's `for:` list. Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
+When the plan's decision names a question file, add the new plan's path to that file's `for:` list with `cause_check.py add-for <file> <path>` (repo copy first, then the deployed copy when the repo copy has no `add-for`). Witness: the answered approval docs/history/questions/2026-11-29-plans-authoring-backfill-duty-line.md (option 1, 2026-11-29); the four witnessed bites are recorded on corpus lesson 528; review date 2027-02-27.
 This step composes existing scripts and one header read at an earlier boundary; it adds no new gate.
 
 **Budget gate:**

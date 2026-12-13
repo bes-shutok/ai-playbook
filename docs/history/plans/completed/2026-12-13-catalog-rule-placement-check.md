@@ -10,7 +10,7 @@ Cause evidence: agents/skills/how-to-write-skills/SKILL.md:217, 813055094
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: .ai-playbook/reviews/2026-12-13-plan-review-catalog-rule-placement-check-r*.md
 Execution budget: 0.75h total, largest task 0.25h
-Executed: no
+Executed: yes
 
 ## Terms
 
@@ -89,5 +89,17 @@ Context surface: the plan's Terms and this task.
 Files:
 - `agents/skills/how-to-write-skills/SKILL.md`
 
-- [ ] Replace the existing catalog-content bullet under Shared Library Skill with a single bullet. Keep the guidance to put checks in lens files and keep execution instructions and output formats outside those files. Illustrate how a check fits the existing run condition for its phase or lens and how it carries a pattern tag. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Replay the backlog example against the guidance. Given a comment-only change and a clarity check placed under the missing-documentation phase, expect the placement example to lead to the changed-prose phase and the tag `documentation#prose-class-doc-unclear` from the existing class-comment example. Reject a valid tag under the wrong phase and a missing tag under the right phase. For a single-condition lens, expect the example to accept its existing condition. Run the existing validation commands. [class: REPOSITORY_TEST]
+- [x] Replace the existing catalog-content bullet under Shared Library Skill with a single bullet. Keep the guidance to put checks in lens files and keep execution instructions and output formats outside those files. Illustrate how a check fits the existing run condition for its phase or lens and how it carries a pattern tag. [class: IMPLEMENTATION_REQUIRED]
+- [x] Replay the backlog example against the guidance. Given a comment-only change and a clarity check placed under the missing-documentation phase, expect the placement example to lead to the changed-prose phase and the tag `documentation#prose-class-doc-unclear` from the existing class-comment example. Reject a valid tag under the wrong phase and a missing tag under the right phase. For a single-condition lens, expect the example to accept its existing condition. Run the existing validation commands. [class: REPOSITORY_TEST]
+
+## Disposition of migrated backlog items
+
+- Former backlog path: `docs/history/backlog/2026-12-12-catalog-rule-under-wrong-phase-heading-never-fires.md`. Promoted by this plan; the backlog file is deleted in the completion commit.
+- Execution commit: `ed6d921f8` on `exec/catalog-rule-placement-check-t1`. Validation scripts passed in the worktree.
+- No rejected follow-up rulings.
+
+## Disposition of question file
+
+- Resolution: lean (no operator answer needed).
+- Question files: none list this plan; no question file to close.
+- Deciding commit: `ed6d921f8`.

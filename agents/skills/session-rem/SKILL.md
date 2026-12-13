@@ -70,7 +70,8 @@ Read the coverage lines first (they open `digest.md` and are carried in `coverag
 Then, from the root of the skills repository that holds this skill (the checkout whose `agents/skills/` holds it), run the friction reader under the memory guard into the harvest-owned output directory, or with `--out-dir` pointed at `<manual root>/session-rem/friction-audit` for a manual run. `<output root>` is the absolute output root the Configuration section resolves for this run (the digest run wrote its day folder under that same root, at `<output root>/session-rem/<window stem>/`; a manual run's lands under its manual root):
 
 ```text
-python3 agents/skills/maintenance/scripts/friction_audit_quant.py --out-dir <output root>/session-rem/friction-audit --since <start> --cadence-days 1
+python3 agents/skills/maintenance/scripts/friction_audit_quant.py --db ~/.zcode/cli/db/db.sqlite --logs-dir ~/.zcode/cli/log --out-dir <output root>/session-rem/friction-audit --since <start> --cadence-days 1
+# The two ZCode paths above are the ZCode adapter's. Other runtimes pass their own paths or omit the flags (absent flags read no source).
 ```
 
 Read its output beside the digest as one run's evidence.

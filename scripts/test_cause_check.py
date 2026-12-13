@@ -1723,5 +1723,113 @@ class ArchiveCheckTests(TempRepoCase):
                 self.assertClean(self.check(arm))
 
 
+ADD_OPEN = (
+    '---\nasked: 2026-11-22\nanswer: ""\nfor:\n'
+    "  - docs/history/plans/a.md\n  - docs/history/backlog/b.md\n---\n# Question\n\nBody line.\n"
+)
+ADD_NEW = "docs/history/plans/c.md"
+
+
+class AddForTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self._tmp.name) / "q.md"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, text):
+        self.path.write_text(text, encoding="utf-8")
+
+    def add(self, path=ADD_NEW, file=None):
+        return run("add-for", str(file or self.path), path)
+
+    def assertUnchanged(self, before):
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+
+    def test_adds_entry_after_last_entry_and_changes_no_other_byte(self):
+        self.write(ADD_OPEN)
+        proc = self.add()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(outcome(proc), "OUTCOME: pass")
+        expected = ADD_OPEN.replace(
+            "  - docs/history/backlog/b.md\n",
+            "  - docs/history/backlog/b.md\n  - " + ADD_NEW + "\n",
+        )
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+
+    def test_empty_inline_list_becomes_block_list(self):
+        self.write(ADD_OPEN.replace("for:\n  - docs/history/plans/a.md\n  - docs/history/backlog/b.md\n", "for: []\n"))
+        proc = self.add()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("for:\n  - " + ADD_NEW + "\n", self.path.read_text(encoding="utf-8"))
+        self.assertNotIn("for: []", self.path.read_text(encoding="utf-8"))
+
+    def test_bare_for_line_becomes_block_list(self):
+        self.write(ADD_OPEN.replace("for:\n  - docs/history/plans/a.md\n  - docs/history/backlog/b.md\n", "for:\n"))
+        self.assertEqual(self.add().returncode, 0)
+        self.assertIn("for:\n  - " + ADD_NEW + "\n", self.path.read_text(encoding="utf-8"))
+
+    def test_repeat_add_is_a_no_op(self):
+        self.write(ADD_OPEN)
+        self.assertEqual(self.add("docs/history/plans/a.md").returncode, 0)
+        self.assertUnchanged(ADD_OPEN)
+        self.assertEqual(self.add(ADD_NEW).returncode, 0)
+        once = self.path.read_text(encoding="utf-8")
+        self.assertEqual(self.add(ADD_NEW).returncode, 0)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), once)
+
+    def test_dot_slash_prefix_is_stored_without_it(self):
+        self.write(ADD_OPEN)
+        self.assertEqual(self.add("./" + ADD_NEW).returncode, 0)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertIn("  - " + ADD_NEW + "\n", text)
+        self.assertNotIn("./", text)
+        self.assertEqual(self.add(ADD_NEW).returncode, 0)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), text)
+
+    def test_bad_path_is_a_tool_error_and_leaves_file_unchanged(self):
+        self.write(ADD_OPEN)
+        for bad in ("/abs/x.md", "docs/../x.md", "docs/a b.md", "docs/a:b.md", "docs/a.txt"):
+            with self.subTest(bad=bad):
+                proc = self.add(bad)
+                self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+                self.assertEqual(outcome(proc), "OUTCOME: tool_error")
+                self.assertUnchanged(ADD_OPEN)
+
+    def test_missing_question_file_is_a_tool_error(self):
+        proc = self.add(file=Path(self._tmp.name) / "absent.md")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+
+    def test_invalid_header_is_refused_and_file_unchanged(self):
+        cases = {
+            "answer joined to a list line": ADD_OPEN.replace(
+                "  - docs/history/backlog/b.md\n", '  - docs/history/backlog/b.mdanswer: "x"\n'
+            ),
+            "two entries on one line": ADD_OPEN.replace(
+                "  - docs/history/backlog/b.md\n", "  - docs/history/backlog/b.md docs/x.md\n"
+            ),
+            "missing closing fence": ADD_OPEN.replace("---\n# Question", "# Question"),
+            "no answer key": ADD_OPEN.replace('answer: ""\n', ""),
+            "text after closing quote": ADD_OPEN.replace('answer: ""', 'answer: "x" trailing'),
+            "no for key": ADD_OPEN.replace("for:\n  - docs/history/plans/a.md\n  - docs/history/backlog/b.md\n", ""),
+        }
+        for label, text in cases.items():
+            with self.subTest(label):
+                self.write(text)
+                proc = self.add()
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertIn(self.path.name, proc.stdout)
+                self.assertEqual(outcome(proc), "OUTCOME: fail")
+                self.assertUnchanged(text)
+
+    def test_file_mode_is_kept_and_no_temp_file_is_left(self):
+        self.write(ADD_OPEN)
+        os.chmod(self.path, 0o640)
+        self.assertEqual(self.add().returncode, 0)
+        self.assertEqual(self.path.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(sorted(p.name for p in Path(self._tmp.name).iterdir()), ["q.md"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -106,6 +106,8 @@ A finding whose subject the round's scope summary marks out of scope is triaged 
 
 When Step 3.2 leaves unresolved blocking findings, launch one address-review worker for the current finding set under the `receiving-review` contract. Pass the finding data, canonical affected paths, round context, and log destination. Do not fan out address workers.
 
+Exception: the parent may fix inline the blocking findings of a round, but only when every unresolved blocking finding qualifies; otherwise the address worker handles the whole set and the parent edits nothing inline. A finding qualifies when the parent has verified it as `receiving-review` requires and it proposes a concrete change. The parent applies only that change, to text the run's base-to-head diff added. The finding must not be a recurring root under Step 3.2 Recurrence. The inline changed lines must stay within the carve-out cap of Step 1.2b, counted per Phase 3 round. This is a separate arm from the non-blocking carve-out and borrows only its number. The inline fix counts as the address pass for Step 3.4 and is never comment-only. The parent writes the round's `review-r<R>-receiving-review.log.md` itself as a terminal Pass block with `Status: success` that records the changed-line count and the validation result; when a validation fails, the parent reverts the inline edits and the address worker takes the whole set. It also sets each fixed finding to `done` in the round's review record, as step 7 of the address template requires. It keeps `receiving-review` handling for every non-blocking finding and runs the plan's Validation Commands for the touched paths. The next Step 3.1 is the fresh review (or the final pass at the cap).
+
 Use bounded retry only after verifying the prior worker is terminal. If its status is unknown, make no edits from it and launch no duplicate. When Step 3.2 leaves no blocking findings, skip the worker and continue to Step 3.4.
 
 ### Step 3.4: Evaluate and run the light boundary
@@ -133,7 +135,7 @@ Record the head SHA and panel counters in `manifest.md`.
 Run the light boundary of Step 1.4 for this iteration. The parent runs it itself. The boundary's `learn` leg reads the round's preceding-step logs only:
 
 - `<REVIEW_LOG_PATH>` from Step 3.1 (required)
-- `<ADDRESS_LOG_PATH>` from Step 3.3 (only if the address worker ran)
+- `<ADDRESS_LOG_PATH>` from Step 3.3 (only if the address worker ran or the parent applied an inline fix)
 
 The plain commit carries this iteration's accepted fix paths and captured backlog items.
 

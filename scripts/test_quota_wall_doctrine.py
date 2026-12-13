@@ -1747,3 +1747,51 @@ def test_reset_successor_routes_primary_pause_and_zcode_wall_evidence():
     assert "convert ZCode wall time from GMT+8" in _maintenance_policy(
         "zcode-quota-effort"
     )
+
+
+def _overlay_section(text, heading):
+    start = text.index(heading)
+    end = text.find("\n## ", start + len(heading))
+    return text[start:] if end == -1 else text[start:end]
+
+
+def test_claude_overlay_first_paragraph_states_the_high_context_rule():
+    claude = _maintenance_policy("claude")
+    first = claude.split("\n\n")[1]
+    assert "states whether high context can block a pick" in first
+    assert "D-18" in first
+
+
+def test_claude_overlay_high_context_continues_the_run():
+    arm = _overlay_section(_maintenance_policy("claude"), "## Arm binding")
+    assert "High context alone never ends a Claude run while `autoCompactsAtPercent` is readable" in arm
+    assert "keeps its state on disk" in arm
+    assert "takes the next pick" in arm
+    assert "records no `loop-exit:context-wall`" in arm
+    assert "arms or offers no successor for context alone" in arm
+
+
+def test_claude_overlay_rereads_disk_state_after_a_summary():
+    arm = _overlay_section(_maintenance_policy("claude"), "## Arm binding")
+    assert "After a summary replaces earlier conversation" in arm
+    assert "re-reads operator directives, the scheduler state file and plan state from disk" in arm
+
+
+def test_claude_overlay_unreadable_compaction_falls_back_to_the_shared_rule():
+    arm = _overlay_section(_maintenance_policy("claude"), "## Arm binding")
+    assert "If `autoCompactsAtPercent` is absent or unreadable, or a compaction failed" in arm
+    assert "the shared context-wall rule and its D-18 route apply" in arm
+
+
+def test_claude_overlay_checkpoint_above_85_percent_is_shed_not_capped():
+    arm = _overlay_section(_maintenance_policy("claude"), "## Arm binding")
+    assert "An execute-plan checkpoint above 85 percent while compaction works" in arm
+    assert "telemetry action `shed`" in arm
+    assert "not count the checkpoint as capped" in arm
+
+
+def test_decisions_context_wall_boundary_defers_to_the_overlay_statement():
+    decisions = _maintenance_policy("decisions")
+    boundary = decisions.split("Context-wall boundary (added 2026-11-30")[1].split("\n")[0]
+    assert "The loaded runtime overlay says whether high context can block a pick" in boundary
+    assert "an overlay that says nothing keeps today's behavior" in boundary

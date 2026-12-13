@@ -361,8 +361,8 @@ def _carrier_liveness_parent_listing(db_path: Path, automation_id: str) -> tuple
     the same missing-database / db-error / missing-table / missing-columns
     unknown family; an absent parent row is parent-automation-absent).
     Returns (listing, None) on success or (None, unknown-verdict)."""
-    path = Path(db_path)
-    if not path.is_file():
+    path = Path(db_path) if db_path is not None else None
+    if path is None or not path.is_file():
         return None, _carrier_liveness_verdict("unknown", "missing-database", db_path=str(db_path))
     try:
         conn = sqlite3.connect("file:%s?mode=ro" % path.resolve().as_posix(), uri=True)
@@ -417,49 +417,14 @@ def _zero_turn_census_member(status: str, reason: str, **extra: Any) -> dict[str
     return result
 
 
-def _zero_turn_census_load_facts(facts_path: Path) -> dict[str, Any]:
-    """Mirror scripts/tool_runtime_stats.py's ``load_facts``: parse the
-    opening TOML fence of the facts document; a missing file resolves to no
-    facts (an absent-data fallback, never a wrong store)."""
-    import tomllib
-
-    try:
-        text = facts_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        # Absent data and undecodable bytes both resolve to no facts (the
-        # census stays warning-only; a malformed fence degrades the same
-        # way instead of losing the whole verdict).
-        return {}
-    import re as _re
-
-    match = _re.search(r"```toml\s*\n(.*?)```", text, _re.DOTALL)
-    if not match:
-        return {}
-    try:
-        return tomllib.loads(match.group(1))
-    except tomllib.TOMLDecodeError:
-        # A malformed TOML fence resolves to no facts (the census stays
-        # warning-only; the tool_runtime_stats adapter's fail-open arm
-        # covers absent data, and a malformed fence degrades the same way
-        # instead of losing the whole verdict).
-        return {}
-
-
 def _zero_turn_census_session_store(payload: Mapping[str, Any], root: Path) -> tuple[Path | None, str | None]:
-    """Resolve the session store: the explicit ``session_db_path`` payload
-    key wins (the live store is never read when the key is present), then
-    the facts document's ``session_store_path`` key, then the home default;
-    an unresolvable store yields the census unknown marker."""
+    """Resolve the session store from the adapter-supplied ``session_db_path``
+    payload key only. A shared invocation never infers a store from the
+    facts document or the home directory; an absent key yields the census
+    unknown marker (``unresolvable-session-store``)."""
     explicit = payload.get("session_db_path")
     if explicit is not None and str(explicit).strip():
         return Path(str(explicit)).expanduser(), None
-    facts = _zero_turn_census_load_facts(root / ".ai-playbook" / "facts.md")
-    from_facts = facts.get("session_store_path")
-    if from_facts:
-        return Path(str(from_facts)).expanduser(), None
-    home_default = Path.home() / ".zcode" / "cli" / "db" / "db.sqlite"
-    if home_default.is_file():
-        return home_default, None
     return None, "unresolvable-session-store"
 
 
@@ -529,7 +494,7 @@ def _zero_turn_census_operation(payload: Mapping[str, Any], root: Path, now_epoc
     import maintenance_fire_outcomes as fire_outcomes
 
     task_db_path = fire_outcomes.resolve_db_path(payload.get("db_path"))
-    if not task_db_path.is_file():
+    if task_db_path is None or not task_db_path.is_file():
         return _zero_turn_census_member("unknown", "missing-database", db_path=str(task_db_path))
     raw_lookback = payload.get("lookback_seconds")
     if raw_lookback is None:
@@ -701,9 +666,9 @@ def _carrier_liveness_operation(payload: Mapping[str, Any], repo_root: Path | st
     member (plan 2026-11-13-errored-zero-turn-carrier-recovery Task 1): the
     fired-but-zero-turn census read runs before and independent of the
     missed-fire early returns, computed from the task-index store plus the
-    session store (payload key ``session_db_path``, then the facts
-    document's ``session_store_path`` key, then the home default); a store
-    failure yields the census unknown marker with the member still present.
+    session store (payload key ``session_db_path`` only; no facts or home
+    inference); a store failure yields the census unknown marker with the
+    member still present.
     Warning-only report data; the consumer decides."""
     root = Path(repo_root or Path.cwd()).resolve()
     raw_now = payload.get("now_epoch")
@@ -958,7 +923,7 @@ def _strand_claim_wall_attribution(
     root: Path,
     state: Mapping[str, Any],
     candidate: Mapping[str, str],
-    task_conn: "sqlite3.Connection",
+    task_conn: "sqlite3.Connection | None",
     now_epoch: float,
 ) -> tuple[float | None, str | None]:
     """The wall-or-pause attribution predicate (span item 2): the first
@@ -986,7 +951,7 @@ def _strand_claim_wall_attribution(
         and _strand_target_stem(entry.get("target")) == stem
         and entry.get("outcome") not in _STRAND_NONTERMINAL_OUTCOMES
     })
-    for automation_id in ledger_ids:
+    for automation_id in (ledger_ids if task_conn is not None else []):
         try:
             runs = task_conn.execute(
                 "SELECT created_at, updated_at FROM automation_runs"
@@ -1195,8 +1160,7 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
     session by the fire-ledger join (``automation_runs.automation_id`` to
     ``session_id``; the task row join is ``tasks.task_id =
     automation_runs.session_id``, the zero-turn census's join), reads the
-    session store (payload key ``session_db_path``, then the facts
-    document's ``session_store_path`` key, then the home default), and
+    session store (payload key ``session_db_path`` only), and
     returns per-strand verdicts ``live``, ``stranded``, or ``unknown``
     with reasons. The deadness predicate is pinned: ``stranded`` requires
     the census's witnessed conjunction (the joined task-index row reads a
@@ -1306,18 +1270,51 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
     import maintenance_fire_outcomes as fire_outcomes
 
     task_db_path = fire_outcomes.resolve_db_path(payload.get("db_path"))
-    if not task_db_path.is_file():
-        return _strand_liveness_verdict(
-            "unknown", "missing-database", strands=[], store="task-index", db_path=str(task_db_path), **context
-        )
     session_db_path, store_reason = _zero_turn_census_session_store(payload, root)
-    if session_db_path is None:
+    task_present = task_db_path is not None and task_db_path.is_file()
+    session_present = session_db_path is not None and session_db_path.is_file()
+    if not (task_present and session_present):
+        if not claim_candidates:
+            if not task_present:
+                return _strand_liveness_verdict(
+                    "unknown", "missing-database", strands=[], store="task-index",
+                    db_path=None if task_db_path is None else str(task_db_path), **context
+                )
+            if session_db_path is None:
+                return _strand_liveness_verdict(
+                    "unknown", store_reason or "unresolvable-session-store", strands=[], **context
+                )
+            return _strand_liveness_verdict(
+                "unknown", "missing-database", strands=[], store="session-store", db_path=str(session_db_path), **context
+            )
+        # Store-blind consult: tracked strands need store evidence and read
+        # unknown per row; the claim-level net reads git and the state file,
+        # and its ledger leg is unavailable without the task index.
+        blind_rows = [
+            _strand_store_blind_row(entry, task_present=task_present, session_present=session_present,
+                                    task_db_path=task_db_path, session_db_path=session_db_path)
+            for entry in strand_entries
+        ]
+        # The task index, when readable, still feeds the claim ledger leg.
+        task_conn = None
+        if task_present:
+            try:
+                task_conn = sqlite3.connect("file:%s?mode=ro" % task_db_path.resolve().as_posix(), uri=True)
+            except sqlite3.Error:
+                task_conn = None
+        try:
+            try:
+                claim_rows = _strand_claim_rows(root, state, claim_candidates, task_conn, now_epoch)
+            except sqlite3.Error:
+                claim_rows = _strand_claim_rows(root, state, claim_candidates, None, now_epoch)
+        finally:
+            if task_conn is not None:
+                task_conn.close()
+        blind_rows.extend(claim_rows)
         return _strand_liveness_verdict(
-            "unknown", store_reason or "unresolvable-session-store", strands=[], **context
-        )
-    if not session_db_path.is_file():
-        return _strand_liveness_verdict(
-            "unknown", "missing-database", strands=[], store="session-store", db_path=str(session_db_path), **context
+            "ok", "consult-complete", strands=blind_rows,
+            store_missing=[name for name, present in (("task-index", task_present), ("session-store", session_present)) if not present],
+            **context,
         )
     try:
         task_conn = sqlite3.connect("file:%s?mode=ro" % task_db_path.resolve().as_posix(), uri=True)
@@ -1409,24 +1406,64 @@ def _strand_liveness_operation(payload: Mapping[str, Any], repo_root: Path | str
         # never a dispatch); the claim-side deadness reading applies the
         # grace window and the landed activity definition, never requiring
         # the joined task-index predicate.
-        for candidate in claim_candidates:
-            stall_epoch, leg = _strand_claim_wall_attribution(
-                root, state, candidate, task_conn, now_epoch
-            )
-            if stall_epoch is None:
-                rows.append(_strand_claim_row(candidate, None, None, "unattributed", "claim-stall-unattributed"))
-                continue
-            if _strand_claim_fresh_activity(state, candidate, root, stall_epoch):
-                rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-activity-after-stall"))
-                continue
-            if now_epoch < stall_epoch + STRAND_LIVENESS_GRACE_WINDOW_SECONDS:
-                rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-stall-inside-grace-window"))
-                continue
-            rows.append(_strand_claim_row(candidate, stall_epoch, leg, "stranded", "strand-resume-recovery"))
+        rows.extend(_strand_claim_rows(root, state, claim_candidates, task_conn, now_epoch))
     finally:
         task_conn.close()
         session_conn.close()
     return _strand_liveness_verdict("ok", "consult-complete", strands=rows, **context)
+
+
+def _strand_claim_rows(
+    root: Path,
+    state: Mapping[str, Any],
+    claim_candidates: list[Mapping[str, str]],
+    task_conn: "sqlite3.Connection | None",
+    now_epoch: float,
+) -> list[dict[str, Any]]:
+    """Claim-level verdict rows. The ledger leg reads the task index only
+    when one is open (``task_conn`` None skips it); every other leg reads
+    git and the state file, so the verdict survives a store-blind consult."""
+    rows: list[dict[str, Any]] = []
+    for candidate in claim_candidates:
+        stall_epoch, leg = _strand_claim_wall_attribution(
+            root, state, candidate, task_conn, now_epoch
+        )
+        if stall_epoch is None:
+            rows.append(_strand_claim_row(candidate, None, None, "unattributed", "claim-stall-unattributed"))
+            continue
+        if _strand_claim_fresh_activity(state, candidate, root, stall_epoch):
+            rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-activity-after-stall"))
+            continue
+        if now_epoch < stall_epoch + STRAND_LIVENESS_GRACE_WINDOW_SECONDS:
+            rows.append(_strand_claim_row(candidate, stall_epoch, leg, "live", "claim-stall-inside-grace-window"))
+            continue
+        rows.append(_strand_claim_row(candidate, stall_epoch, leg, "stranded", "strand-resume-recovery"))
+    return rows
+
+
+def _strand_store_blind_row(
+    entry: Mapping[str, Any],
+    *,
+    task_present: bool,
+    session_present: bool,
+    task_db_path: Path | None,
+    session_db_path: Path | None,
+) -> dict[str, Any]:
+    """A tracked strand's row when a store is absent: the store evidence
+    needed to decide it is missing, so the row reads unknown, never stranded."""
+    target = entry.get("target")
+    missing_store = "task-index" if not task_present else "session-store"
+    db_path = task_db_path if not task_present else session_db_path
+    return {
+        "verdict": "unknown",
+        "reason": "missing-database",
+        "automation_id": entry.get("automation_id") if isinstance(entry.get("automation_id"), str) else None,
+        "session_id": None,
+        "target": target if isinstance(target, str) else None,
+        "outcome": entry.get("outcome") if isinstance(entry.get("outcome"), str) else None,
+        "store": missing_store,
+        "db_path": str(db_path) if db_path is not None else None,
+    }
 
 
 def _strand_liveness_row(
@@ -1572,9 +1609,22 @@ def main(argv: list[str] | None = None) -> int:
         "(the session store; default the census's resolution chain)",
     )
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
+    parser.add_argument(
+        "--runtime",
+        choices=("zcode",),
+        default=None,
+        help="the active runtime adapter; zcode fills db_path and session_db_path "
+        "with the ZCode store defaults when the input omits them; absent, no store is read",
+    )
     args = parser.parse_args(argv)
     try:
         payload = json.loads(args.input) if args.input else {}
+        if args.runtime == "zcode" and isinstance(payload, dict):
+            import maintenance_fire_outcomes as fire_outcomes_defaults
+
+            ledger_default, session_default = fire_outcomes_defaults.zcode_default_paths()
+            payload["db_path"] = payload.get("db_path") or str(ledger_default)
+            payload["session_db_path"] = payload.get("session_db_path") or str(session_default)
         if args.operation == "precondition":
             if args.predecessors_file is None:
                 parser.error("--predecessors-file is required for --operation precondition")

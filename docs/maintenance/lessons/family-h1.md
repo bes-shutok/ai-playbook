@@ -2110,3 +2110,13 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-12 (playbook repo, a documentation-lens change): a prose-clarity rule was first written under the missing-documentation phase, which runs only when code changes lack docs, so it would not fire on comment-only diffs and had no tag. A reviewer found it; moving it to the prose phase and tagging it fixed it.
 
 **See also:** #28 (routing state sweeps the composed duty chain, not only its declaration). No instruction-file citation: corpus-side discoverability only.
+
+## 660. A Claim Slug Follows the Branch Convention, Not the Dated Plan Filename
+
+**Principle:** Family H (verify the real thing, not the abstraction: a claim check is only as good as the name it searches for).
+
+**Trigger:** writing an execution child brief, or any claim name, for a plan whose filename starts with a date.
+
+**Rule:** derive the claim slug by dropping the leading `YYYY-MM-DD-` from the plan basename, so the claim is `exec/<slug>-t<N>` as the existing branches show (plan `2026-12-13-deployed-prompt-hook-drift-probe` claims `exec/deployed-prompt-hook-drift-probe-t1`). Before dispatching, list `git branch --list 'exec/*' 'plan/*'` and match on the slug, not only on the exact name about to be created, so a peer's claim under the convention is seen.
+
+**Why:** witnessed 2026-12-14 (playbook repo, a maintenance exec run). The orchestrator briefed two children with the dated slug, so `exec/2026-12-13-racing-question-file-appends-corrupt-frontmatter-t1` did not collide with a parallel run's `exec/racing-question-file-appends-corrupt-frontmatter-t1`. The parallel run landed the plan first. The child's landing stopped on a rebase conflict, and its branch was force-deleted, leaving two unreferenced squash commits. The second child used the same dated form and avoided a collision only by timing.

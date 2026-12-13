@@ -71,6 +71,8 @@ Placeholders:
 | `<IMPLEMENT_LOG_PATH>` | `{tmp_dir}/execute-plan/<PLAN_SLUG>/task-<N>-implement.log.md` |
 | `<INTER_REVIEW_WORKER>` | Lens id of one Step 1.2b intermediate review worker (e.g. `correctness-completeness`); maps to its Required lenses in review-panel-selection.md |
 | `<TASK_FILES>` | The task's canonical `Files:` list; also the path restriction of the Step 1.2b changed-context diff |
+| `<APPROVED_SET>` | Kept-branch approved file set from the run notes, or `none` |
+| `<ORIGIN_ROWS_AND_GOVERNING_DOC_SECTION>` | The backlog rows the task closes or names (from the plan header's backlog origin lines) and the file path plus section heading of any other doc that defines a rule or header field the task's diff edits; `none` when neither applies (Step 1.2b) |
 | `<TASK_VALIDATION_OUTPUT>` | Fresh output of the task's validation commands, passed from the Step 1.2 implement result; when the implement return carries precedent receipts, the parent quotes them beside this output, and the worker spot-checks at most one receipt against its cited sibling file |
 | `<REVIEW_LOG_PATH>` | `{tmp_dir}/execute-plan/<PLAN_SLUG>/review-r<R>-doing-code-review.log.md` |
 | `<ADDRESS_LOG_PATH>` | `{tmp_dir}/execute-plan/<PLAN_SLUG>/review-r<R>-receiving-review.log.md` |
@@ -183,6 +185,8 @@ Task: ### Task <TASK_NUM>: <TASK_TITLE>
 
 - Canonical `Files:` list: <TASK_FILES>
 - Changed-context diff: git diff HEAD -- <TASK_FILES> (the task's changes are uncommitted in the working tree at Step 1.2b time; include every new untracked file among the task's `Files:` entries, read in full)
+- Kept-branch approved set: <APPROVED_SET> (the user-approved pre-existing files for the first task commit, under `placement-primary.md` **Kept-branch selection**; review them with the Files list, untracked ones in full; `none` otherwise. Worker edit authority is unchanged.)
+- Origin rows and governing doc section: <ORIGIN_ROWS_AND_GOVERNING_DOC_SECTION> (the backlog rows this task closes or names, and the file path plus section heading of any other doc that defines a rule or header field this task's diff edits; `none` when neither applies; read only these paths)
 - Fresh validation output for this task's gates (from the Step 1.2 implement result):
 
 < TASK_VALIDATION_OUTPUT >

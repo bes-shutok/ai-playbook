@@ -16,6 +16,8 @@ Before implementation, resolve placement via `agents/skills/execute-plan/worktre
 
 Resolve the base branch per `agents/skills/execute-plan/worktree-first.md` (**Base-branch resolution rule**), then run setup per the loaded placement module (`placement-worktrees.md` or `placement-primary.md`). Report the placement root path and branch name.
 
+An interactive primary-placement start on the user's current dirty task branch takes `placement-primary.md` **Kept-branch selection** (file choice, reservation-only claim, manifest record of the kept branch and starting tip) instead of the claim checkout. Resume re-verifies that record before work.
+
 Complete the loaded placement module's branch claim, placement-root setup, pre-proceed branch verification, and any required input transfer before proceeding.
 
 For an existing or provisioned placement, apply the loaded placement module's adoption and second-worktree consult rules (`placement-worktrees.md` when active). Once placement checks and session bootstrap pass, continue run setup inside the placement root. Resume selection binds to the requested plan's own execution identity per `runtime-contract.md` (Run-level ownership and repository placement).
