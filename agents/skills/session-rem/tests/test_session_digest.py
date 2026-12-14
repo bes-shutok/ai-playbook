@@ -15,6 +15,7 @@ config disabled.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -23,9 +24,10 @@ import subprocess
 import sys
 import sqlite3
 import tempfile
+import threading
 import unittest
 from argparse import Namespace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -79,7 +81,7 @@ def make_outcome(agent, records=(), child_runs=0, skipped=0, missing=False, no_a
         agent=agent,
         path=path if path is not None else Path("/nonexistent") / agent,
         records=list(records),
-        listed=len(records),
+        listed=sum(record.parent_id is None for record in records),
         child_runs=child_runs,
         skipped=skipped,
         not_readable=not_readable,
@@ -109,7 +111,10 @@ class TempDirCase(unittest.TestCase):
         # Pop the ambient GIT_DIR family so every main() run's git probes
         # cannot bind to an ambient repository; each popped name is restored
         # on teardown (r2 testing F1).
-        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_CONFIG_COUNT"):
+        for name in (
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_CEILING_DIRECTORIES",
+            "GIT_INDEX_FILE", "GIT_CONFIG_COUNT",
+        ):
             saved = os.environ.pop(name, None)
             if saved is not None:
                 self.addCleanup(os.environ.__setitem__, name, saved)
@@ -392,6 +397,51 @@ class RosterAndCardTests(TempDirCase):
         ):
             self.assertIn(marker, text)
         self.assertIn("turns: 7", text)
+
+    def test_child_cards_follow_parent_and_stay_out_of_roster_and_signals(self):
+        parent = make_record("codex", "parent", "2026-11-25T09:00:00Z",
+                             tool_failures=["tool: failed"], commands=["secret command"])
+        child = make_record("codex", "child", "2026-11-25T09:01:00Z", parent_id="parent",
+                            asks=["worker ask"], tool_failures=["child tool: failed"],
+                            commands=["child command"], head_text=["child head"], tail_text=["child tail"],
+                            last_outcome="child ending")
+        outcome = make_outcome("codex", records=[parent, child], child_runs=1)
+        text = self.read_digest(self.run_to_files([outcome]))
+        self.assertIn("## Sessions (1 listed)", text)
+        self.assertIn("child tool: failed", text)
+        self.assertIn("first ask:", text)
+        self.assertIn("worker ask", text)
+        self.assertIn("child ending", text)
+        self.assertNotIn("child command", text)
+        self.assertNotIn("child head", text)
+        self.assertNotIn("child tail", text)
+        self.assertLess(text.index("### codex parent"), text.index("### codex child"))
+        signals = text.split("## Friction signals", 1)[1].split("## ", 1)[0]
+        self.assertNotIn("child tool", signals)
+
+    def test_two_children_keep_coverage_roster_and_records_json_contract(self):
+        parent = make_record("zcode", "parent", "2026-11-25T09:00:00Z")
+        children = [make_record("zcode", f"child-{index}", f"2026-11-25T09:0{index}:00Z",
+                                parent_id="parent", asks=[f"worker ask {index}"])
+                    for index in (1, 2)]
+        outcome = make_outcome("zcode", records=[parent, *children], child_runs=2)
+        day = self.run_to_files([outcome])
+        text = (day / "digest.md").read_text(encoding="utf-8")
+        self.assertIn("zcode: 1 sessions listed, 2 child runs counted", text)
+        self.assertIn("## Sessions (1 listed)", text)
+        saved = [json.loads(line) for line in (day / "records.jsonl").read_text().splitlines()]
+        self.assertEqual(len(saved), 3)
+        self.assertEqual([item["parent_id"] for item in saved], [None, "parent", "parent"])
+
+    def test_orphan_child_card_keeps_parent_id(self):
+        child = make_record("codex", "orphan-child", "2026-11-25T09:00:00Z",
+                            parent_id="outside-window-parent", asks=["orphan first ask"])
+        text = self.read_digest(self.run_to_files([
+            make_outcome("codex", records=[child], child_runs=1),
+        ]))
+        self.assertIn("## Sessions (0 listed)", text)
+        self.assertIn("- parent: outside-window-parent", text)
+        self.assertIn("orphan first ask", text)
 
     def test_session_with_forty_messages_printed_once(self):
         messages = [f"m{index:02d}-text" for index in range(1, 41)]
@@ -808,8 +858,19 @@ class LocationOrderTests(TempDirCase):
         )
         self.assertEqual(
             sd.resolve_out_root(Namespace(out_root=None), {}, repo_root=self.tmp),
-            self.tmp / ".ai-playbook" / "metrics",
+            Path.cwd() / ".ai-playbook" / "metrics",
         )
+
+    def test_relative_roots_anchor_to_primary_worktree_and_absolute_is_unchanged(self):
+        primary = self.tmp / "primary"
+        linked = self.tmp / "linked"
+        self.tmp.mkdir(exist_ok=True)
+        result = subprocess.CompletedProcess(args=[], returncode=0, stdout=f"worktree {primary}\nHEAD abc\n\nworktree {linked}\nHEAD def\n".encode(), stderr=b"")
+        with mock.patch.object(sd.Path, "cwd", return_value=linked), mock.patch.object(sd.subprocess, "run", return_value=result):
+            relative = sd.resolve_out_root(Namespace(out_root="relative-output"), {}, repo_root=linked)
+            absolute = sd.resolve_out_root(Namespace(out_root=str(self.tmp / "absolute")), {}, repo_root=linked)
+        self.assertEqual(relative, primary / "relative-output")
+        self.assertEqual(absolute, self.tmp / "absolute")
 
     def test_facts_resolution_order_override_repo_root_none(self):
         self.assertEqual(sd.resolve_facts_path("override-facts.md", self.tmp), Path("override-facts.md"))
@@ -899,15 +960,644 @@ class OutputRootRefusalTests(TempDirCase):
         self.assertEqual(rc, 1)
         self.assertIn("refusing", err)
         # A rule matching the real timestamped folder admits it.
-        (self.repo / ".gitignore").write_text("out/session-rem/2026-11-25T180000Z/\n", encoding="utf-8")
+        (self.repo / ".gitignore").write_text(
+            "out/session-rem/2026-11-25T180000Z/\nout/session-rem/digest.lock\n",
+            encoding="utf-8",
+        )
         rc, _, err = run_main(self.base_argv(out_root=self.repo / "out"))
         self.assertEqual(rc, 0, err)
+
+    def test_refuses_output_path_symlinked_outside_output_root(self):
+        completed = self.git("init", "-q")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        external_root = self.tmp / "external"
+        linked_day = external_root / "session-rem" / sd.window_stem(WINDOW_END)
+        linked_day.parent.mkdir(parents=True)
+        tracked_destination = self.repo / "captured"
+        tracked_destination.mkdir()
+        linked_day.symlink_to(tracked_destination, target_is_directory=True)
+
+        with mock.patch.object(sd, "read_store", wraps=sd.read_store) as read_store:
+            rc, _, err = run_main(self.base_argv(out_root=external_root))
+
+        self.assertEqual(rc, 1, err)
+        self.assertIn("outside the output root", err)
+        self.assertEqual(list(tracked_destination.iterdir()), [])
+        read_store.assert_not_called()
+
+    def test_lock_path_is_checked_before_output_root_creation(self):
+        completed = self.git("init", "-q")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        (self.repo / ".gitignore").write_text(
+            "out/session-rem/2026-11-25T180000Z/\n", encoding="utf-8"
+        )
+        rc, _, err = run_main(self.base_argv(out_root=self.repo / "out"))
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing", err)
+        self.assertFalse((self.repo / "out").exists())
+
+    def test_since_last_run_requires_the_watermark_path_to_be_ignored(self):
+        completed = self.git("init", "-q")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        # Ignore the timestamped folders while leaving the sibling watermark visible.
+        (self.repo / ".gitignore").write_text(
+            "/out/session-rem/*/\n/out/session-rem/digest.lock\n", encoding="utf-8"
+        )
+        argv = [
+            "digest", "--since-last-run", "--facts", str(self.tmp / "missing-facts.md"),
+            "--out-root", str(self.repo / "out"), "--zcode-db", str(self.tmp / "zcode.sqlite"),
+            "--codex-dir", str(self.tmp / "codex"), "--claude-dir", str(self.tmp / "claude"),
+        ]
+        rc, _, err = run_main(argv)
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing", err)
+        self.assertFalse((self.repo / "out" / "session-rem").exists())
 
     def test_output_root_outside_any_repository_proceeds(self):
         plain = self.tmp / "plain"
         rc, _, err = run_main(self.base_argv(out_root=plain))
         self.assertEqual(rc, 0, err)
         self.assertTrue((plain / "session-rem" / "2026-11-25T180000Z" / "digest.md").is_file())
+
+
+class WatermarkTests(TempDirCase):
+    """Default runs advance a bounded, atomic watermark across day folders."""
+
+    def facts_path(self, text=""):
+        path = self.tmp / "facts.md"
+        path.write_text(f"```toml\n{text}\n```\n", encoding="utf-8")
+        return path
+
+    def default_argv(self, facts_text=""):
+        return [
+            "digest", "--since-last-run",
+            "--facts", str(self.facts_path(facts_text)),
+            "--out-root", str(self.out_root()),
+            "--zcode-db", str(self.tmp / "zcode.sqlite"),
+            "--codex-dir", str(self.tmp / "codex"),
+            "--claude-dir", str(self.tmp / "claude"),
+        ]
+
+    def watermark_path(self):
+        return self.out_root() / "session-rem" / "watermark.json"
+
+    def write_watermark(self, covered_until, held_runs=0):
+        path = self.watermark_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"covered_until": covered_until, "held_runs": held_runs}) + "\n", encoding="utf-8")
+        return path
+
+    def folders(self):
+        root = self.out_root() / "session-rem"
+        return sorted(path for path in root.iterdir() if path.is_dir() and "T" in path.name)
+
+    def test_refuses_default_digest_when_digest_lock_is_held(self):
+        now = utc_moment(2026, 12, 13, 9)
+        watermark = self.write_watermark("2026-12-13T06:00:00+00:00")
+        watermark_before = watermark.read_bytes()
+        holder_entered = threading.Event()
+        release_holder = threading.Event()
+        holder_result = {}
+        holder_ident = []
+        real_run = sd._run_since_last_run
+
+        def held_run(args, facts, out_root, check_time):
+            if threading.get_ident() == holder_ident[0]:
+                holder_entered.set()
+                if not release_holder.wait(timeout=5):
+                    raise TimeoutError("test did not release lock holder")
+            return real_run(args, facts, out_root, check_time)
+
+        def run_holder():
+            holder_ident.append(threading.get_ident())
+            holder_result["result"] = run_main(self.default_argv())
+
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            with mock.patch.object(sd, "_run_since_last_run", side_effect=held_run):
+                    with (
+                        mock.patch.object(sd, "read_store", wraps=sd.read_store) as read_store,
+                        mock.patch.object(sd, "_read_watermark", wraps=sd._read_watermark) as read_watermark,
+                    ):
+                        holder = threading.Thread(target=run_holder)
+                        holder.start()
+                        self.assertTrue(holder_entered.wait(timeout=5))
+                        rc, _, err = run_main(self.default_argv())
+                        reads_before_holder_release = read_store.call_count
+                        watermark_reads_before_holder_release = read_watermark.call_count
+                        folders_before_holder_release = self.folders()
+                        watermark_before_holder_release = watermark.read_bytes()
+                        release_holder.set()
+                        holder.join(timeout=5)
+                        self.assertFalse(holder.is_alive())
+                        self.assertEqual(rc, 1, err)
+                        self.assertIn("digest lock", err)
+                        self.assertEqual(folders_before_holder_release, [])
+                        self.assertEqual(watermark_before_holder_release, watermark_before)
+                        self.assertEqual(watermark_reads_before_holder_release, 0)
+                        self.assertEqual(reads_before_holder_release, 0)
+                        self.assertEqual(holder_result["result"][0], 0, holder_result)
+                        self.assertIn("wrote: ", holder_result["result"][1])
+                        self.assertEqual(read_store.call_count, 3)
+                        self.assertEqual(read_watermark.call_count, 1)
+        self.assertEqual([path.name for path in self.folders()], ["2026-12-13T090000Z"])
+        self.assertTrue(self.watermark_path().is_file())
+
+    def test_refuses_manual_digest_when_digest_lock_is_held(self):
+        lock_path = self.out_root() / "session-rem" / "digest.lock"
+        lock_path.parent.mkdir(parents=True)
+        watermark = self.write_watermark("2026-11-25T12:00:00+00:00")
+        before = watermark.read_bytes()
+        contender_started = threading.Event()
+        contender_result = {}
+
+        def run_contender():
+            contender_started.set()
+            contender_result["result"] = run_main(self.base_argv())
+
+        with lock_path.open("a+", encoding="utf-8") as holder:
+            fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            contender = threading.Thread(target=run_contender)
+            completed_while_held = False
+            try:
+                with mock.patch.object(sd, "read_store", wraps=sd.read_store) as read_store:
+                    contender.start()
+                    self.assertTrue(contender_started.wait(timeout=5))
+                    contender.join(timeout=1)
+                    completed_while_held = not contender.is_alive()
+                    if completed_while_held:
+                        self.assertEqual(self.folders(), [])
+                        self.assertEqual(watermark.read_bytes(), before)
+                        read_store.assert_not_called()
+            finally:
+                fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
+                if contender.ident is not None:
+                    contender.join(timeout=5)
+            self.assertFalse(contender.is_alive(), "manual contender did not finish after lock release")
+            self.assertTrue(completed_while_held, "manual contender waited for the held lock")
+        rc, _, err = contender_result["result"]
+        self.assertEqual(rc, 1, err)
+        self.assertIn("digest lock", err)
+        rc, _, err = run_main(self.base_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([path.name for path in self.folders()], ["2026-11-25T180000Z"])
+        self.assertTrue((self.folders()[0] / "digest.md").is_file())
+        self.assertEqual(watermark.read_bytes(), before)
+
+    def test_refuses_symlinked_digest_lock_before_reading_state(self):
+        now = utc_moment(2026, 12, 13, 9)
+        watermark = self.write_watermark("2026-12-13T06:00:00+00:00")
+        before = watermark.read_bytes()
+        lock_path = watermark.parent / "digest.lock"
+        lock_path.symlink_to(watermark)
+
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            with mock.patch.object(sd, "read_store", wraps=sd.read_store) as read_store:
+                with mock.patch.object(sd, "_read_watermark", wraps=sd._read_watermark) as read_watermark:
+                    rc, _, err = run_main(self.default_argv())
+
+        self.assertEqual(rc, 1, err)
+        self.assertIn("must not be a symlink", err)
+        self.assertEqual(watermark.read_bytes(), before)
+        self.assertEqual(self.folders(), [])
+        read_store.assert_not_called()
+        read_watermark.assert_not_called()
+
+    def test_refuses_distill_before_reading_day_folders_when_digest_lock_is_held(self):
+        now_date = date(2026, 12, 13)
+        lock_path = self.out_root() / "session-rem" / "digest.lock"
+        lock_path.parent.mkdir(parents=True)
+        day_folder = lock_path.parent / "2026-12-13T090000Z"
+        day_folder.mkdir()
+        (day_folder / "records.jsonl").write_text("", encoding="utf-8")
+
+        with lock_path.open("a+", encoding="utf-8") as holder:
+            fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            result = {}
+            completed = threading.Event()
+            contender = None
+
+            def run_distill():
+                result["value"] = run_main([
+                    "distill",
+                    "--facts", str(self.facts_path()),
+                    "--out-root", str(self.out_root()),
+                ])
+                completed.set()
+
+            try:
+                with mock.patch.object(sd, "_read_day_records") as read_day_records:
+                    with mock.patch.object(sd, "write_monthly_report") as write_report:
+                        with mock.patch.object(sd, "_utc_today", return_value=now_date):
+                            contender = threading.Thread(target=run_distill, daemon=True)
+                            contender.start()
+                            completed_while_held = completed.wait(timeout=5)
+            finally:
+                fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
+                if contender is not None:
+                    contender.join(timeout=5)
+
+            self.assertIsNotNone(contender)
+            self.assertFalse(contender.is_alive(), "distill contender did not terminate")
+            self.assertTrue(completed_while_held, "distill did not refuse while the lock was held")
+            rc, _, err = result["value"]
+            self.assertEqual(rc, 1, err)
+            self.assertIn("digest lock is held", err)
+            read_day_records.assert_not_called()
+            write_report.assert_not_called()
+            self.assertFalse((lock_path.parent / "monthly").exists())
+
+        with mock.patch.object(sd, "_utc_today", return_value=now_date):
+            rc, _, err = run_main([
+                "distill",
+                "--facts", str(self.facts_path()),
+                "--out-root", str(self.out_root()),
+            ])
+        self.assertEqual(rc, 0, err)
+        self.assertTrue((lock_path.parent / "monthly" / now_date.isoformat() / "candidates.md").is_file())
+
+    def test_refuses_digest_when_lock_acquisition_fails(self):
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            with mock.patch.object(sd.fcntl, "flock", side_effect=OSError("lock unavailable")):
+                with mock.patch.object(sd, "read_store", wraps=sd.read_store) as read_store:
+                    rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 1, err)
+        self.assertIn("digest lock", err)
+        self.assertEqual(self.folders(), [])
+        self.assertFalse(self.watermark_path().exists())
+        read_store.assert_not_called()
+
+    def test_since_last_run_uses_watermark_and_current_time(self):
+        self.write_watermark("2026-12-13T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, out, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([path.name for path in self.folders()], ["2026-12-13T090000Z"])
+        self.assertIn("wrote: ", out)
+        coverage = json.loads((self.folders()[0] / "coverage.json").read_text(encoding="utf-8"))
+        self.assertEqual(coverage[0]["window_start"], "2026-12-13T06:00:00+00:00")
+        self.assertEqual(coverage[0]["window_end"], "2026-12-13T09:00:00+00:00")
+
+    def test_default_runs_in_same_second_do_not_replace_a_day_folder(self):
+        watermark = self.write_watermark("2026-12-13T06:00:00+00:00")
+        times = [
+            utc_moment(2026, 12, 13, 9, 0, 0, 100_000),
+            utc_moment(2026, 12, 13, 9, 0, 0, 900_000),
+            utc_moment(2026, 12, 13, 9, 0, 1, 100_000),
+        ]
+        with mock.patch.object(sd, "_utc_now", side_effect=lambda: sd._second_precision(times.pop(0))):
+            first = run_main(self.default_argv())
+            first_watermark = watermark.read_bytes()
+            first_folders = self.folders()
+            second = run_main(self.default_argv())
+            second_watermark = watermark.read_bytes()
+            second_folders = self.folders()
+            third = run_main(self.default_argv())
+
+        self.assertEqual(first[0], 0, first[2])
+        self.assertIn("wrote: ", first[1])
+        self.assertEqual([path.name for path in first_folders], ["2026-12-13T090000Z"])
+        self.assertEqual(second[0], 0, second[2])
+        self.assertNotIn("wrote: ", second[1])
+        self.assertEqual(second_folders, first_folders)
+        self.assertEqual(second_watermark, first_watermark)
+        self.assertEqual(third[0], 0, third[2])
+        self.assertIn("wrote: ", third[1])
+        self.assertEqual(
+            [path.name for path in self.folders()],
+            ["2026-12-13T090000Z", "2026-12-13T090001Z"],
+        )
+
+    def test_since_last_run_rejects_manual_boundaries_with_usage_error(self):
+        for boundary in ("--start", "--end"):
+            with self.subTest(boundary=boundary):
+                rc, _, err = run_main(self.default_argv() + [boundary, "2026-12-13T00:00:00Z"])
+                self.assertEqual(rc, 2)
+                self.assertIn("usage:", err)
+                self.assertFalse((self.out_root() / "session-rem").exists())
+
+    def test_three_day_backlog_caps_at_three_complete_windows(self):
+        self.write_watermark("2026-12-10T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, out, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(
+            [path.name for path in self.folders()],
+            ["2026-12-11T060000Z", "2026-12-12T060000Z", "2026-12-13T060000Z"],
+        )
+        self.assertEqual(out.count("wrote: "), 3)
+        self.assertEqual(json.loads(self.watermark_path().read_text())["covered_until"], "2026-12-13T06:00:00+00:00")
+
+    def test_remainder_under_one_hour_joins_the_previous_window(self):
+        self.write_watermark("2026-12-12T08:30:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, out, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([path.name for path in self.folders()], ["2026-12-13T090000Z"])
+        text = (self.folders()[0] / "digest.md").read_text(encoding="utf-8")
+        self.assertIn("window: 2026-12-12T08:30:00+00:00 .. 2026-12-13T09:00:00+00:00", text)
+
+    def test_subhour_remainder_after_window_cap_joins_third_window(self):
+        start = utc_moment(2026, 12, 1, 0)
+        windows = sd._windows(start, start + sd.timedelta(hours=72, minutes=30))
+        self.assertEqual(len(windows), 3)
+        self.assertEqual(windows[-1], (start + sd.timedelta(hours=48), start + sd.timedelta(hours=72, minutes=30)))
+
+    def test_first_run_uses_configured_hours_and_ignores_existing_day_folders(self):
+        root = self.out_root() / "session-rem"
+        old = root / "2026-12-12T090000Z"
+        old.mkdir(parents=True)
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, _, err = run_main(self.default_argv("session_rem_window_hours = 48"))
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([path.name for path in self.folders()], ["2026-12-12T090000Z", "2026-12-13T090000Z"])
+        self.assertEqual(json.loads(self.watermark_path().read_text())["covered_until"], "2026-12-13T09:00:00+00:00")
+
+    def test_first_run_falls_back_to_24_hours(self):
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        text = (self.folders()[0] / "digest.md").read_text(encoding="utf-8")
+        self.assertIn("window: 2026-12-12T09:00:00+00:00 .. 2026-12-13T09:00:00+00:00", text)
+
+    def test_catch_up_limit_adds_gap_line_and_exact_limit_does_not(self):
+        now = utc_moment(2026, 12, 13, 9)
+        self.write_watermark("2026-11-19T09:00:00+00:00")
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        text = (self.folders()[0] / "digest.md").read_text(encoding="utf-8")
+        self.assertIn("gap: 2026-11-19T09:00:00+00:00 .. 2026-11-29T09:00:00+00:00", text)
+        coverage = json.loads((self.folders()[0] / "coverage.json").read_text(encoding="utf-8"))
+        self.assertEqual(coverage[0]["window_start"], "2026-11-29T09:00:00+00:00")
+
+        shutil.rmtree(self.out_root() / "session-rem")
+        self.write_watermark("2026-11-29T09:00:00+00:00")
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        text = (self.folders()[0] / "digest.md").read_text(encoding="utf-8")
+        self.assertNotIn("gap:", text)
+        coverage = json.loads((self.folders()[0] / "coverage.json").read_text(encoding="utf-8"))
+        self.assertEqual(coverage[0]["window_start"], "2026-11-29T09:00:00+00:00")
+
+    def test_invalid_watermark_is_rejected_without_writes_or_replacement(self):
+        now = utc_moment(2026, 12, 13, 9)
+        invalid = [
+            "not json\n",
+            '{"held_runs": 0}\n',
+            '{"covered_until": "2026-12-12T09:00:00Z", "held_runs": true}\n',
+            '{"covered_until": "2026-12-12T09:00:00Z", "held_runs": 3}\n',
+            '{"covered_until": "2026-12-13T10:00:00Z", "held_runs": 0}\n',
+        ]
+        for original in invalid:
+            with self.subTest(original=original):
+                path = self.watermark_path()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(original, encoding="utf-8")
+                with mock.patch.object(sd, "_utc_now", return_value=now):
+                    rc, _, err = run_main(self.default_argv())
+                self.assertEqual(rc, 1)
+                self.assertIn(str(path), err)
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+                self.assertEqual(self.folders(), [])
+                shutil.rmtree(path.parent)
+
+    def test_manual_run_never_reads_or_changes_watermark(self):
+        path = self.write_watermark("2026-12-12T09:00:00+00:00", held_runs=1)
+        before = path.read_bytes()
+        argv = self.base_argv(start="2026-12-12T10:00:00Z", end="2026-12-12T11:00:00Z")
+        rc, _, err = run_main(argv)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(path.read_bytes(), before)
+        shutil.rmtree(self.out_root() / "session-rem")
+        rc, _, err = run_main(argv)
+        self.assertEqual(rc, 0, err)
+        self.assertFalse(path.exists())
+
+    def test_card_keeps_all_sixty_asks_and_cuts_each_to_two_thousand(self):
+        record = make_record("codex", "many-asks", "2026-12-12T09:00:00Z", asks=[sd.cut_message("x" * (2000 + i)) for i in range(60)])
+        rendered = "\n".join(sd.render_card(record))
+        self.assertEqual(rendered.count("x" * 2000), 60)
+        self.assertNotIn("x" * 2001, rendered)
+
+    def test_second_window_store_failure_holds_and_does_not_read_third(self):
+        self.write_watermark("2026-12-10T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        seen = []
+        def fake_read(paths, start, end):
+            seen.append((start, end))
+            outcome = sd.StoreOutcome("codex", self.tmp / "codex", unreadable=True)
+            if start == utc_moment(2026, 12, 11, 6):
+                return [make_outcome("zcode"), outcome, make_outcome("claude-code")]
+            return [make_outcome("zcode"), make_outcome("codex"), make_outcome("claude-code")]
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(sd, "_read_window", side_effect=fake_read):
+            rc, out, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(len(self.folders()), 2)
+        self.assertIn("held:", (self.folders()[-1] / "digest.md").read_text())
+        self.assertEqual(json.loads(self.watermark_path().read_text()), {"covered_until": "2026-12-11T06:00:00+00:00", "held_runs": 1})
+
+    def test_store_failure_hold_limit_then_gap_or_clear(self):
+        now = utc_moment(2026, 12, 13, 9)
+        self.write_watermark("2026-12-13T06:00:00+00:00", held_runs=0)
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(sd, "_read_window", side_effect=self._always_failure):
+            for expected_held in (1, 2):
+                rc, _, err = run_main(self.default_argv())
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(json.loads(self.watermark_path().read_text())["held_runs"], expected_held)
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        final = json.loads(self.watermark_path().read_text())
+        self.assertEqual(final["covered_until"], "2026-12-13T09:00:00+00:00")
+        self.assertEqual(final["held_runs"], 0)
+        self.assertIn("gap:", (self.folders()[-1] / "digest.md").read_text())
+
+    def test_failure_cleared_on_second_run_advances_without_gap(self):
+        self.write_watermark("2026-12-13T06:00:00+00:00", held_runs=1)
+        now = utc_moment(2026, 12, 13, 9)
+        count = [0]
+        def fail_then_clear(paths, start, end):
+            count[0] += 1
+            codex = sd.StoreOutcome("codex", self.tmp / "codex", unreadable=True) if count[0] == 1 else make_outcome("codex")
+            return [make_outcome("zcode"), codex, make_outcome("claude-code")]
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(sd, "_read_window", side_effect=fail_then_clear):
+            first_rc, _, first_err = run_main(self.default_argv())
+            second_rc, _, second_err = run_main(self.default_argv())
+        self.assertEqual((first_rc, second_rc), (0, 0), first_err + second_err)
+        self.assertEqual(json.loads(self.watermark_path().read_text()), {"covered_until": "2026-12-13T09:00:00+00:00", "held_runs": 0})
+        self.assertNotIn("gap:", (self.folders()[0] / "digest.md").read_text())
+
+    def test_one_unreadable_session_does_not_hold_watermark(self):
+        self.write_watermark("2026-12-13T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        def one_entry_unreadable(paths, start, end):
+            outcome = make_outcome("codex", not_readable=1)
+            return [make_outcome("zcode"), outcome, make_outcome("claude-code")]
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(sd, "_read_window", side_effect=one_entry_unreadable):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(self.watermark_path().read_text())["covered_until"], "2026-12-13T09:00:00+00:00")
+        self.assertEqual(json.loads(self.watermark_path().read_text())["held_runs"], 0)
+
+    def _always_failure(self, paths, start, end):
+        return [make_outcome("zcode"), sd.StoreOutcome("codex", self.tmp / "codex", unreadable=True), make_outcome("claude-code")]
+
+    def test_absent_store_does_not_hold_watermark(self):
+        self.write_watermark("2026-12-10T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        def fake_read(paths, start, end):
+            return [make_outcome("zcode"), make_outcome("codex", missing=True), make_outcome("claude-code")]
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(sd, "_read_window", side_effect=fake_read):
+            rc, out, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(self.folders()), 3)
+        self.assertEqual(json.loads(self.watermark_path().read_text()), {"covered_until": "2026-12-13T06:00:00+00:00", "held_runs": 0})
+
+    def test_third_window_write_failure_keeps_first_two_and_watermark(self):
+        self.write_watermark("2026-12-10T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        original = sd.run_digest
+        def fail_third(root, start, end, outcomes, **kwargs):
+            if start == utc_moment(2026, 12, 12, 6):
+                raise OSError("write failed")
+            return original(root, start, end, outcomes, **kwargs)
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(sd, "run_digest", side_effect=fail_third):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(self.folders()), 2)
+        self.assertEqual(json.loads(self.watermark_path().read_text())["covered_until"], "2026-12-12T06:00:00+00:00")
+
+    def test_existing_unlistable_store_is_unreadable(self):
+        root = self.tmp / "codex"
+        root.mkdir()
+        with mock.patch.object(sd.os, "scandir", side_effect=PermissionError("denied")):
+            outcome = sd.read_store("codex", root, sd.read_codex, utc_moment(2026, 12, 12), utc_moment(2026, 12, 13))
+        self.assertTrue(outcome.unreadable)
+        self.assertIn("store unreadable", outcome.line())
+        plain = self.tmp / "plain-file"
+        plain.write_text("x")
+        outcome = sd.read_store("claude-code", plain, sd.read_claude_code, utc_moment(2026, 12, 12), utc_moment(2026, 12, 13))
+        self.assertTrue(outcome.unreadable)
+
+    def test_uninspectable_nonmatching_entry_makes_store_unreadable(self):
+        root = self.tmp / "codex"
+        root.mkdir()
+
+        class UninspectableEntry:
+            name = "nested-data"
+            path = str(root / name)
+
+            def is_dir(self, follow_symlinks=False):
+                raise PermissionError("metadata denied")
+
+        class Entries:
+            def __enter__(self):
+                return iter([UninspectableEntry()])
+
+            def __exit__(self, *_args):
+                return False
+
+        with mock.patch.object(sd.os, "scandir", return_value=Entries()):
+            outcome = sd.read_store("codex", root, sd.read_codex, utc_moment(2026, 12, 12), utc_moment(2026, 12, 13))
+        self.assertTrue(outcome.unreadable)
+        self.assertIn("store unreadable", outcome.line())
+
+    def test_linked_worktree_primary_root_is_refused_when_not_ignored(self):
+        primary = self.tmp / "primary"
+        linked = self.tmp / "linked"
+        primary.mkdir()
+        linked.mkdir()
+        (primary / "tracked.txt").write_text("x")
+        git_env = {
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_SYSTEM": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        with mock.patch.dict(os.environ, git_env):
+            init = subprocess.run(["git", "init", "-q"], cwd=primary, capture_output=True)
+        self.assertEqual(init.returncode, 0, init.stderr)
+        original_run = subprocess.run
+        def fake_git(command, *args, **kwargs):
+            if command[:3] == ["git", "worktree", "list"]:
+                return subprocess.CompletedProcess(command, 0, f"worktree {primary}\nHEAD abc\n\nworktree {linked}\nHEAD def\n".encode(), b"")
+            return original_run(command, *args, **kwargs)
+        argv = [
+            "digest", "--since-last-run", "--facts", str(self.facts_path()), "--out-root", "metrics",
+            "--zcode-db", str(self.tmp / "z"), "--codex-dir", str(self.tmp / "c"), "--claude-dir", str(self.tmp / "cc"),
+        ]
+        with mock.patch.dict(os.environ, git_env), \
+             mock.patch.object(sd, "find_repo_root", return_value=linked), \
+             mock.patch.object(sd.subprocess, "run", side_effect=fake_git), \
+             mock.patch.object(sd, "_utc_now", return_value=utc_moment(2026, 12, 13, 9)):
+            rc, _, err = run_main(argv)
+        self.assertEqual(rc, 1)
+        self.assertIn("refusing", err)
+        self.assertIn(str(primary / "metrics"), err)
+        self.assertFalse((primary / "metrics" / "session-rem").exists())
+
+    def test_coverage_is_a_list_with_utc_window_bounds(self):
+        self.write_watermark("2026-12-13T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        coverage = json.loads((self.folders()[0] / "coverage.json").read_text())
+        self.assertIsInstance(coverage, list)
+        self.assertTrue(all(entry["window_start"] == "2026-12-13T06:00:00+00:00" for entry in coverage))
+        self.assertTrue(all(entry["window_end"] == "2026-12-13T09:00:00+00:00" for entry in coverage))
+
+    def test_marker_removed_after_rewrite_and_marker_delete_failure_is_named(self):
+        self.write_watermark("2026-12-13T06:00:00+00:00")
+        now = utc_moment(2026, 12, 13, 9)
+        folder = self.out_root() / "session-rem" / "2026-12-13T090000Z"
+        folder.mkdir(parents=True)
+        (folder / "consolidated").touch()
+        with mock.patch.object(sd, "_utc_now", return_value=now):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 0, err)
+        self.assertFalse((folder / "consolidated").exists())
+        self.write_watermark("2026-12-13T06:00:00+00:00")
+        (folder / "consolidated").touch()
+        original_unlink = Path.unlink
+        def fail_marker(path, *args, **kwargs):
+            if path.name == "consolidated":
+                raise OSError("marker locked")
+            return original_unlink(path, *args, **kwargs)
+        with mock.patch.object(sd, "_utc_now", return_value=now), mock.patch.object(Path, "unlink", fail_marker):
+            rc, _, err = run_main(self.default_argv())
+        self.assertEqual(rc, 1)
+        self.assertIn(str(folder), err)
+        self.assertTrue((folder / "consolidated").exists())
+
+    def test_failed_replace_preserves_old_folder_and_consolidated_marker(self):
+        folder = self.out_root() / "session-rem" / sd.window_stem(WINDOW_END)
+        folder.mkdir(parents=True)
+        old_payloads = {"digest.md": "old digest\n", "records.jsonl": "old records\n", "coverage.json": "[]\n"}
+        for name, payload in old_payloads.items():
+            (folder / name).write_text(payload)
+        marker = folder / "consolidated"
+        marker.write_text("")
+        original_replace = os.replace
+        failed = [False]
+        def fail_new_digest(source, destination):
+            if Path(destination) == folder / "digest.md" and str(source).endswith(".digest.md.tmp") and not failed[0]:
+                failed[0] = True
+                raise OSError("replace refused")
+            return original_replace(source, destination)
+        outcomes = [make_outcome(agent) for agent in sd.AGENT_ORDER]
+        with mock.patch.object(sd.os, "replace", side_effect=fail_new_digest):
+            with self.assertRaises(OSError):
+                sd.run_digest(self.out_root(), WINDOW_START, WINDOW_END, outcomes)
+        self.assertTrue(marker.exists())
+        for name, payload in old_payloads.items():
+            self.assertEqual((folder / name).read_text(), payload)
 
 
 if __name__ == "__main__":

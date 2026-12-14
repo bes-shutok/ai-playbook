@@ -1,6 +1,6 @@
 ---
 name: session-rem
-description: Runs the daily session analysis over a pinned window of recent sessions through one bundled digest reader, turning the session digest into filed issue patterns, and adds the monthly skill-candidate pass that proposes repeated work patterns as new skills. Use when the operator asks for recent sessions to be digested and analyzed (the REM or dreaming pass), or when the monthly skill-candidate pass falls due. A missing, silent, or shape-changed store is reported as a coverage line, never an error.
+description: Review recent sessions across local Codex and Claude Code profiles and ZCode. Catch up each source for up to 30 days, report gaps, file issues and propose repeated workflows monthly. Use for session analysis, REM or dreaming.
 ---
 
 # session-rem
@@ -10,14 +10,19 @@ One skill reads every agent's past sessions through one bundled digest reader, f
 ## Terms
 
 - **REM:** the operator's name for an offline pass over recent sessions that leaves its input intact and writes a separate, reviewable candidate; this skill carries the daily REM pass (the remember pass) and the monthly distill pass.
-- **remember pass:** the daily half; digests a pinned window of sessions and files the issue patterns the digest shows.
+- **remember pass:** the daily pass reviews up to 30 days of missed activity per source and reports older gaps.
 - **distill pass:** the monthly half; gathers repeated work patterns from the saved daily digests and proposes them as skill candidates.
-- **session store:** the files an agent keeps about its own sessions; the three stores in daily use are covered by the configuration keys below.
+- **session store:** the files an agent keeps about its own sessions; one agent can use multiple stores.
 - **reader:** `scripts/session_digest.py`, bundled with this skill; it has the two commands `digest` and `distill`.
 - **friction reader:** `agents/skills/maintenance/scripts/friction_audit_quant.py`, owned by the maintenance skill; it counts tool errors, typed prompts, and log events.
 - **window:** the half-open time range from `--start` up to `--end`, both given on the command line and recorded in the digest.
+- **source:** an agent and its resolved store path. A profile is a separate local account folder.
+- **watermark:** the end of the last processed interval for one source. The reader saves times and hold counts in `<output root>/session-rem/profile-progress.json`.
+- **hold:** an unreadable source stops for the run. After two holds the third failure records a gap for that interval. Missing sources retain their progress.
+- **child card:** a worker session's short card with its first ask, tool failures, and ending; it has no commands, head, or tail.
+- **consolidated marker:** an empty `consolidated` file in a day folder, written after its filing summary succeeds or valid complete coverage confirms there is nothing to file; without it, the folder still needs filing. A successful digest rewrite removes the marker so the folder is filed again.
 - **output root:** the folder digests are written under; resolved as the Configuration section states.
-- **day folder:** `<output root>/session-rem/<window stem>/`, holding one window's digest; the **window stem** is the window end's UTC instant as `YYYY-MM-DDTHHMMSSZ`, so two windows never share a folder (a legacy folder is named by date only).
+- **day folder:** a published interval under `<output root>/session-rem/profiles/`. The name starts with its end time in UTC (`YYYY-MM-DDTHHMMSSZ`) and has a unique suffix. A retry leaves earlier reports intact.
 - **manual window:** an operator ask whose named window differs from the default daily window (for example a seven-day review); a run for one is a manual run.
 - **manual root:** the root a manual run resolves for both readers: `<output root>/session-rem/manual/<start-date>_to_<end-date>/` (UTC dates), span-keyed so the folder name carries both window dates.
 - **digest:** the three files of a day folder: `digest.md` (the reading surface), `records.jsonl` (one common session record per line), and `coverage.json` (the coverage lines as data).
@@ -37,19 +42,18 @@ One skill reads every agent's past sessions through one bundled digest reader, f
 
 ## Configuration (from facts document)
 
-Every location resolves in the same order: the command-line override, then the facts key below, then the built-in fallback. The facts document is read when the run starts.
+The reader uses one combined local report. Work and personal excerpts can appear together. Keep the report private. Include the standard folders and direct home directories matching `.codex-*/sessions` and `.claude-*/projects`. An explicit directory flag limits that agent to one path. Include paths from the facts document. Read aliases of one store only once. Other locations use command line, then facts, then fallback.
 
 | Key | Purpose | Fallback |
 | --- | --- | --- |
 | `session_store_path` | the ZCode session store, one SQLite database of sessions and their transcripts | `$HOME/.zcode/cli/db/db.sqlite` |
 | `codex_sessions_dir` | the Codex session store, one JSON-lines rollout file per session under dated folders | `$HOME/.codex/sessions` |
 | `claude_projects_dir` | the Claude Code session store, JSON-lines transcript files under a folder per project (a resumed or forked session writes a new file; files with one session ID merge into one record, and files sharing record identity merge into one record across session IDs; the identity collection is the Claude Code store's own part) | `$HOME/.claude/projects` |
-| `session_rem_window_hours` | the length in hours of the sliding window the remember pass fixes each run | 24 |
-| `metrics_dir` | the output root, the folder that holds the day folders, the monthly folders, the harvest-owned output directory, and the manual subtree under `session-rem/manual/` | `.ai-playbook/metrics` |
+| `metrics_dir` | output root for progress, reports, manual runs and friction data | `.ai-playbook/metrics` |
 
 ## Daily remember pass
 
-Trigger: the operator asks for the recent sessions to be analyzed (for example the last 24 hours). Outcome: the analysis starts from a bounded file within minutes, the digest's issue patterns are filed once, and nothing rebuilds the extraction from the raw stores.
+Trigger: the operator asks for recent sessions to be analyzed, or the daily recurring task is due. Outcome: the analysis starts from a bounded file within minutes, covers sessions since the last run, files the digest's issue patterns once, and nothing rebuilds the extraction from the raw stores.
 
 ### Orient
 
@@ -57,33 +61,48 @@ Open the backlog rows and the lessons index first, so nothing is filed twice lat
 
 ### Gather
 
-Fix the window: the end is now, the start is now minus `session_rem_window_hours` (fallback 24), both written as ISO 8601 with the zone. When the operator's ask names a window other than this default daily window, the run is a manual run and resolves the manual root for both readers below; a default ask keeps the window-stem day folder, a rerun of the same window replaces its own folder, and the monthly paths stand untouched. The manual root's span folder is named for both window dates, so a second manual window sharing the end date cannot replace the first; when the span folder for the window already exists, any manual run resolves a fresh folder by suffixing the run's own UTC wall-clock start (not the window start) in ISO 8601 form onto the span name, the original span folder staying untouched, and an operator override that reuses an existing span folder holds rows since the run's window start but after that folder's own reader state.
+Before a default run, recover unmarked day folders from the last 30 days. Include earlier timestamp folders directly under `<output root>/session-rem/`. Skip date-only and temporary folders. Sort by end time, oldest first. Report older unmarked folders as gaps. Name folders with invalid or missing coverage and leave them unmarked. Use full relative paths in citations. Before new windows, read each selected folder's coverage and file its patterns through learn Step 1.8 (skill-usage issues), Step 1.9 (project issues), and investigate (deeper investigation), under those skills' rules. File child cards like other cards and name their parent session. Keep observed claims apart from inferred claims and cite the agent, session ID, and folder. Route friction signals through learn, investigate, and root-cause's why-table delete option, keeping matched, applied, and recurrence-changed claims separate. When valid, complete coverage confirms an empty window with no listed sessions, child runs, skipped or unreadable records, or store failures, file nothing and write no summary; after confirming this successful empty result, replace its empty `consolidated` marker. Otherwise write one summary per folder with its window, filings, and coverage, then replace its empty marker only after the summary succeeds. For a valid profile report, record gaps and holds in the summary and mark successful filing even with partial coverage. The reader retries sources separately. Leave incomplete legacy reports unmarked. Finish this recovery before running the digest command below.
 
-From the skill folder, run the digest reader under the memory guard; a manual run adds `--out-root <manual root>` so the digest lands under that root:
+Let the reader choose intervals. The first profile run replays 30 days, leaving the old `watermark.json` intact. Check prior filings before filing replayed findings. Later runs start each source at its watermark or 30 days ago, whichever is later. New sources get the full 30 days. The reader splits at UTC midnight and stops at the current second. A current source needs no new read. Check each coverage line for its actual interval and count. The roster counts a copied session once per agent and session ID and prefers the latest ending.
+
+Manual runs use the requested bounds and leave progress unchanged. Use the manual root above. The reader writes a unique folder under its `session-rem/manual/` subdirectory. If it exists, append the UTC run start in ISO 8601 format to the span name. Reusing an existing folder by explicit request limits friction results to rows after its saved state.
+
+From the skill folder, run the digest reader under the memory guard. Always use `--profiles`. A default run adds `--since-last-run`; a manual run supplies both `--start` and `--end`. A manual run adds `--out-root <manual root>` so its digest lands under that root:
 
 ```text
-python3 scripts/session_digest.py digest --start <start> --end <end>
+../../../scripts/py_guard.sh python3 scripts/session_digest.py digest --profiles --since-last-run
+../../../scripts/py_guard.sh python3 scripts/session_digest.py digest --profiles --start <start> --end <end> --out-root <manual root>
 ```
 
-Read the coverage lines first (they open `digest.md` and are carried in `coverage.json`), then one card per session with its opening asks, its tool failures, and how it ended; a merged record's card can also carry an "earlier endings" section.
+A digest command exits with an error when the shared output lock is held or cannot be acquired. Retry after the other writer finishes or after resolving the lock error. A refused digest reads no stores and leaves day folders and the watermark unchanged. Distill uses the same lock while it scans day folders and writes the monthly report; a refused distill leaves the daily folders and the existing monthly report unchanged.
 
-Then, from the root of the skills repository that holds this skill (the checkout whose `agents/skills/` holds it), run the friction reader under the memory guard into the harvest-owned output directory, or with `--out-dir` pointed at `<manual root>/session-rem/friction-audit` for a manual run. `<output root>` is the absolute output root the Configuration section resolves for this run (the digest run wrote its day folder under that same root, at `<output root>/session-rem/<window stem>/`; a manual run's lands under its manual root):
+Use the folder paths printed in the reader's `wrote:` lines for this run's digest folders. Read them in printed order, oldest first; do not reconstruct those paths from the window bounds.
+
+If no new folder was written, skip the friction reader and check the monthly due rule. Otherwise read the coverage lines first (they open `digest.md` and are carried in `coverage.json`), then one card per session with its opening asks, its tool failures, and how it ended; a merged record's card can also carry an "earlier endings" section.
+
+Then, from the root of the skills repository that holds this skill (the checkout whose `agents/skills/` holds it), run the friction reader under the memory guard into the harvest-owned output directory, or with `--out-dir` pointed at `<manual root>/session-rem/friction-audit` for a manual run. Its `--since` value is the start of the first window the digest reader covered. `<output root>` is the absolute output root the Configuration section resolves for this run. Use the printed report paths.
 
 ```text
-python3 agents/skills/maintenance/scripts/friction_audit_quant.py --db ~/.zcode/cli/db/db.sqlite --logs-dir ~/.zcode/cli/log --out-dir <output root>/session-rem/friction-audit --since <start> --cadence-days 1
+scripts/py_guard.sh python3 agents/skills/maintenance/scripts/friction_audit_quant.py --db ~/.zcode/cli/db/db.sqlite --logs-dir ~/.zcode/cli/log --out-dir <output root>/session-rem/friction-audit --since <first-window-start> --cadence-days 1
 # The two ZCode paths above are the ZCode adapter's. Other runtimes pass their own paths or omit the flags (absent flags read no source).
 ```
 
 Read its output beside the digest as one run's evidence.
 
+Components: `session_digest.py`, `friction_audit_quant.py`, `py_guard.sh`.
+
 ### Consolidate
 
-File the patterns the digest shows through the learn and investigate skills under their own rules: skill-usage issues through the learn skill's Step 1.8 capture, project issues through its Step 1.9 capture, and deeper investigation through the investigate skill on the backlog items this pass creates. A finding about another project follows the learn skill's placement rules unchanged. Keep observed claims (what a session shows) apart from inferred claims (what this pass concludes), and name the evidence of every filed item by agent, session identifier, and day folder. Failure-class friction signals from the digest's `## Friction signals` section route their removal or refactor candidates through the same routes: `learn` Step 1.8 and Step 1.9 capture (with the `recurrence-route-decline` keyed one-liner for declined recurrence pressure), `investigate` backlog items, and `root-cause`'s why-table delete option, keeping matched, applied, and recurrence-changed claims separate and naming the agent, session identifier, and day folder.
+After the reader runs, file each folder from its `wrote:` lines in printed order, oldest first, using the same per-folder filing sequence in Gather.
+
+Skills: learn, investigate, root-cause.
 
 ### Prune and index
 
-The dedupe, row, and entry rules of the skills the pass files through govern here: dedupe against the orient phase's reading, compose rows in the learn skill's capture shape, and leave entries to the investigate skill's emission rules. Close the run by writing a summary into the day folder: the window, what was filed where, and the coverage lines in short form.
+The dedupe, row, and entry rules of the skills the pass files through govern here: dedupe against the orient phase's reading, compose rows in learn's capture shape, and leave entries to investigate's emission rules. For each folder with patterns to file, summarize the window, what was filed where, and the coverage lines in short form; only after the summary succeeds, write its empty `consolidated` marker by replace. For valid, complete coverage with nothing to file, write no summary and mark the folder after confirming the empty result. Leave the marker absent for missing or invalid coverage or failed filing. Apply the recovery rules in Gather for partial coverage.
 A manual run's summary names its manual root and window, every evidence citation in it and in the filed rows names them too, and both state the friction coverage the folder's reader state carries per source: the store sources cover rows since the window start in a recipe-fresh folder and rows since the window start but after the folder's reader state in a reused folder, while the log source follows the folder's day watermark (a fresh folder mines every log day the directory holds, the current partial day included; a reused folder mines every day strictly after its watermark day, each in full (the watermark advances only through complete days, so the current partial day is mined now and re-mined in full by the next run)). A filed row never cites the daily day folder for manual evidence.
+
+Skills: learn, investigate.
 
 ## Monthly distill pass
 
@@ -98,10 +117,12 @@ Read the README skill catalog first, so nothing is proposed twice: a pattern an 
 When the due rule holds, run the `distill` command from the skill folder under the memory guard:
 
 ```text
-python3 scripts/session_digest.py distill
+../../../scripts/py_guard.sh python3 scripts/session_digest.py distill
 ```
 
-The command reads the latest saved day folder of each date within the last 30 days (a date's older folders are named as superseded) and computes its candidate classes mechanically; a day with no digest counts as missing and is never filled from raw transcripts.
+Distill shares the output-root lock with digest commands. If another operation holds it, retry after that operation finishes; the refused distill does not scan daily records or replace the monthly report.
+
+Include every published profile interval in the last 30 UTC calendar days. An interval ending at midnight belongs to the preceding day. Count each agent and session ID once across copies. For older report formats the command reads a largest non-overlapping set of saved windows for each date within the last 30 days, preferring later window ends when sets tie; omitted overlapping folders are named as superseded. A day with no digest counts as missing and is never filled from raw transcripts.
 
 ### Propose
 
@@ -121,7 +142,7 @@ The pass stops here. An approved candidate becomes a backlog row composed per th
 - A finding about another project follows the learn skill's placement rule: it files in that project's own home under that skill's placement rules, never in this repository by default.
 - The pass writes no skill file: it stops for the operator's approval. Neither pass authors or edits a skill; approved work routes through a backlog row and the plan lane.
 - Coverage lines are read first, and a missing, silent, or changed store is reported, never filled in: no adapter is improvised for a changed shape and no raw store is re-read to fill a missing day.
-- An empty window is a valid, reported outcome: say so and file nothing. No backlog row, lesson, or summary is created for a window that lists no sessions.
+- When valid, complete coverage shows no sessions, child runs or skipped records, report the empty result and mark it without a summary or filing. For partial profile reports with no sessions, summarize the gaps and holds as Gather specifies. File no issue solely because a window is empty.
 
 ## Reader tests
 

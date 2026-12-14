@@ -3,7 +3,7 @@ worth: yes
 reason: a plan certified with a lean claim of no added harness lines (non-test lines at most zero), then its implementation needed a net +45 lines, and the landing lean-check refused the branch
 where: agents/skills/plans/plan-quality-gate.md (readiness of a lean claim), scripts/cause_check.py lean-check (the landing measure)
 added: 2026-12-14
-seen: 1
+seen: 2
 level: cause
 ---
 # A lean claim is certified without measuring the minimum change
@@ -27,3 +27,8 @@ The lean claim is a prediction written when the plan is authored. The readiness 
 ## Witness
 
 One witness, 2026-12-14, in an exec turn. The operator acknowledgment path of the lean-check was not used.
+
+## Recurrence (2026-12-14)
+
+A plan-authoring session in a Claude-runtime run priced a plan's net growth by dry patch on its first draft ("plus 8 lines"). Three review rounds then reshaped the rule (seven steps became six, new gates, a larger record note). The stated figure stayed on the first draft until the round 2 simplicity reviewer measured the folded text: one long bullet of about 1.5 KB, which the line count hid. The figure was measured, so the readiness oracle passed, but nothing ties the measure to the plan text that later changes. Remedy to add: a measured figure in the Gate delta carries the plan revision it was measured on, and every review fold that changes the priced text re-measures it before the next round. The same session also showed that a line count misleads for long single-line paragraphs; state bytes beside lines.
+

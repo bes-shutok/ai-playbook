@@ -70,12 +70,19 @@ docs/
 │   ├── backlog/                # durable pre-plan backlog items (YYYY-MM-DD-<slug>.md); promote via plans
 │   │   ├── deferred/           # parked items (triage deferral); byte-intact content, revive deliberately
 │   │   └── completed/          # archived when the implementing plan completes
+│   ├── questions/             # optional open operator decisions and enablement README
+│   │   └── answered/          # retained answers after closeout
 │   ├── investigations/         # optional investigation notes (flat files)
 │   ├── migrations/             # optional service/data migration notes
 │   ├── reviews/                # optional ephemeral, gitignored staging
 │   ├── metrics/                # gitignored execution metrics archive (telemetry; docs-branch preserved)
 │   └── feature-notes/          # optional RFCs, PRDs, gap analyses; flat files plus samples/ assets
 ```
+
+**Operator questions.** Projects using the [Question standard](../root-cause/question-standard.md) use the fixed history paths above.
+The dated README enables the readiness rule. Directory presence alone does not. [Answer](../answer/SKILL.md) handles existing files.
+[Plan closeout](../plans/plan-lifecycle.md) governs retention. Setup prompts stay local. These folders are optional for migration.
+Personal projects can adopt this convention separately.
 
 **Scripts vs documents split:** `docs/tmp/` is for **documents** only (`.md` logs, `.patch` diff snapshots - synced to the orphan `docs` branch). Throwaway **scripts and scratch data** (`.py` shadow/verification scripts, `.csv`/`.txt` baseline counts, `__pycache__/`) go in repo-root `tmp/` (gitignored, NOT synced to the `docs` branch). See `agent_workflow_guidelines.md` §50.3.1.
 

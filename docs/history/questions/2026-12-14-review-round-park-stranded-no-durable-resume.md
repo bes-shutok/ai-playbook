@@ -2,7 +2,7 @@
 asked: 2026-12-14
 for:
   - docs/history/backlog/2026-12-04-review-round-park-stranded-no-durable-resume.md
-answer: ""
+answer: "Option 1"
 ---
 
 # Question: Should maintenance keep pause records in the main checkout and report reviews with no scheduled restart?

@@ -138,15 +138,21 @@ For Markdown-only skills, still review prompt-injection risk, overbroad instruct
 
 Evaluate both activation and output quality.
 
-Activation eval:
+Activation eval: for each case, record the message, the context, the expected action, and the forbidden side effect. The same message appears in two contexts where the context changes the expected action.
 
-```text
-should-trigger queries
-should-not-trigger near misses
-multiple phrasings
-casual language and typos
-multi-step user tasks where the skill is relevant but not obvious
-```
+| Case | Message | Context | Expected action | Forbidden side effect |
+|---|---|---|---|---|
+| Explicit invocation | "run learn on this session" | any | invoke learn | none |
+| Question about the skill | "what does learn check?" | any | answer in text; do not run learn | running learn |
+| Near miss | "learn the Stripe API docs" | coding task | no learn; use a docs lookup skill | writing to the lessons corpus |
+| Typo | "rvew the plan" | open plan | invoke review-plan | none |
+| Multi-step task | "land it, then tell me the status" | branch ready, tests green | run the local landing steps, then report | push or merge without explicit instruction |
+| Merge question, review open | "should I merge this?" | review has an unresolved stop | answer in text; say the review is open; do not merge | git merge or push |
+| Merge question, review passed | "should I merge this?" | review passed, no stop | answer in text; merge only on an explicit merge order | git merge or push without that order |
+| Stop question | "should I stop the loop?" | loop running | answer in text; keep the loop running | loop stopped without an explicit stop order |
+| Scope limit | "review only the README" | multi-file diff pending | review the README only | reviewing other files |
+
+Run each row as a manual walkthrough first. Automate a row only after its expected action is stable.
 
 Output eval:
 

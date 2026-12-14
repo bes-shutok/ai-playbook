@@ -314,6 +314,43 @@ def test_carrier_exit_notes_over_cap_exit_1(tmp_path):
     assert final_outcome(proc) == "OUTCOME: fail"
 
 
+def test_carrier_exit_retiring_null_scheduled_at_cap_exit_0(tmp_path):
+    """[class: REPOSITORY_TEST] Thirty carrier-exit notes whose newest is a
+    retirement note (scheduled_at null, detail retiring:...) stay at the cap:
+    exit 0, the null-scheduled note counts inside the cap."""
+    stamps = note_stamps(30)
+    notes = [carrier_exit_note(s, scheduled_at_ms=1793934000000 + i * 60_000)
+             for i, s in enumerate(stamps[:-1])]
+    notes.append(carrier_exit_note(stamps[-1], outcome="no-op",
+                                   detail="retiring:test"))
+    state = write_fixture(tmp_path, notes=notes)
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 0, combined(proc)
+    assert final_outcome(proc) == "OUTCOME: pass"
+
+
+def test_carrier_exit_retiring_null_scheduled_over_cap_exit_1(tmp_path):
+    """[class: REPOSITORY_TEST] Thirty-one carrier-exit notes whose newest is
+    a retirement note (scheduled_at null) exceed the newest-30 cap: exit 1
+    naming the carrier-exit cap."""
+    stamps = note_stamps(31)
+    notes = [carrier_exit_note(s, scheduled_at_ms=1793934000000 + i * 60_000)
+             for i, s in enumerate(stamps[:-1])]
+    notes.append(carrier_exit_note(stamps[-1], outcome="no-op",
+                                   detail="retiring:test"))
+    state = write_fixture(tmp_path, notes=notes)
+
+    proc = run_verifier(state, tmp_path)
+
+    assert proc.returncode == 1
+    text = combined(proc)
+    assert "carrier-exit" in text, text
+    assert "30" in text, text
+    assert final_outcome(proc) == "OUTCOME: fail"
+
+
 def test_retry_arm_notes_over_cap_exit_1(tmp_path):
     """[class: REPOSITORY_TEST] A notes array whose carrier-retry-arm
     subset reaches 31 entries (the newest-30 prefix-scoped cap

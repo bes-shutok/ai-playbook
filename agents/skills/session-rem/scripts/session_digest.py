@@ -48,16 +48,21 @@ All three store adapters and the monthly distill pass are installed.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import tomllib
+import uuid
 from collections import deque
-from dataclasses import dataclass, field
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Sequence
@@ -86,6 +91,8 @@ DEFAULT_OUT_ROOT = Path(".ai-playbook") / "metrics"  # anchored at the repositor
 OUT_ROOT_FACTS_KEY = "metrics_dir"
 FACTS_RELATIVE = Path(".ai-playbook") / "facts.md"
 DIGEST_DIR_NAME = "session-rem"
+DIGEST_LOCK_NAME = "digest.lock"
+PROFILES_DIR_NAME = "profiles"
 
 # The adapter callable per store: (path, start, end) -> (records,
 # child_runs, skipped, oversize, not_readable). All three adapters
@@ -248,11 +255,16 @@ class SessionRecord:
     # history (the records' uuids and the tool_result tool call ids); internal
     # to the reader pass, never serialized, printed, or persisted.
     record_identity: set = field(default_factory=set)
+    # Claude session IDs absorbed by a continuation merge; internal only.
+    source_session_ids: set = field(default_factory=set)
+    sources: list[str] = field(default_factory=list)
 
     def to_json_dict(self) -> dict:
         data = {key: getattr(self, key) for key in RECORD_KEYS}
         if self.earlier_endings:
             data["earlier_endings"] = self.earlier_endings
+        if self.sources:
+            data["sources"] = self.sources
         return data
 
 
@@ -281,6 +293,7 @@ class StoreOutcome:
     unreadable: bool = False
     no_adapter: bool = False
     degraded: list = field(default_factory=list)
+    window_start: datetime | None = None
 
     def line(self) -> str:
         if self.no_adapter:
@@ -358,13 +371,48 @@ def read_store(agent: str, path: Path, reader, start: datetime, end: datetime,
         agent=agent,
         path=path,
         records=list(records),
-        listed=len(records),
+        listed=sum(record.parent_id is None for record in records),
         child_runs=int(child_runs),
         skipped=int(skipped),
         oversize=int(oversize),
         not_readable=int(not_readable),
         degraded=list(notes) if notes else [],
     )
+
+
+def _scan_files(root: Path, pattern: str) -> list[Path]:
+    """List matching files recursively, preserving whole-store scan failures."""
+    root = Path(root)
+    if not root.is_dir():
+        raise _StoreUnreadable(f"not a directory: {root}")
+    found = []
+    try:
+        pending = [root]
+        while pending:
+            directory = pending.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    matches = Path(entry.name).match(pattern)
+                    try:
+                        is_directory = entry.is_dir(follow_symlinks=False)
+                        is_file = entry.is_file(follow_symlinks=False)
+                    except OSError:
+                        if matches:
+                            # The name is listable but its metadata is not;
+                            # let the adapter count this one entry unreadable.
+                            found.append(Path(entry.path))
+                            continue
+                        raise _StoreUnreadable(f"cannot inspect entries in {directory}") from None
+                    if matches and (is_file or entry.is_symlink() or is_directory):
+                        # Keep suspicious matching entries for the adapter's
+                        # per-session unreadable accounting (including dangling
+                        # links and directories where a transcript file belongs).
+                        found.append(Path(entry.path))
+                    if is_directory:
+                        pending.append(Path(entry.path))
+    except OSError:
+        raise _StoreUnreadable(f"cannot scan {root}") from None
+    return sorted(found)
 
 
 # ---------------------------------------------------------------------------
@@ -442,7 +490,7 @@ def _classify_tool_row(tool, cancelled_by_user, error_type, error_code, error_me
 
 
 def _zcode_record(conn, sid, directory, created, updated, last_outcome, oversize_box, tool_rows=()):
-    """One top-level session's common record from its transcript rows.
+    """One session's common record from its transcript rows.
 
     Streams the session's transcript: the message rows iterate one row at
     a time over a database cursor, and each message's parts arrive through
@@ -563,7 +611,7 @@ def read_zcode(path: Path, start: datetime, end: datetime, notes: list | None = 
     The store is one SQLite database opened read-only. A session is listed
     when its [time_created, time_updated] span meets the window; a child
     run (a parent_id, or the subagent_child task type) is counted and its
-    transcript is never read. Every transcript read names a session
+    transcript is read for its short card. Every transcript read names a session
     identifier, so no session outside the selection has a row read. The
     per-session reads stream: message rows iterate over a cursor and each
     message's parts arrive through one bounded per-message SELECT, and the
@@ -608,8 +656,11 @@ def read_zcode(path: Path, start: datetime, end: datetime, notes: list | None = 
             # a file that is not a database announces itself at the first read
             raise _StoreUnreadable(f"cannot open {path}") from None
         for sid, parent_id, task_type, directory, created, updated, last_outcome in sessions:
-            if parent_id is not None or task_type == "subagent_child":
+            is_child = parent_id is not None or task_type == "subagent_child"
+            if is_child:
                 child_runs += 1
+            if task_type == "subagent_child" and parent_id is None:
+                skipped += 1
                 continue
             oversize_box = [0]
             try:
@@ -630,6 +681,8 @@ def read_zcode(path: Path, start: datetime, end: datetime, notes: list | None = 
                     conn, sid, directory, created, updated, last_outcome, oversize_box,
                     tool_rows,
                 )
+                if is_child and parent_id is not None:
+                    record.parent_id = str(parent_id)
             except sqlite3.OperationalError:
                 # the store would not serve this session's reads: one
                 # not-readable session, its oversize parts still count
@@ -839,12 +892,7 @@ def read_codex(path: Path, start: datetime, end: datetime, notes: list | None = 
     skipped = 0
     oversize = 0
     not_readable = 0
-    if not Path(path).is_dir():
-        raise _StoreUnreadable(f"not a directory: {path}")
-    try:
-        rollouts = sorted(Path(path).rglob(CODEX_ROLLOUT_GLOB))
-    except OSError:
-        raise _StoreUnreadable(f"cannot scan {path}") from None
+    rollouts = _scan_files(Path(path), CODEX_ROLLOUT_GLOB)
     for rollout in rollouts:
         oversize_box = [0]
         try:
@@ -874,7 +922,6 @@ def read_codex(path: Path, start: datetime, end: datetime, notes: list | None = 
         oversize += oversize_box[0]
         if record.parent_id is not None:
             child_runs += 1
-            continue
         records.append(record)
     records.sort(key=lambda record: (record.start, record.session_id))
     return records, child_runs, skipped, oversize, not_readable
@@ -1055,8 +1102,8 @@ def _claude_session_record(path, start, end, oversize_box):
     head, tail, _ = chain.cap()
     record = SessionRecord(
         agent="claude-code",
-        session_id=session_id,
-        parent_id=None,
+        session_id=path.stem if sidechain else session_id,
+        parent_id=session_id if sidechain else None,
         project_dir=project_dir,
         start=format_utc(first_moment),
         end=format_utc(last_moment),
@@ -1068,6 +1115,7 @@ def _claude_session_record(path, start, end, oversize_box):
         head_text=head,
         tail_text=tail,
         record_identity=identity,
+        source_session_ids={session_id},
     )
     return record, in_window, sidechain
 
@@ -1123,6 +1171,7 @@ def _merge_claude_group(group):
         head_text=first.head_text,
         tail_text=latest.tail_text,
         earlier_endings=[text for _, text in earlier],
+        source_session_ids={sid for record in records for sid in (record.source_session_ids or {record.session_id})},
     )
 
 
@@ -1188,16 +1237,12 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
     _StoreUnreadable.
     """
     pairs: list = []
+    child_records: list = []
     child_runs = 0
     skipped = 0
     oversize = 0
     not_readable = 0
-    if not Path(path).is_dir():
-        raise _StoreUnreadable(f"not a directory: {path}")
-    try:
-        transcripts = sorted(Path(path).rglob(CLAUDE_TRANSCRIPT_GLOB))
-    except OSError:
-        raise _StoreUnreadable(f"cannot scan {path}") from None
+    transcripts = _scan_files(Path(path), CLAUDE_TRANSCRIPT_GLOB)
     for transcript in transcripts:
         oversize_box = [0]
         try:
@@ -1225,9 +1270,10 @@ def read_claude_code(path: Path, start: datetime, end: datetime) -> tuple[list, 
         oversize += oversize_box[0]
         if sidechain:
             child_runs += 1
+            child_records.append(record)
             continue
         pairs.append((record, transcript))
-    records = _merge_claude_sessions(pairs)
+    records = _merge_claude_sessions(pairs) + child_records
     records.sort(key=lambda record: (record.start, record.session_id))
     return records, child_runs, skipped, oversize, not_readable
 
@@ -1306,13 +1352,27 @@ def resolve_store_paths(args, facts: dict) -> dict:
 def resolve_out_root(args, facts: dict, repo_root=None) -> Path:
     """--out-root, then the metrics_dir facts key, then the default root.
 
-    A relative root is anchored at the repository root when that is known,
-    else at the working directory.
+    A relative root is anchored at the primary checkout when known, else at
+    the working directory. Absolute roots are returned unchanged.
     """
     root = resolve_location(getattr(args, "out_root", None), facts.get(OUT_ROOT_FACTS_KEY), DEFAULT_OUT_ROOT)
-    if not root.is_absolute():
-        anchor = Path(repo_root) if repo_root is not None else Path.cwd()
-        root = anchor / root
+    if root.is_absolute():
+        return root
+    anchor = Path.cwd()
+    if repo_root is not None:
+        try:
+            listing = subprocess.run(
+                ["git", "worktree", "list", "--porcelain"],
+                cwd=str(repo_root), capture_output=True, check=False,
+            )
+            if listing.returncode == 0:
+                first = next((line[9:] for line in listing.stdout.decode("utf-8", errors="replace").splitlines()
+                              if line.startswith("worktree ")), None)
+                if first:
+                    anchor = Path(first)
+        except OSError:
+            pass
+    root = anchor / root
     return root
 
 
@@ -1334,17 +1394,25 @@ def ensure_output_root_allowed(
 
     The check runs before the first write and raises DigestError naming the
     path when the tree's rules would track what the run writes. The probe
-    names the file the run will actually write (the window-stem day
-    folder's digest.md for digest, or monthly/<today>/candidates.md for distill), so path- or
-    date-specific ignore rules judge the real path. Outside any repository
-    the write proceeds.
+    names the file the run will actually write (the window-stem day folder's
+    digest.md, the session-rem watermark, or monthly/<today>/candidates.md
+    for distill), so path- or date-specific ignore rules judge the real path.
+    Outside any repository the write proceeds.
     """
     target = Path(out_root).expanduser().resolve()
     if probe_parts is None:
         probe = target / DIGEST_DIR_NAME / window_stem(window_end) / "digest.md"
     else:
         probe = target.joinpath(DIGEST_DIR_NAME, *probe_parts)
-    existing = target
+    try:
+        probe = probe.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise DigestError(f"cannot resolve output path {probe}: {exc}") from None
+    try:
+        probe.relative_to(target)
+    except ValueError:
+        raise DigestError(f"refusing output path outside the output root: {probe}") from None
+    existing = probe
     while not existing.is_dir() and existing != existing.parent:
         existing = existing.parent
     try:
@@ -1378,6 +1446,42 @@ def ensure_output_root_allowed(
     raise DigestError(f"git check-ignore failed for {target}: {reason}")
 
 
+@contextmanager
+def _digest_output_lock(out_root: Path, check_time: datetime):
+    """Serialize session-rem operations that read or write shared output.
+
+    The stable lock file lives beside the watermark. Its path is checked
+    before the parent directory or lock file is created. A successful flock
+    stays held until the caller finishes. Contention and acquisition errors
+    fail before stores or digest state are touched.
+    """
+    root = Path(out_root).expanduser().resolve()
+    ensure_output_root_allowed(root, check_time, probe_parts=(DIGEST_LOCK_NAME,))
+    lock_path = root / DIGEST_DIR_NAME / DIGEST_LOCK_NAME
+    if lock_path.is_symlink():
+        raise DigestError(f"digest lock path must not be a symlink: {lock_path}")
+    lock_file = None
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        lock_file = lock_path.open("a+", encoding="utf-8")
+    except OSError as exc:
+        raise DigestError(f"digest lock unavailable at {lock_path}: {exc}") from exc
+    try:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise DigestError(f"digest lock is held by another writer: {lock_path}") from exc
+        except OSError as exc:
+            raise DigestError(f"digest lock unavailable at {lock_path}: {exc}") from exc
+        yield
+    finally:
+        if lock_file is not None:
+            try:
+                lock_file.close()
+            except OSError as exc:
+                print(f"warning: could not close digest lock {lock_path}: {exc}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------------------
 # rendering
 
@@ -1403,7 +1507,17 @@ def _section(lines: list, title: str, items) -> None:
 
 def render_card(record: SessionRecord) -> list:
     lines = [f"### {record.agent} {record.session_id}", ""]
+    if record.sources:
+        lines.extend([f"- sources: {', '.join(record.sources)}", ""])
     lines.append(f"- project: {record.project_dir or '(none)'}")
+    if record.parent_id is not None:
+        lines.append(f"- parent: {record.parent_id}")
+        lines.append(f"- span: {record.start} .. {record.end}")
+        lines.append(f"- outcome: {record.last_outcome or '(none)'}")
+        _section(lines, "first ask", record.asks[:1])
+        _section(lines, "tool failures", record.tool_failures)
+        lines.append("")
+        return lines
     lines.append(f"- span: {record.start} .. {record.end}")
     lines.append(f"- turns: {record.turn_count}")
     lines.append(f"- outcome: {record.last_outcome or '(none)'}")
@@ -1424,17 +1538,29 @@ def render_card(record: SessionRecord) -> list:
     return lines
 
 
-def render_digest_md(day_date: str, start_text: str, end_text: str, outcomes) -> str:
+def render_digest_md(day_date: str, start_text: str, end_text: str, outcomes, held=None, gaps=(), *, records=None) -> str:
     """The reading surface: coverage lines first, then roster and cards."""
-    roster = sorted_records(outcomes)
+    all_records = sorted_records(outcomes) if records is None else records
+    roster = [record for record in all_records if record.parent_id is None]
+    children_by_parent: dict[tuple[str, str], list[SessionRecord]] = {}
+    for child in all_records:
+        if child.parent_id is not None:
+            children_by_parent.setdefault((child.agent, child.parent_id), []).append(child)
     lines = ["# Session digest", ""]
     lines.append(f"- day: {day_date}")
     lines.append(f"- window: {start_text} .. {end_text}")
+    if held:
+        lines.append(f"- held: {held}")
+    for gap in gaps:
+        lines.append(f"- gap: {gap}")
     lines.append("")
     lines.append("## Coverage")
     lines.append("")
+    for gap in gaps:
+        lines.append(f"gap: {gap}")
     for outcome in outcomes:
-        lines.append(outcome.line())
+        prefix = f"{outcome.path} | " if records is not None else ""
+        lines.append(prefix + outcome.line())
     lines.append("")
     lines.append(f"## Sessions ({len(roster)} listed)")
     lines.append("")
@@ -1452,6 +1578,13 @@ def render_digest_md(day_date: str, start_text: str, end_text: str, outcomes) ->
             lines.append(f"- {tool}: {cls} x{count} (sessions: {', '.join(sessions)})")
     for record in roster:
         lines.extend(render_card(record))
+        parent_ids = record.source_session_ids or {record.session_id}
+        for parent_id in sorted(parent_ids):
+            for child in children_by_parent.pop((record.agent, parent_id), []):
+                lines.extend(render_card(child))
+    for orphan_children in children_by_parent.values():
+        for child in orphan_children:
+            lines.extend(render_card(child))
     return "\n".join(lines) + "\n"
 
 
@@ -1479,21 +1612,26 @@ def friction_signals(roster):
     ]
 
 
-def render_records_jsonl(outcomes) -> str:
+def render_records_jsonl(outcomes, *, records=None) -> str:
     """One common session record per line, in roster order."""
     lines = [
         json.dumps(record.to_json_dict(), ensure_ascii=False)
-        for record in sorted_records(outcomes)
+        for record in (sorted_records(outcomes) if records is None else records)
     ]
     if not lines:
         return ""
     return "\n".join(lines) + "\n"
 
 
-def render_coverage_json(outcomes) -> str:
+def render_coverage_json(outcomes, start=None, end=None) -> str:
     """The coverage lines as data, one entry per store."""
+    entries = [outcome.as_coverage() for outcome in outcomes]
+    if start is not None and end is not None:
+        for outcome, entry in zip(outcomes, entries):
+            entry["window_start"] = format_utc(outcome.window_start or start)
+            entry["window_end"] = format_utc(end)
     return json.dumps(
-        [outcome.as_coverage() for outcome in outcomes],
+        entries,
         indent=2,
         ensure_ascii=False,
     ) + "\n"
@@ -1503,7 +1641,7 @@ def render_coverage_json(outcomes) -> str:
 # the day folder
 
 
-def _replace_files(folder: Path, payloads: dict) -> None:
+def _replace_files(folder: Path, payloads: dict, *, private=False) -> None:
     """Write the named payloads into folder by replace, never in place.
 
     Each payload is written to a hidden temp sibling and swapped in with
@@ -1520,14 +1658,16 @@ def _replace_files(folder: Path, payloads: dict) -> None:
     prevs: list[tuple[Path, Path]] = []
     fresh: list[Path] = []  # finals that had no previous file before this run
     try:
-        folder.mkdir(parents=True, exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700 if private else 0o777)
+        if private and existed:
+            folder.chmod(0o700)
         for name, payload in payloads.items():
             temp = folder / f".{name}.tmp"
             with open(temp, "w", encoding="utf-8") as handle:
+                temps.append((temp, folder / name))
                 handle.write(payload)
                 handle.flush()
                 os.fsync(handle.fileno())
-            temps.append((temp, folder / name))
         for temp, final in temps:
             prev = folder / f".{final.name}.prev"
             if final.exists():
@@ -1587,6 +1727,8 @@ def run_digest(
     outcomes: Sequence[StoreOutcome],
     start_text: str | None = None,
     end_text: str | None = None,
+    held: str | None = None,
+    gaps: Sequence[str] = (),
 ) -> Path:
     """Render and write the day folder for the window; return its path.
 
@@ -1601,11 +1743,93 @@ def run_digest(
     day_date = end.astimezone(timezone.utc).date().isoformat()
     stem = window_stem(end)
     payloads = {
-        "digest.md": render_digest_md(day_date, start_text, end_text, outcomes),
+        "digest.md": render_digest_md(day_date, start_text, end_text, outcomes, held=held, gaps=gaps),
         "records.jsonl": render_records_jsonl(outcomes),
-        "coverage.json": render_coverage_json(outcomes),
+        "coverage.json": render_coverage_json(outcomes, start, end),
     }
-    return write_day_folder(Path(out_root), stem, payloads)
+    folder = write_day_folder(Path(out_root), stem, payloads)
+    marker = folder / "consolidated"
+    if marker.exists():
+        try:
+            marker.unlink()
+        except OSError as exc:
+            raise DigestError(f"cannot remove consolidated marker from {folder}: {exc}") from None
+    return folder
+
+
+def _profile_records(outcomes: Sequence[StoreOutcome]) -> list[SessionRecord]:
+    """Choose the latest copy and retain all source paths and parent aliases."""
+    chosen: dict[tuple[str, str], SessionRecord] = {}
+    paths: dict[tuple[str, str], set[str]] = {}
+    parents = {}
+    aliases: dict[tuple[str, str], set[str]] = {}
+    for outcome in outcomes:
+        for record in outcome.records:
+            key = (record.agent, record.session_id)
+            paths.setdefault(key, set()).add(str(outcome.path))
+            aliases.setdefault(key, set()).update(record.source_session_ids or {record.session_id})
+            if record.parent_id is not None:
+                parents.setdefault(key, record.parent_id)
+            previous = chosen.get(key)
+            if previous is None or record.end > previous.end:
+                chosen[key] = record
+    records = [
+        replace(record, sources=sorted(paths[key]), source_session_ids=aliases[key],
+                parent_id=record.parent_id or parents.get(key))
+        for key, record in chosen.items()
+    ]
+    return sorted(records, key=lambda record: (record.start, record.agent, record.session_id))
+
+
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish_profiles(
+    out_root: Path, start: datetime, end: datetime,
+    outcomes: Sequence[StoreOutcome], held: str | None, gaps: Sequence[str],
+    *, manual: bool = False,
+) -> Path:
+    """Publish a complete private directory while the caller holds the lock."""
+    publication_id = f"{window_stem(end)}-{uuid.uuid4().hex}"
+    namespace = "manual" if manual else PROFILES_DIR_NAME
+    root = Path(out_root) / DIGEST_DIR_NAME / namespace
+    folder = root / publication_id
+    temporary = root / f".{publication_id}.pending"
+    names = ("digest.md", "records.jsonl", "coverage.json")
+    for name in (*names, "summary.md", "consolidated"):
+        ensure_output_root_allowed(out_root, end, (namespace, folder.name, name))
+    for name in names:
+        ensure_output_root_allowed(out_root, end, (namespace, temporary.name, name))
+    records = _profile_records(outcomes)
+    payloads = {
+        "digest.md": render_digest_md(
+            end.date().isoformat(), format_utc(start), format_utc(end),
+            outcomes, held=held, gaps=gaps, records=records,
+        ),
+        "records.jsonl": render_records_jsonl(outcomes, records=records),
+        "coverage.json": render_coverage_json(outcomes, start, end),
+    }
+    root.mkdir(parents=True, exist_ok=True)
+    temporary.mkdir(mode=0o700)
+    try:
+        for name, payload in payloads.items():
+            with (temporary / name).open("x", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+        _sync_directory(temporary)
+        temporary.rename(folder)
+        _sync_directory(root)
+        _sync_directory(root.parent)
+    except BaseException:
+        shutil.rmtree(temporary, ignore_errors=True)
+        raise
+    return folder
 
 
 # ---------------------------------------------------------------------------
@@ -1688,6 +1912,85 @@ def _day_folder_sort_key(name: str) -> tuple[date, str] | None:
         return None
     match = _DAY_FOLDER_RE.match(name)
     return (folder_date, match.group(2) or "")
+
+
+def _saved_window(entry: Path) -> tuple[datetime | None, datetime | None]:
+    """Read a saved folder's bounds; legacy folders expose only their end key."""
+    try:
+        payload = json.loads((entry / "coverage.json").read_text(encoding="utf-8"))
+        if isinstance(payload, list) and payload:
+            start_text, end_text = payload[0].get("window_start"), payload[0].get("window_end")
+            start = _parse_iso_utc(start_text) if isinstance(start_text, str) else None
+            end = _parse_iso_utc(end_text) if isinstance(end_text, str) else None
+            if start is not None and end is not None:
+                return start, end
+    except (OSError, ValueError, AttributeError, TypeError):
+        pass
+    folder_date = _parse_day_folder_date(entry.name)
+    if folder_date is None:
+        return None, None
+    key = _day_folder_sort_key(entry.name)
+    if key and key[1]:
+        end = datetime.strptime(entry.name, "%Y-%m-%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    else:
+        end = datetime.combine(folder_date, datetime.min.time(), tzinfo=timezone.utc)
+    return None, end
+
+
+def _windows_overlap(left, right) -> bool:
+    if left[0] is None or left[1] is None or right[0] is None or right[1] is None:
+        return True
+    return left[0] < right[1] and right[0] < left[1]
+
+
+def _best_non_overlapping_folders(folders: list[Path]) -> list[Path]:
+    """Keep the largest non-overlapping set; prefer later ends on ties.
+
+    Legacy folders have no start bound and therefore conflict with every
+    timestamped folder. They compete as single-folder sets against the maximum
+    set of bounded windows; later folder ends break equal-cardinality ties.
+    """
+    bounded = []
+    unbounded = []
+    for folder in folders:
+        bounds = _saved_window(folder)
+        (bounded if bounds[0] is not None and bounds[1] is not None else unbounded).append(
+            (folder, bounds)
+        )
+
+    ordered = sorted(bounded, key=lambda item: (
+        item[1][1], item[1][0], _day_folder_sort_key(item[0].name)
+    ))
+    # Dynamic programming over intervals sorted by end. The score first
+    # maximizes the number of retained folders, then prefers later ends and
+    # folder keys when two schedules retain the same number.
+    best: list[tuple[Path, ...]] = [()]
+    for index, (folder, bounds) in enumerate(ordered):
+        compatible = 0
+        for prior_index in range(index - 1, -1, -1):
+            if not _windows_overlap(bounds, ordered[prior_index][1]):
+                compatible = prior_index + 1
+                break
+        include = best[compatible] + (folder,)
+        exclude = best[index]
+
+        def score(selection):
+            ranked = sorted((
+                _saved_window(item)[1], _day_folder_sort_key(item.name)
+            ) for item in selection)
+            return len(selection), tuple(ranked)
+
+        best.append(max((include, exclude), key=score))
+    bounded_best = list(best[-1])
+
+    def score(selection):
+        ranked = sorted((
+            _saved_window(item)[1], _day_folder_sort_key(item.name)
+        ) for item in selection)
+        return len(selection), tuple(ranked)
+
+    candidates = [bounded_best, *([item[0]] for item in unbounded)]
+    return max(candidates, key=score)
 
 
 def normalize_text(text: str) -> str:
@@ -1777,6 +2080,8 @@ def _read_day_records(day_entry: Path) -> list[dict]:
                 records.append({
                     "agent": agent,
                     "session_id": session_id,
+                    "parent_id": item.get("parent_id"),
+                    "start": item.get("start"),
                     "asks": asks,
                     "commands": commands,
                 })
@@ -1785,7 +2090,9 @@ def _read_day_records(day_entry: Path) -> list[dict]:
     return records
 
 
-def _collect_distill_candidates(day_records: list[tuple[str, list[dict]]]) -> list[DistillCandidate]:
+def _collect_distill_candidates(
+    day_records: list[tuple[str, list[dict]]], *, distinct_hits: bool = False,
+) -> list[DistillCandidate]:
     """Compute the three mechanical candidate classes and apply the evidence bar."""
     buckets: dict[tuple[str, str], list[_Occurrence]] = {}
 
@@ -1803,15 +2110,24 @@ def _collect_distill_candidates(day_records: list[tuple[str, list[dict]]]) -> li
 
     for day, records in day_records:
         for record in records:
+            if record.get("parent_id") is not None:
+                continue
+            record_day = day
+            start_text = record.get("start")
+            if isinstance(start_text, str) and len(start_text) >= 10:
+                try:
+                    record_day = date.fromisoformat(start_text[:10]).isoformat()
+                except ValueError:
+                    pass
             agent = record["agent"]
             session_id = record["session_id"]
             for ask in record["asks"]:
                 norm_ask = normalize_text(ask)
                 if len(norm_ask) >= SAME_ASK_MIN_CHARS:
-                    record_hit("same-ask", norm_ask, day, agent, session_id, ask)
+                    record_hit("same-ask", norm_ask, record_day, agent, session_id, ask)
                 corr = correction_key(ask)
                 if corr is not None:
-                    record_hit("correction", corr, day, agent, session_id, ask)
+                    record_hit("correction", corr, record_day, agent, session_id, ask)
 
             raw_commands = record["commands"]
             if len(raw_commands) >= COMMAND_SEQUENCE_LENGTH:
@@ -1821,10 +2137,15 @@ def _collect_distill_candidates(day_records: list[tuple[str, list[dict]]]) -> li
                     if all(window_norm):
                         pattern = " ; ".join(window_norm)
                         quote = " ; ".join(raw_commands[idx : idx + COMMAND_SEQUENCE_LENGTH])
-                        record_hit("command-sequence", pattern, day, agent, session_id, quote)
+                        record_hit("command-sequence", pattern, record_day, agent, session_id, quote)
 
     candidates: list[DistillCandidate] = []
     for (candidate_class, pattern), hits in buckets.items():
+        if distinct_hits:
+            unique_hits: dict[tuple[str, str], _Occurrence] = {}
+            for hit in sorted(hits, key=lambda hit: hit.day):
+                unique_hits.setdefault((hit.agent, hit.session_id), hit)
+            hits = list(unique_hits.values())
         distinct_sessions = len({(hit.agent, hit.session_id) for hit in hits})
         distinct_days = len({hit.day for hit in hits})
         if distinct_sessions < EVIDENCE_MIN_SESSIONS or distinct_days < EVIDENCE_MIN_DAYS:
@@ -1884,7 +2205,10 @@ def render_candidates_md(
     if unreadable_days:
         notes.append(f"unreadable day folders skipped: {', '.join(unreadable_days)}")
     if superseded_days:
-        notes.append(f"superseded by a later folder for the same date: {', '.join(superseded_days)}")
+        notes.append(
+            "overlapping day folders omitted from the largest non-overlapping set: "
+            f"{', '.join(superseded_days)}"
+        )
     if notes:
         covered_line += f" ({'; '.join(notes)})"
     lines = [
@@ -1916,30 +2240,35 @@ def render_candidates_md(
     return "\n".join(lines) + "\n"
 
 
-def write_monthly_report(out_root: Path, report_date: str, payload: str) -> Path:
+def write_monthly_report(out_root: Path, report_date: str, payload: str, *, private=False) -> Path:
     """Write <out_root>/session-rem/monthly/<report_date>/candidates.md by replace.
 
     _replace_files owns the rollback contract, so a failed run leaves no
     partial monthly folder and a failed rerun restores the previous report.
     """
     monthly_dir = Path(out_root) / DIGEST_DIR_NAME / MONTHLY_DIR_NAME / report_date
-    _replace_files(monthly_dir, {"candidates.md": payload})
+    _replace_files(monthly_dir, {"candidates.md": payload}, private=private)
     return monthly_dir / "candidates.md"
 
 
 def run_distill(out_root: Path, today: date | None = None) -> Path:
-    """Read saved daily records from the last 30 days and write candidates.md.
+    """Read saved daily records and write a candidates report under the output lock.
 
     Reads only day folders dated within [today - 29 days, today] (30 calendar
-    days) under <out_root>/session-rem/, never raw session stores. Non-dated
-    sibling folders (monthly and friction-audit) and any non-date entries are
-    ignored. Only the latest folder per calendar date is read (a legacy
-    date-only folder loses to a same-date timestamped one); earlier folders are
-    named on the days covered line as superseded. A date whose latest folder is
-    unreadable is skipped and named as unreadable, with no fallback to an older
-    same-date folder. Returns the path to the written candidates.md file.
+    days), never raw stores. Include all profile publications for the UTC day
+    before each exclusive end instant. For legacy reports select non-overlapping
+    windows, preferring later window ends and folder keys when set sizes tie.
+    Legacy folders without a start bound conflict with every folder and compete
+    as single-folder sets. Returns the path to the written candidates.md file.
     """
     report_date = today if today is not None else _utc_today()
+    check_time = datetime(report_date.year, report_date.month, report_date.day, tzinfo=timezone.utc)
+    with _digest_output_lock(out_root, check_time):
+        return _run_distill_locked(out_root, report_date)
+
+
+def _run_distill_locked(out_root: Path, report_date: date) -> Path:
+    """Scan day folders and write the monthly report while holding the lock."""
     window_start = report_date - timedelta(days=DISTILL_WINDOW_DAYS - 1)
     root = Path(out_root) / DIGEST_DIR_NAME
     day_records: list[tuple[str, list[dict]]] = []
@@ -1955,43 +2284,397 @@ def run_distill(out_root: Path, today: date | None = None) -> Path:
             by_date.setdefault(folder_date, []).append(entry)
         for folder_date in sorted(by_date):
             ordered = sorted(by_date[folder_date], key=lambda entry: _day_folder_sort_key(entry.name))
-            latest = ordered[-1]
-            superseded_days.extend(entry.name for entry in ordered[:-1])
-            try:
-                records = _read_day_records(latest)
-            except _DayFolderError:
-                unreadable_days.append(latest.name)
-                continue
-            day_records.append((latest.name, records))
+            selected = _best_non_overlapping_folders(ordered)
+            for candidate in ordered:
+                if candidate in selected:
+                    continue
+                winners = [item for item in selected if _windows_overlap(
+                    _saved_window(candidate), _saved_window(item)
+                )]
+                if winners:
+                    superseded_days.append(candidate.name)
+            for folder in sorted(selected, key=lambda item: _day_folder_sort_key(item.name)):
+                try:
+                    records = _read_day_records(folder)
+                except _DayFolderError:
+                    unreadable_days.append(folder.name)
+                    continue
+                day_records.append((folder.name, records))
         unreadable_days.sort()
         superseded_days.sort()
 
-    candidates = _collect_distill_candidates(day_records)
+    profile_root = root / PROFILES_DIR_NAME
+    profile_days = set()
+    legacy_count = len(day_records)
+    profiles_found = False
+    if profile_root.is_dir():
+        for folder in sorted(profile_root.iterdir()):
+            stem, _, suffix = folder.name.rpartition("-")
+            if not re.fullmatch(r"[a-f0-9]{32}", suffix):
+                continue
+            folder_date = _parse_day_folder_date(stem)
+            if folder_date and stem.endswith("T000000Z"):
+                folder_date -= timedelta(days=1)
+            if folder_date is None or not (window_start <= folder_date <= report_date):
+                continue
+            profiles_found = True
+            try:
+                records = _read_day_records(folder)
+            except _DayFolderError:
+                unreadable_days.append(str(folder.relative_to(root)))
+                continue
+            profile_days.add(folder_date)
+            day_records.append((folder_date.isoformat(), records))
+    if profiles_found:
+        check_time = datetime(report_date.year, report_date.month, report_date.day, tzinfo=timezone.utc)
+        for name in ("candidates.md", "proposals.md"):
+            ensure_output_root_allowed(out_root, check_time, (MONTHLY_DIR_NAME, report_date.isoformat(), name))
+
+    candidates = _collect_distill_candidates(day_records, distinct_hits=profiles_found)
+    covered_record_days = set(profile_days)
+    for folder_name, records in day_records[:legacy_count]:
+        fallback_day = _parse_day_folder_date(folder_name)
+        if not records and fallback_day:
+            covered_record_days.add(fallback_day)
+        for record in records:
+            start_text = record.get("start")
+            try:
+                record_day = date.fromisoformat(start_text[:10]) if isinstance(start_text, str) else None
+            except ValueError:
+                record_day = None
+            day = record_day or fallback_day
+            if day and window_start <= day <= report_date:
+                covered_record_days.add(day)
     payload = render_candidates_md(
         report_date=report_date,
         window_start=window_start,
-        days_covered=len(day_records),
+        days_covered=len(covered_record_days),
         unreadable_days=unreadable_days,
         candidates=candidates,
         superseded_days=superseded_days,
     )
-    return write_monthly_report(Path(out_root), report_date.isoformat(), payload)
+    return write_monthly_report(Path(out_root), report_date.isoformat(), payload, private=profiles_found)
 
 
 # ---------------------------------------------------------------------------
 # commands
 
+WATERMARK_NAME = "watermark.json"
+WATERMARK_HOLD_LIMIT = 2
+MAX_WINDOWS_PER_RUN = 3
+MAX_WINDOW = timedelta(hours=24)
+CATCH_UP_LIMIT = timedelta(days=14)
+
+
+def _utc_now() -> datetime:
+    """Return the default-run clock at the day-folder stem's precision."""
+    return _second_precision(datetime.now(timezone.utc))
+
+
+def _second_precision(moment: datetime) -> datetime:
+    """Drop fractional seconds so default boundaries match their folder keys."""
+    return moment.replace(microsecond=0)
+
+
+def _read_watermark(path: Path, now: datetime):
+    try:
+        raw = path.read_text(encoding="utf-8")
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or "covered_until" not in payload:
+            raise ValueError("missing covered_until")
+        covered = payload["covered_until"]
+        if not isinstance(covered, str):
+            raise ValueError("covered_until must be a timestamp string")
+        covered_until = parse_timestamp(covered)
+        held_runs = payload.get("held_runs", 0)
+        if type(held_runs) is not int or not 0 <= held_runs <= WATERMARK_HOLD_LIMIT:
+            raise ValueError("held_runs must be a whole number from 0 to 2")
+        if covered_until > now:
+            raise ValueError("covered_until is later than now")
+        return covered_until, held_runs
+    except Exception as exc:
+        raise DigestError(f"invalid watermark {path}: {exc}") from None
+
+
+def _write_watermark(path: Path, covered_until: datetime, held_runs: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps({"covered_until": format_utc(covered_until), "held_runs": held_runs}, indent=2) + "\n"
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False) as handle:
+            temp = Path(handle.name)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except OSError as exc:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+        raise DigestError(f"cannot write watermark {path}: {exc}") from None
+
+
+def _window_hours(facts) -> float:
+    value = facts.get("session_rem_window_hours", 24)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        return 24
+    return float(value)
+
+
+def _windows(start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    windows = []
+    cursor = start
+    while cursor < end and len(windows) < MAX_WINDOWS_PER_RUN:
+        window_end = min(cursor + MAX_WINDOW, end)
+        windows.append((cursor, window_end))
+        cursor = window_end
+    if windows and cursor < end and end - cursor < timedelta(hours=1):
+        windows[-1] = (windows[-1][0], end)
+    elif len(windows) > 1 and windows[-1][1] - windows[-1][0] < timedelta(hours=1):
+        windows[-2] = (windows[-2][0], windows[-1][1])
+        windows.pop()
+    return windows
+
+
+def _failure_names(outcomes) -> list[str]:
+    return [outcome.line() for outcome in outcomes if outcome.unreadable]
+
+
+def _read_window(store_paths, start, end):
+    outcomes = []
+    for agent in AGENT_ORDER:
+        notes: list | None = [] if agent in ("zcode", "codex") else None
+        outcomes.append(read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end, notes))
+    return outcomes
+
+
+def _run_since_last_run(args, facts, out_root, now):
+    watermark = out_root / DIGEST_DIR_NAME / WATERMARK_NAME
+    if watermark.exists():
+        start, held_runs = _read_watermark(watermark, now)
+    else:
+        start = now - timedelta(hours=_window_hours(facts))
+        held_runs = 0
+    gap_prefix = None
+    if now - start > CATCH_UP_LIMIT:
+        bounded = now - CATCH_UP_LIMIT
+        gap_prefix = f"{format_utc(start)} .. {format_utc(bounded)} not read (catch-up limit 14 days)"
+        start = bounded
+        held_runs = 0
+    windows = _windows(start, now)
+    if not windows:
+        return
+    # Refuse before any write if the watermark or a day path is tracked.
+    ensure_output_root_allowed(out_root, now, probe_parts=(WATERMARK_NAME,))
+    for _window_start, window_end in windows:
+        ensure_output_root_allowed(out_root, window_end)
+    store_paths = resolve_store_paths(args, facts)
+    current_held = held_runs
+    for index, (window_start, window_end) in enumerate(windows):
+        outcomes = _read_window(store_paths, window_start, window_end)
+        failures = _failure_names(outcomes)
+        gaps = [gap_prefix] if gap_prefix and index == 0 else []
+        held = None
+        advance = window_end
+        next_held = 0
+        if failures:
+            failure_text = "; ".join(failures)
+            if current_held < WATERMARK_HOLD_LIMIT:
+                held = f"{format_utc(window_start)} .. {format_utc(window_end)}; {failure_text}"
+                advance = window_start
+                next_held = current_held + 1
+            else:
+                gap = f"{format_utc(window_start)} .. {format_utc(window_end)} not read after hold limit; {failure_text}"
+                gaps.append(gap)
+                # Put the named gap in coverage as well as the header.
+        try:
+            folder = run_digest(out_root, window_start, window_end, outcomes, held=held, gaps=gaps)
+        except Exception as exc:
+            raise DigestError(f"failed writing window {format_utc(window_start)} .. {format_utc(window_end)}: {exc}") from None
+        _write_watermark(watermark, advance, next_held)
+        print(f"wrote: {folder}")
+        if held:
+            return
+        current_held = 0
+
+
+PROFILE_PROGRESS_NAME = "profile-progress.json"
+PROFILE_BACKFILL = timedelta(days=30)
+PROFILE_STORES = {"codex": (".codex", "sessions"), "claude-code": (".claude", "projects")}
+
+
+def _is_home_profile_store(path: Path, home: Path, base: str, child: str) -> bool:
+    return (
+        path.name == child
+        and path.parent.parent == home
+        and (path.parent.name == base or path.parent.name.startswith(f"{base}-"))
+    )
+
+
+def _implicit_profile_path(path: Path, home: Path, base: str, child: str) -> Path | None:
+    try:
+        resolved = path.resolve()
+    except (OSError, RuntimeError):
+        return None
+    return resolved if _is_home_profile_store(resolved, home, base, child) else None
+
+
+def _profile_sources(args, facts, previous=()):
+    home = Path.home().resolve()
+    sources = []
+    for agent, primary in resolve_store_paths(args, facts).items():
+        spec = STORE_SPECS[agent]
+        if agent not in PROFILE_STORES or getattr(args, spec["flag"], None):
+            sources.append((agent, primary.resolve()))
+            continue
+        base, child = PROFILE_STORES[agent]
+        configured = facts.get(spec["facts_key"])
+        paths = {Path(str(configured)).expanduser().resolve()} if configured else set()
+        standard = _implicit_profile_path(Path(spec["default"]), home, base, child)
+        if standard is not None:
+            paths.add(standard)
+        for profile in sorted(home.glob(f"{base}-*")):
+            path = _implicit_profile_path(profile / child, home, base, child)
+            if path is None:
+                continue
+            try:
+                exists = path.exists()
+            except NotADirectoryError:
+                exists = False
+            except PermissionError:
+                exists = True  # Let the adapter report unreadable coverage.
+            if exists:
+                paths.add(path)
+        for old_agent, old_path in previous:
+            if old_agent == agent and _implicit_profile_path(old_path, home, base, child) == old_path:
+                paths.add(old_path)
+        sources.extend((agent, path) for path in sorted(paths))
+    return sources
+
+
+def _load_profile_progress(path: Path, now: datetime) -> dict:
+    try:
+        if path.is_symlink():
+            raise ValueError("progress file must not be a symlink")
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or not isinstance(payload.get("sources"), list):
+            raise ValueError("missing sources list")
+        progress = {}
+        for entry in payload["sources"]:
+            agent = entry["agent"]
+            source = Path(entry["path"])
+            covered_until = parse_timestamp(entry["covered_until"])
+            held_runs = entry["held_runs"]
+            key = (agent, source)
+            if agent not in AGENT_ORDER or not source.is_absolute() or ".." in source.parts:
+                raise ValueError("invalid source")
+            if key in progress or covered_until > now:
+                raise ValueError("duplicate source or future covered_until")
+            if type(held_runs) is not int or not 0 <= held_runs <= WATERMARK_HOLD_LIMIT:
+                raise ValueError("held_runs must be a whole number from 0 to 2")
+            progress[key] = (covered_until, held_runs)
+        return progress
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, UsageError) as exc:
+        raise DigestError(f"invalid profile progress {path}: {exc}") from None
+
+
+def _save_profile_progress(path: Path, progress: dict) -> None:
+    payload = {
+        "sources": [
+            {"agent": agent, "path": str(source), "covered_until": format_utc(covered), "held_runs": holds}
+            for (agent, source), (covered, holds) in sorted(progress.items())
+        ]
+    }
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as handle:
+            temp = Path(handle.name)
+            json.dump(payload, handle, indent=2)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+    except OSError as exc:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+        raise DigestError(f"cannot write profile progress {path}: {exc}") from None
+
+
+def _read_profile_source(source, start, end):
+    agent, path = source
+    notes = [] if agent in ("zcode", "codex") else None
+    try:
+        outcome = read_store(agent, path, ADAPTERS.get(agent), start, end, notes)
+    except PermissionError:
+        outcome = StoreOutcome(agent=agent, path=path, unreadable=True)
+    outcome.window_start = start
+    return outcome
+
+
+def _run_profile_catch_up(args, facts, out_root, now):
+    progress_path = out_root / DIGEST_DIR_NAME / PROFILE_PROGRESS_NAME
+    ensure_output_root_allowed(out_root, now, probe_parts=(PROFILE_PROGRESS_NAME,))
+    progress = _load_profile_progress(progress_path, now)
+    limit = now - PROFILE_BACKFILL
+    sources = _profile_sources(args, facts, progress)
+    due = {source: max(progress.get(source, (limit, 0))[0], limit) for source in sources}
+    for _ in range(PROFILE_BACKFILL.days + 1):
+        start = min(due.values(), default=now)
+        if start >= now:
+            break
+        midnight = start.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+        end = min(midnight, now)
+        outcomes = []
+        held = []
+        gaps = []
+        for source in sources:
+            cursor = due.get(source, now)
+            if cursor >= end:
+                continue
+            previous, holds = progress.get(source, (limit, 0))
+            outcome = _read_profile_source(source, cursor, end)
+            outcomes.append(outcome)
+            span = f"{format_utc(cursor)} .. {format_utc(end)}"
+            source_name = f"{source[0]} at {source[1]}"
+            if previous < limit:
+                gaps.append(f"{format_utc(previous)} .. {format_utc(limit)} not read for {source_name} (catch-up limit 30 days)")
+            if outcome.missing:
+                progress.setdefault(source, (previous, holds))
+                del due[source]
+                continue
+            if outcome.unreadable or outcome.no_adapter:
+                if holds < WATERMARK_HOLD_LIMIT:
+                    held.append(f"{span} for {outcome.line()}")
+                    progress[source] = (previous, holds + 1)
+                else:
+                    gaps.append(f"{span} not read after hold limit for {outcome.line()}")
+                    progress[source] = (end, 0)
+                del due[source]
+            else:
+                progress[source] = (end, 0)
+                due[source] = end
+        folder = publish_profiles(out_root, start, end, outcomes, "\n".join(held) or None, gaps)
+        _save_profile_progress(progress_path, progress)
+        print(f"wrote: {folder}")
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="session_digest",
-        description="Digest a pinned window of sessions across every agent's store.",
+        description="Digest saved sessions into day folders.",
     )
     commands = parser.add_subparsers(dest="command", required=True, metavar="command")
 
-    digest = commands.add_parser("digest", help="write one day folder for the window")
-    digest.add_argument("--start", required=True, help="window start, ISO 8601 (a missing zone reads as UTC)")
-    digest.add_argument("--end", required=True, help="window end, ISO 8601 (a missing zone reads as UTC)")
+    digest = commands.add_parser("digest", help="write digest day folders")
+    digest.add_argument("--start", help="window start, ISO 8601 (a missing zone reads as UTC)")
+    digest.add_argument("--end", help="window end, ISO 8601 (a missing zone reads as UTC)")
+    digest.add_argument("--since-last-run", action="store_true", help="read from the saved watermark through now")
+    digest.add_argument("--profiles", action="store_true", help="include local agent profiles and use per-source progress")
     digest.add_argument("--facts", help="facts document path (default: the repository facts document)")
     digest.add_argument("--out-root", help="output root (default: the metrics_dir facts key, then .ai-playbook/metrics)")
     digest.add_argument("--zcode-db", help="ZCode store (default: the session_store_path facts key, then the built-in default)")
@@ -2023,6 +2706,27 @@ def main(argv=None) -> int:
         except Exception as exc:  # the exit contract: any unexpected failure exits 1
             print(f"error: {exc}", file=sys.stderr)
             return 1
+    if args.since_last_run and (args.start is not None or args.end is not None):
+        parser.error("--since-last-run cannot be combined with --start or --end")
+    if args.since_last_run:
+        try:
+            repo_root = find_repo_root(Path.cwd())
+            facts = load_facts(resolve_facts_path(args.facts, repo_root))
+            out_root = resolve_out_root(args, facts, repo_root)
+            now = _utc_now()
+            if not args.profiles:
+                ensure_output_root_allowed(out_root, now, probe_parts=(WATERMARK_NAME,))
+            with _digest_output_lock(out_root, now):
+                if args.profiles:
+                    _run_profile_catch_up(args, facts, out_root, now)
+                else:
+                    _run_since_last_run(args, facts, out_root, now)
+            return 0
+        except Exception as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+    if args.start is None or args.end is None:
+        parser.error("digest requires both --start and --end unless --since-last-run is used")
     try:
         start = parse_timestamp(args.start)
         end = parse_timestamp(args.end)
@@ -2036,18 +2740,25 @@ def main(argv=None) -> int:
         repo_root = find_repo_root(Path.cwd())
         facts = load_facts(resolve_facts_path(args.facts, repo_root))
         out_root = resolve_out_root(args, facts, repo_root)
-        ensure_output_root_allowed(out_root, end)
-        store_paths = resolve_store_paths(args, facts)
-        outcomes = []
-        for agent in AGENT_ORDER:
-            # The zcode adapter's tool_usage degradation note and the codex
-            # adapter's unrecognized-shape skip note flow to the coverage line;
-            # the claude-code adapter takes no notes channel.
-            notes: list | None = [] if agent in ("zcode", "codex") else None
-            outcomes.append(
-                read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end, notes)
-            )
-        run_digest(out_root, start, end, outcomes, start_text=args.start, end_text=args.end)
+        if not args.profiles:
+            ensure_output_root_allowed(out_root, end)
+        with _digest_output_lock(out_root, end):
+            if args.profiles:
+                outcomes = [_read_profile_source(source, start, end) for source in _profile_sources(args, facts)]
+                folder = publish_profiles(out_root, start, end, outcomes, None, (), manual=True)
+                print(f"wrote: {folder}")
+                return 0
+            store_paths = resolve_store_paths(args, facts)
+            outcomes = []
+            for agent in AGENT_ORDER:
+                # The zcode adapter's tool_usage degradation note and the codex
+                # adapter's unrecognized-shape skip note flow to the coverage line;
+                # the claude-code adapter takes no notes channel.
+                notes: list | None = [] if agent in ("zcode", "codex") else None
+                outcomes.append(
+                    read_store(agent, store_paths[agent], ADAPTERS.get(agent), start, end, notes)
+                )
+            run_digest(out_root, start, end, outcomes, start_text=args.start, end_text=args.end)
         return 0
     except Exception as exc:  # the exit contract: any unexpected failure exits 1
         print(f"error: {exc}", file=sys.stderr)

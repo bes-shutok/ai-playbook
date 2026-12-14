@@ -470,18 +470,23 @@ class WindowTests(CodexFixtureCase):
 
 
 class ExclusionTests(CodexFixtureCase):
-    """Only top-level sessions are listed; child runs are counted."""
+    """Child runs retain short-card source records."""
 
-    def test_top_level_listed_child_runs_counted_never_listed(self):
+    def test_top_level_and_child_records_are_returned(self):
         RolloutBuilder("sess-top").user_message(iso(INSIDE), "top fixture ask").write(self, "top")
         RolloutBuilder("sess-child", parent_thread_id="sess-top",
                        ).user_message(iso(INSIDE), "child fixture ask").write(self, "child")
+        RolloutBuilder("sess-child-two", parent_thread_id="sess-top",
+                       ).user_message(iso(INSIDE), "second child fixture ask").write(self, "child-two")
         records, child_runs, skipped, oversize, not_readable = self.read()
-        self.assertEqual([record.session_id for record in records], ["sess-top"])
-        self.assertEqual(child_runs, 1)
+        by_id = {record.session_id: record for record in records}
+        self.assertEqual(set(by_id), {"sess-top", "sess-child", "sess-child-two"})
+        self.assertEqual(by_id["sess-child"].parent_id, "sess-top")
+        self.assertEqual(by_id["sess-child-two"].parent_id, "sess-top")
+        self.assertEqual(child_runs, 2)
         self.assertEqual(skipped, 0)
         outcome = sd.read_store("codex", self.sessions, sd.read_codex, WINDOW_START, WINDOW_END)
-        self.assertEqual(outcome.line(), "codex: 1 sessions listed, 1 child runs counted")
+        self.assertEqual(outcome.line(), "codex: 1 sessions listed, 2 child runs counted")
 
     def test_child_runs_counted_only_when_their_session_is_in_window(self):
         RolloutBuilder("sess-live-top").user_message(iso(INSIDE), "live top fixture ask").write(self, "live-top")

@@ -511,14 +511,17 @@ class ExclusionTests(ClaudeFixtureCase):
     def test_sidechain_transcript_and_subagents_file_counted_never_listed(self):
         TranscriptBuilder("cc-top").user_ask(iso(INSIDE), "top fixture ask").write(self, "cc-top")
         # A project-folder transcript whose records carry isSidechain true.
-        TranscriptBuilder("cc-side", sidechain=True).user_ask(iso(INSIDE), "sidechain fixture ask"
-                                                              ).write(self, "cc-side")
+        side = TranscriptBuilder("cc-top", sidechain=True).user_ask(iso(INSIDE), "sidechain fixture ask")
+        side.write(self, "cc-side")
         # A subagents subfolder file whose records carry isSidechain false:
         # the folder alone marks the child run.
-        TranscriptBuilder("cc-sub").user_ask(iso(INSIDE), "subagent fixture ask"
+        TranscriptBuilder("cc-top").user_ask(iso(INSIDE), "subagent fixture ask"
                                              ).write(self, "cc-sub", subagents=True)
         records, child_runs, skipped, oversize, not_readable = self.read()
-        self.assertEqual([record.session_id for record in records], ["cc-top"])
+        by_id = {record.session_id: record for record in records}
+        self.assertEqual(set(by_id), {"cc-side", "cc-sub", "cc-top"})
+        self.assertEqual(by_id["cc-side"].parent_id, "cc-top")
+        self.assertEqual(by_id["cc-sub"].parent_id, "cc-top")
         self.assertEqual(child_runs, 2)
         self.assertEqual(skipped, 0)
         outcome = sd.read_store("claude-code", self.store, sd.read_claude_code,
@@ -535,6 +538,23 @@ class ExclusionTests(ClaudeFixtureCase):
         records, child_runs, _, _, _ = self.read()
         self.assertEqual([record.session_id for record in records], ["cc-live-top"])
         self.assertEqual(child_runs, 0)
+
+    def test_child_oversize_record_is_skipped_without_losing_short_card(self):
+        child = TranscriptBuilder("cc-parent", sidechain=True)
+        oversized = {
+            "type": "user", "sessionId": "cc-parent", "timestamp": iso(INSIDE),
+            "cwd": PROJECT_DIR, "isSidechain": True,
+            "message": {"role": "user", "content": "x" * (sd.RECORD_CEILING_BYTES + 100)},
+        }
+        child.raw_line(json.dumps(oversized, separators=(",", ":")))
+        child.user_ask(iso(INSIDE + timedelta(seconds=1)), "kept child ask")
+        child.assistant_text(iso(INSIDE + timedelta(seconds=2)), "kept child ending")
+        child.write(self, "cc-child")
+        records, child_runs, skipped, oversize, _ = self.read()
+        record = next(item for item in records if item.session_id == "cc-child")
+        self.assertEqual((child_runs, skipped, oversize), (1, 0, 1))
+        self.assertEqual(record.parent_id, "cc-parent")
+        self.assertEqual(record.asks, ["kept child ask"])
 
 
 class ExtractionTests(ClaudeFixtureCase):
@@ -1085,7 +1105,7 @@ class AdapterRegistryTests(ClaudeFixtureCase):
 
     def test_digest_uses_the_claude_code_adapter_and_not_the_others(self):
         TranscriptBuilder("cc-top").user_ask(iso(INSIDE), "top fixture ask").write(self, "cc-top")
-        TranscriptBuilder("cc-child", sidechain=True).user_ask(iso(INSIDE), "child fixture ask"
+        TranscriptBuilder("cc-top", sidechain=True).user_ask(iso(INSIDE), "child fixture ask"
                                                                ).write(self, "cc-child")
         self.assertIs(sd.ADAPTERS["claude-code"], sd.read_claude_code)
         rc, _, _ = run_main(self.digest_argv())
@@ -1099,6 +1119,7 @@ class AdapterRegistryTests(ClaudeFixtureCase):
             ],
         )
         self.assertIn("cc-top", self.digest_text())
+        self.assertIn("cc-child", self.digest_text())
 
 
 class ThreeStoreAssemblyTests(ClaudeFixtureCase):
@@ -1340,6 +1361,20 @@ class MergeTests(ClaudeFixtureCase):
         saved = json.loads((day / "records.jsonl").read_text(encoding="utf-8").splitlines()[0])
         self.assertNotIn("record_identity", saved)
         self.assertNotIn("uuid-1", json.dumps(saved))
+
+    def test_child_names_later_merged_parent_id_and_renders_under_it(self):
+        self.linked_pair()
+        TranscriptBuilder("cc-continued", sidechain=True).user_ask(
+            iso(INSIDE), "continued worker ask").write(self, "child-of-continued")
+        records, _, _, _, _ = self.read()
+        parent = next(item for item in records if item.parent_id is None)
+        child = next(item for item in records if item.parent_id is not None)
+        self.assertEqual(parent.source_session_ids, {"cc-orig", "cc-copy"})
+        self.assertEqual(child.parent_id, "cc-continued")
+        rc, _, _ = run_main(self.digest_argv())
+        self.assertEqual(rc, 0)
+        text = self.digest_text()
+        self.assertLess(text.index("### claude-code cc-orig"), text.index("### claude-code child-of-continued"))
 
     def test_identity_link_is_transitive_across_three_files(self):
         first = TranscriptBuilder("cc-link-a")

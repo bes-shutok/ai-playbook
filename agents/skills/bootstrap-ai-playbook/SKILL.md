@@ -28,10 +28,35 @@ All invocation artifacts live under the target repo's `.ai-playbook/` only. Do n
 - **On-disk discovery first**: Prefer the shallowest existing directory matching hints. Never seed path values from plan text, doc-hierarchy literals, or skill defaults without verifying the path exists on disk.
 - **Re-read-before-write**: Re-read `.ai-playbook/facts.md` immediately before persisting; merge TOML keys without clobbering prose below the opening fence.
 
+## Portable policy
+
+Opt in by explicitly committing a reviewed root `ai-playbook.toml` separately from bootstrap. This is project input.
+Never export local facts wholesale. The runtime remains ignored even in private projects.
+On session entry compare policy **before** the cache no-op. Use the installed skill's [reader](scripts/read_policy.py)
+from the target root (`python3 -I -B <installed-skill>/scripts/read_policy.py`, Python 3.11+). It prints validated JSON only.
+Absent file means legacy behavior. Invalid, dirty, unsupported or untrusted input grants no choices. Report it and use the local workflow.
+Only use policy from a trusted project revision. A branch under review cannot grant new permissions, change visibility or override operator decisions.
+
+The flat TOML accepts the existing profile strings except worktree_root. Visibility requires pet.
+Optional `priority_order` and `deferred_classes` are paired string arrays with project_type.
+Use a permutation of the type's recommended priorities and recognized deferral names. Keep custom values local.
+Optional plans_dir, plans_completed_dir, backlog_dir, backlog_completed_dir, proposals_dir and rfcs_dir are relative directories below docs/ outside docs/tmp/.
+Only tmp_dir can name docs/tmp/. End each directory with a slash. Keep reviews, metrics, local paths and extension data out.
+
+Treat trusted choices as previously confirmed. Fill only missing settings after the hard gates. Compare priority lists in order against the prose block.
+For any disagreement, including a complete cache, offer local or shared values individually before changing facts.
+Keep local values pending resolution. Do not mix types and visibility. Resolve type first and discard incompatible dependent proposals.
+On a fresh clone explicit directory choices authorize only those directories, including absent empty ones, after path validation.
+Verify the temporary directory ignore rule before creating it. Apply ordinary discovery to omitted paths.
+If no docs tree exists, use a confirmed history layout (plans and backlog under docs/history/) as the layout answer.
+Otherwise ask before creating a tree. Recheck paths and policy before writing. Preserve existing local-only keys and unrelated prose.
+Use the normal atomic merge, including priority provenance from the committed policy. Never rewrite the tracked input during bootstrap.
+
 ## When to Use
 
 Invoke when **Terms triggers** fire (at most once per session, except **recovery rerun** below):
 
+- Trusted portable policy fills a gap or disagrees with cached settings
 - `.ai-playbook/facts.md` missing
 - Opening TOML fence invalid or unparsable
 - Any required key missing or empty
@@ -39,7 +64,7 @@ Invoke when **Terms triggers** fire (at most once per session, except **recovery
 - Cached path keys point at directories that no longer exist on disk (stale)
 - A profile surface is missing (worktree placement, `project_type` with pet-only `artifact_visibility`, `base_branch`, or the priority profile); the missing-profile-surface trigger routes into the **Project profile setup** interview section rather than rerunning discovery
 
-When the file exists, TOML is valid, required keys are present, paths exist on disk, and gitignore passes; **no-op**; return cached values. One amendment: when a profile surface (worktree placement, `project_type` with pet-only `artifact_visibility`, `base_branch`, priority profile; see **Project profile setup**) is missing, route into that interview section instead of the no-op stop; the interview's own postures govern what persists.
+When policy agrees or is absent, the file exists, TOML is valid, required keys are present, paths exist on disk, and gitignore passes; **no-op**; return cached values. One amendment: when a profile surface (worktree placement, `project_type` with pet-only `artifact_visibility`, `base_branch`, priority profile; see **Project profile setup**) is missing, route into that interview section instead of the no-op stop; the interview's own postures govern what persists.
 
 **Recovery rerun (same session):** If bootstrap already ran this session but post-write validation fails (missing required key, directory absent, unparsable opening fence), or a consumer cannot resolve a required path key after reading `.ai-playbook/facts.md`, run bootstrap again once for recovery. Do not cap recovery reruns when validation still fails after the first write. Exception: a `{backlog_dir}` / `{backlog_completed_dir}` ask awaiting the user, a greenfield doc-layout ask awaiting the user, or a profile-interview ask and its `worktree_root` arm awaiting the user, is not a validation failure; re-ask once per session instead of rerunning bootstrap, so the persist-no-keys greenfield behavior and the interview's persist-nothing posture cannot compose with the missing-required-key trigger into an unbounded non-interactive rerun loop.
 
@@ -149,7 +174,7 @@ Optional keys (discover when present; omit when not found):
 - `backlog_dir` / `backlog_completed_dir`: discover `docs/history/backlog/` and `docs/history/backlog/completed/` (Layer 3 backlog per `doc-hierarchy`). When `docs/history/` exists but `backlog/` does not, create `docs/history/backlog/completed/` and persist both keys. The `completed/` directory exists for tooling compatibility and should stay empty of dated item files (completion folds disposition into `{plans_completed_dir}` then deletes the backlog file; see `plans` **Plan Lifecycle**). When `docs/history/` is absent, ask the user (or return the ask to the orchestrator in a non-interactive run) for the backlog home and persist the confirmed path; do not invent one (`docs/maintenance/` is Layer 2 living ops and `docs/tmp/` is ephemeral; neither is a backlog home).
 - `metrics_dir`: the durable gitignored analysis home for the execute-plan telemetry archive (preserved add-only by the docs-branch skill). When a Layer 3 history root exists and `metrics/` does not, create `.ai-playbook/metrics/` beside the runtime dir, persist `metrics_dir`, and add no `.gitignore` line (`/.ai-playbook/` is wholesale-ignored). When even the history root is absent, the key follows the greenfield seeding rule; when that ask is declined, persist no invented path (consumers resolve the documented fallback).
 - For company-scoped repos, when user or ownership facts provide `team_references_project` and the directory exists, persist that optional key in the repo facts. Do not invent the path or copy a concrete team alias into this portable skill.
-- For company-scoped repos - the repository root resolving under the user facts' `company_projects_root` key - the resolution feeds the **Project profile setup** type ask as the interview-recommended `company` suggestion; this rule never persists `project_type` silently (the interview's type ask is the key's only writer). When the root does not resolve, the type ask carries no suggested value, and only the operator's confirmation persists the key.
+- For company-scoped repos - the repository root resolving under the user facts' `company_projects_root` key - the resolution feeds the **Project profile setup** type ask as the interview-recommended `company` suggestion; this rule never persists `project_type` silently (trusted policy can supply a prior confirmation). When the root does not resolve, the type ask carries no suggested value, and only the operator's confirmation persists the key.
 - **Greenfield (no `docs/` tree at all):** when the repo has no `docs/` tree at all, ask explicitly whether the doc-hierarchy schema is the target layout before any doc-key discovery. When confirmed, skip discovery for the doc keys and seed the canonical map directly: `plans_dir = "docs/history/plans/"`, `plans_completed_dir = "docs/history/plans/completed/"`, `reviews_dir = ".ai-playbook/reviews/"`, `backlog_dir = "docs/history/backlog/"`, `backlog_completed_dir = "docs/history/backlog/completed/"`, `tmp_dir = "docs/tmp/"`, `metrics_dir = ".ai-playbook/metrics/"`; create every seeded directory before persisting (satisfying the on-disk rule in Core Concepts), and add `docs/tmp/` to `.gitignore` when no existing rule ignores it, committing the ignore rule so it survives fresh clones; the audit subdirs need no `.gitignore` lines because `/.ai-playbook/` is wholesale-ignored. Bootstrap and `doc-hierarchy-migrate` then compose in either order, because a later migration finds the layout already canonical and no-ops on the doc keys. When the ask goes unanswered in a non-interactive run, record the open ask (per **Recovery rerun**) and persist no invented doc keys. When the ask is explicitly declined, do not seed doc keys and do not run the default hint discovery: fall through to the no-home policy in the final Discovery rule below (which composes with the residual legacy fallback for any caller-directed legacy layout); a declined ask persists no doc keys of its own and counts as the ask for this session's once-per-session re-ask budget.
 - **Residual legacy fallback:** when top-level `docs/plans/` and `docs/reviews/` keys get persisted anyway (a caller-directed legacy layout or an older runtime default), warn that this is a conflict with the doc-hierarchy-migrate step2 gate, which fails while plans and reviews sit at the `docs/` root, and that the keys must be re-pointed to the canonical history map after any later migration.
 - If no home exists, follow `project_guidelines_rel` if documented; else ask the user before creating new top-level `docs/` trees. On a repo with no `docs/` tree at all and no answered greenfield ask, this defers to the greenfield ask above; an unanswered ask persists no path keys (see the greenfield rule); a declined ask lands here, so follow `project_guidelines_rel` if documented, else ask before creating new top-level `docs/` trees.
@@ -161,6 +186,20 @@ ls -la docs/ 2>/dev/null
 find docs -type d \( -name plans -o -name reviews -o -name tmp -o -name completed -o -name backlog \) 2>/dev/null | head -20
 git check-ignore -v .ai-playbook/ .ai-playbook/facts.md 2>/dev/null || true
 ```
+
+## Setup questions
+
+Use [Present one choice](../answer/SKILL.md#present-one-choice) for each unresolved decision, including ignore, layout and backlog.
+Offer one choice at a time, then summarize for confirmation. A summary cannot replace the individual questions.
+Skip already answered choices. For optional placement roots explain the fallback. For visibility explain the disclosure cost of public artifacts and the sharing limits of private ones.
+
+Unattended runs return unresolved keys to the caller without choosing answers. Before the ignore gate passes, use only that return channel.
+After both hard gates pass, keep pending key names only in ignored `.ai-playbook/setup-pending.txt`, one key per line.
+Use `layout`, `backlog_dir` or the missing profile key (`priority_profile` for the whole block).
+Recompute from current facts and policy on the next run. Merge still-open names by atomic replacement, drop resolved or explicitly declined entries and remove an empty file.
+A pending name never changes retry limits or authorizes a write to facts. Declines follow their existing retry rules.
+Formal plan questions follow [the hierarchy](../doc-hierarchy/SKILL.md) and [Question standard](../root-cause/question-standard.md).
+Do not create a question tree, enable readiness or require a plan to finish ordinary setup.
 
 ## Project profile setup
 
@@ -184,7 +223,7 @@ A bootstrap run sets up the project profile surfaces `.ai-playbook/facts.md` is 
 - **Base-branch ask:** suggest the branch named by `origin/HEAD` for confirmation or change; when that ref is unavailable, ask for the branch directly. Persist the confirmed branch into `base_branch`; never derive or default it from the project type or any project root.
 - **Priority profile ask:** present the default profile (defers `formal-hardening` for unspecified and `company` projects, or `[formal-hardening, security-hardening]` for confirmed `project_type = "pet"` per guidelines section 68), and persist the block on confirm. When the confirmed `project_type` is `pet` or `company`, the proposed `priority_order` value is that type's recommended order from canonical guideline section 68, offered in the same batch-confirm pass; the recommendation changes only the proposed value, never an existing confirmed order without an explicit operator replacement, and a declined or unanswered ask leaves an existing priority profile unchanged, or persists no block when none exists (guidelines section 68's Default profile stays effective).
 
-**Batch-confirm pass:** after the individual asks, render every surface's effective value, confirmed or deliberately absent, overridable in one pass. A correction here replaces the value before persist.
+**Batch-confirm pass:** only after the individual asks, render every surface's effective value, confirmed or deliberately absent, overridable in one pass. A correction here replaces the value before persist.
 
 **Decline and non-interactive postures:** the interview persists nothing for a declined surface, consuming only its own ask-family entry; per-surface declines leave those surfaces missing, so the trigger keeps firing for them and the interview re-offers on a later bootstrap trigger in a later session (a deliberate bounded posture; a persistent decline latch stays out of scope). An unanswered ask in a non-interactive run records the open profile ask and persists nothing, mirroring the greenfield rule. A full confirmation resolves the trigger exactly as the greenfield ask's does.
 
@@ -237,6 +276,7 @@ Return each resolved path to the caller. Substitute `{plans_dir}`, `{reviews_dir
 
 | Consumer / Provider | Integration |
 |---------------------|-------------|
+| [answer](../answer/SKILL.md) | Present one choice supplies the setup interview format. |
 | `using-skills` | Step 0 reads `.ai-playbook/facts.md`; invokes this skill only when Terms triggers fire |
 | `doc-hierarchy`, `doc-hierarchy-migrate`, `doc-hierarchy-upkeep` | Migration-complete signal and Step 5b for legacy committed facts; on a repo with no `docs/` tree, the greenfield ask seeds the canonical history map when it is confirmed as the target layout |
 | `plans`, `execute-plan`, `doing-code-review`, `review-plan`, `learn`, `done`, `docs-branch` | Read TOML keys from `.ai-playbook/facts.md` |

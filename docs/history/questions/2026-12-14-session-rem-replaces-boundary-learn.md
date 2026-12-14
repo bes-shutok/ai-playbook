@@ -1,7 +1,6 @@
 ---
 asked: 2026-12-14
 for:
-  - docs/history/plans/2026-12-14-session-rem-since-last-run.md
   - docs/history/plans/2026-12-14-retire-boundary-learn.md
 answer: "Yes. Make the daily session pass collect everything missed since its last run, including worker sessions, with a catch-up limit of 14 days, and run it every day. Run both paths for a shadow week first. Then remove the learn steps from the workflow boundaries, from the done skill, and from the compaction rule. Keep learn as the filing skill and as a command I can run on demand."
 ---

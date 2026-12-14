@@ -46,7 +46,7 @@ def run_main(argv):
     return rc, out.getvalue(), err.getvalue()
 
 
-def make_saved_record(agent, session_id, *, asks=(), commands=(), start="2026-11-25T09:00:00+00:00"):
+def make_saved_record(agent, session_id, *, asks=(), commands=(), start=None):
     """One saved common session record dict as records.jsonl stores it."""
     return {
         "agent": agent,
@@ -70,10 +70,19 @@ def write_day_records(out_root: Path, day: date | str, records) -> Path:
     day_name = day.isoformat() if isinstance(day, date) else str(day)
     day_dir = Path(out_root) / "session-rem" / day_name
     day_dir.mkdir(parents=True, exist_ok=True)
+    for record in records:
+        if record.get("start") is None:
+            record["start"] = f"{day_name[:10]}T09:00:00+00:00"
     lines = [json.dumps(record, ensure_ascii=False) for record in records]
     payload = ("\n".join(lines) + "\n") if lines else ""
     (day_dir / "records.jsonl").write_text(payload, encoding="utf-8")
     return day_dir
+
+
+def write_window(day_dir: Path, start: str, end: str) -> None:
+    (day_dir / "coverage.json").write_text(json.dumps([
+        {"window_start": start, "window_end": end},
+    ]), encoding="utf-8")
 
 
 def days_covered_line(report_text: str) -> str:
@@ -434,26 +443,50 @@ class EvidenceBarBoundaryTests(TempDirCase):
         self.assertIn("- distinct sessions: 3", text)
 
 
+class ChildAndWindowTests(TempDirCase):
+    def test_repeated_child_prompts_are_excluded_but_top_level_control_remains(self):
+        child_ask = "Repeat this worker prompt across several different days"
+        top_ask = "Review the deployment checklist before tagging a release"
+        for offset in range(1, 4):
+            day = TODAY - timedelta(days=offset)
+            child = make_saved_record("codex", f"child-{offset}", asks=[child_ask])
+            child["parent_id"] = "parent"
+            write_day_records(self.out_root(), day, [
+                child,
+                make_saved_record("codex", f"top-{offset}", asks=[top_ask]),
+            ])
+        text = sd.run_distill(self.out_root(), today=TODAY).read_text(encoding="utf-8")
+        self.assertIn("review the deployment checklist before tagging a release", text.lower())
+        self.assertNotIn("repeat this worker prompt", text.lower())
+
+
 class LatestFolderPerDateTests(TempDirCase):
-    """Monthly distill reads only the latest day folder per calendar date."""
+    """Monthly distill resolves same-date folders by saved window bounds."""
 
     ASK = "Prepare the canary rollout checklist and verify metrics alerts"
 
     def distill_text(self):
         return sd.run_distill(self.out_root(), today=TODAY).read_text(encoding="utf-8")
 
-    def test_two_timestamped_folders_same_date_read_latest_only(self):
+    def test_non_overlapping_timestamped_folders_same_date_are_both_read(self):
         day = TODAY - timedelta(days=3)
         other = TODAY - timedelta(days=2)
         early = f"{day.isoformat()}T060000Z"
         late = f"{day.isoformat()}T180000Z"
         write_day_records(self.out_root(), late, [
-            make_saved_record("claude-code", "late-1", asks=[self.ASK]),
+            make_saved_record(
+                "claude-code", "late-1", asks=[self.ASK],
+                start=f"{day.isoformat()}T17:00:00+00:00",
+            ),
         ])
         write_day_records(self.out_root(), early, [
             make_saved_record("zcode", "early-1", asks=[self.ASK]),
             make_saved_record("codex", "early-2", asks=[self.ASK]),
         ])
+        write_window(self.out_root() / "session-rem" / early,
+                     f"{day.isoformat()}T00:00:00Z", f"{day.isoformat()}T12:00:00Z")
+        write_window(self.out_root() / "session-rem" / late,
+                     f"{day.isoformat()}T12:00:00Z", f"{day.isoformat()}T23:59:59Z")
         write_day_records(self.out_root(), other, [
             make_saved_record("zcode", "other-1", asks=[self.ASK]),
             make_saved_record("codex", "other-2", asks=[self.ASK]),
@@ -461,23 +494,152 @@ class LatestFolderPerDateTests(TempDirCase):
         text = self.distill_text()
         covered = days_covered_line(text)
         self.assertIn("2 of 30", covered)
-        self.assertIn(early, covered)
+        self.assertNotIn("superseded", covered)
         self.assertNotIn("unreadable", covered)
-        self.assertIn(f"superseded by a later folder for the same date: {early}", covered)
+        self.assertNotIn("superseded by a later folder", covered)
         self.assertNotIn(late, covered)
-        self.assertNotIn("early-1", text)
+        self.assertIn("early-1", text)
+        self.assertIn("- count: 5", text)
+
+    def test_overlapping_windows_keep_greater_end_then_folder_sort_tie(self):
+        day = TODAY - timedelta(days=3)
+        other = TODAY - timedelta(days=2)
+        early = f"{day.isoformat()}T060000Z"
+        late = f"{day.isoformat()}T180000Z"
+        write_day_records(self.out_root(), early, [
+            make_saved_record("zcode", "early-a", asks=[self.ASK]),
+            make_saved_record("codex", "early-b", asks=[self.ASK]),
+        ])
+        write_window(self.out_root() / "session-rem" / early,
+                     f"{day.isoformat()}T00:00:00Z", f"{day.isoformat()}T18:00:00Z")
+        write_day_records(self.out_root(), late, [
+            make_saved_record(
+                "claude-code", "late", asks=[self.ASK],
+                start=f"{day.isoformat()}T17:00:00+00:00",
+            ),
+        ])
+        write_window(self.out_root() / "session-rem" / late,
+                     f"{day.isoformat()}T16:00:00Z", f"{day.isoformat()}T18:00:00Z")
+        write_day_records(self.out_root(), other, [
+            make_saved_record("zcode", "other-a", asks=[self.ASK]),
+            make_saved_record("codex", "other-b", asks=[self.ASK]),
+        ])
+        text = self.distill_text()
         self.assertIn("- count: 3", text)
+        self.assertNotIn("early-a", text)
+        self.assertIn("late", text)
+        self.assertIn(
+            f"overlapping day folders omitted from the largest non-overlapping set: {early}", text
+        )
+
+    def test_overlap_chain_keeps_two_non_overlapping_outer_windows(self):
+        day = TODAY - timedelta(days=3)
+        other = TODAY - timedelta(days=2)
+        folders = (
+            ("outer-early", f"{day.isoformat()}T000000Z", "00:00:00", "06:00:00", "03"),
+            ("middle", f"{day.isoformat()}T050000Z", "05:00:00", "10:00:00", "07"),
+            ("outer-late", f"{day.isoformat()}T090000Z", "09:00:00", "12:00:00", "11"),
+        )
+        for session_id, folder_name, start, end, record_hour in folders:
+            folder = write_day_records(self.out_root(), folder_name, [
+                make_saved_record(
+                    "codex", session_id, asks=[self.ASK],
+                    start=f"{day.isoformat()}T{record_hour}:00:00+00:00",
+                ),
+            ])
+            write_window(
+                folder,
+                f"{day.isoformat()}T{start}Z",
+                f"{day.isoformat()}T{end}Z",
+            )
+        write_day_records(self.out_root(), other, [
+            make_saved_record("zcode", "other-a", asks=[self.ASK]),
+            make_saved_record("codex", "other-b", asks=[self.ASK]),
+        ])
+
+        text = self.distill_text()
+
+        self.assertIn("outer-early", text)
+        self.assertIn("outer-late", text)
+        self.assertNotIn("middle", text)
+        self.assertIn(
+            "overlapping day folders omitted from the largest non-overlapping set: "
+            f"{day.isoformat()}T050000Z",
+            days_covered_line(text),
+        )
+        self.assertIn("- count: 4", text)
+
+    def test_late_legacy_folder_does_not_defeat_larger_bounded_set(self):
+        day = TODAY - timedelta(days=3)
+        other = TODAY - timedelta(days=2)
+        early = f"{day.isoformat()}T060000Z"
+        late = f"{day.isoformat()}T120000Z"
+        legacy = f"{day.isoformat()}T230000Z"
+        for folder_name, start, end, session_id, record_hour in (
+            (early, "00:00:00", "06:00:00", "bounded-early", "03"),
+            (late, "06:00:00", "12:00:00", "bounded-late", "09"),
+        ):
+            folder = write_day_records(self.out_root(), folder_name, [
+                make_saved_record(
+                    "codex", session_id, asks=[self.ASK],
+                    start=f"{day.isoformat()}T{record_hour}:00:00+00:00",
+                ),
+            ])
+            write_window(
+                folder,
+                f"{day.isoformat()}T{start}Z",
+                f"{day.isoformat()}T{end}Z",
+            )
+        write_day_records(self.out_root(), legacy, [
+            make_saved_record(
+                "codex", "legacy-late", asks=[self.ASK],
+                start=f"{day.isoformat()}T22:00:00+00:00",
+            ),
+        ])
+        write_day_records(self.out_root(), other, [
+            make_saved_record("zcode", "other-a", asks=[self.ASK]),
+            make_saved_record("codex", "other-b", asks=[self.ASK]),
+        ])
+
+        text = self.distill_text()
+
+        self.assertIn("bounded-early", text)
+        self.assertIn("bounded-late", text)
+        self.assertNotIn("legacy-late", text)
+        self.assertIn(legacy, days_covered_line(text))
+        self.assertIn("- count: 4", text)
+
+    def test_days_covered_uses_record_start_date(self):
+        record_day = TODAY - timedelta(days=4)
+        for offset in (2, 3):
+            record = make_saved_record("zcode", f"different-record-day-{offset}", asks=[self.ASK],
+                                       start=f"{record_day.isoformat()}T09:00:00+00:00")
+            write_day_records(self.out_root(), TODAY - timedelta(days=offset), [record])
+        text = self.distill_text()
+        self.assertEqual(days_covered_line(text), "- days covered: 1 of 30")
 
     def test_timestamped_beats_legacy_same_date(self):
         day = TODAY - timedelta(days=3)
         other = TODAY - timedelta(days=2)
-        write_day_records(self.out_root(), day, [
-            make_saved_record("zcode", "legacy-1", asks=[self.ASK]),
-            make_saved_record("codex", "legacy-2", asks=[self.ASK]),
+        legacy = f"{day.isoformat()}T060000Z"
+        write_day_records(self.out_root(), legacy, [
+            make_saved_record(
+                "zcode", "legacy-1", asks=[self.ASK],
+                start=f"{day.isoformat()}T03:00:00+00:00",
+            ),
+            make_saved_record(
+                "codex", "legacy-2", asks=[self.ASK],
+                start=f"{day.isoformat()}T04:00:00+00:00",
+            ),
         ])
         write_day_records(self.out_root(), f"{day.isoformat()}T120000Z", [
-            make_saved_record("claude-code", "new-1", asks=[self.ASK]),
+            make_saved_record(
+                "claude-code", "new-1", asks=[self.ASK],
+                start=f"{day.isoformat()}T12:00:00+00:00",
+            ),
         ])
+        write_window(self.out_root() / "session-rem" / f"{day.isoformat()}T120000Z",
+                     f"{day.isoformat()}T10:00:00Z", f"{day.isoformat()}T18:00:00Z")
         write_day_records(self.out_root(), other, [
             make_saved_record("zcode", "other-1", asks=[self.ASK]),
             make_saved_record("codex", "other-2", asks=[self.ASK]),
@@ -485,7 +647,10 @@ class LatestFolderPerDateTests(TempDirCase):
         text = self.distill_text()
         covered = days_covered_line(text)
         self.assertIn("2 of 30", covered)
-        self.assertIn(f"superseded by a later folder for the same date: {day.isoformat()}", covered)
+        self.assertIn(
+            "overlapping day folders omitted from the largest non-overlapping set: "
+            f"{day.isoformat()}", covered,
+        )
         self.assertNotIn("unreadable", covered)
         self.assertNotIn("legacy-1", text)
         self.assertIn("- count: 3", text)
@@ -509,7 +674,10 @@ class LatestFolderPerDateTests(TempDirCase):
         covered = days_covered_line(text)
         self.assertIn("1 of 30", covered)
         self.assertIn(f"unreadable day folders skipped: {bad}", covered)
-        self.assertIn(f"superseded by a later folder for the same date: {old}", covered)
+        self.assertIn(
+            "overlapping day folders omitted from the largest non-overlapping set: "
+            f"{old}", covered,
+        )
         self.assertNotIn("old-1", text)
         self.assertEqual(candidates_body_lines(text), ["no candidates"])
 
@@ -793,6 +961,83 @@ class DistillCliTests(TempDirCase):
             ])
         self.assertEqual(rc, 0, err)
         self.assertTrue(self.report_path(TODAY).is_file())
+
+
+class ProfilePublicationTests(TempDirCase):
+    def publication(self, start, end, *outcomes):
+        return sd.publish_profiles(
+            self.out_root(), sd.parse_timestamp(start), sd.parse_timestamp(end),
+            outcomes, None, (),
+        )
+
+    def test_published_roster_deduplicates_and_attributes_sources(self):
+        day_start = "2026-12-10T00:00:00+00:00"
+        day_end = "2026-12-11T00:00:00+00:00"
+        left = sd.StoreOutcome("codex", Path("left"), [
+            sd.SessionRecord("codex", "id", start=day_start, end=day_start),
+        ], listed=1)
+        right = sd.StoreOutcome("codex", Path("right"), [
+            sd.SessionRecord("codex", "id", start=day_start, end=day_end),
+            sd.SessionRecord("codex", "child", parent_id="id", start=day_start),
+        ], listed=1)
+        right.window_start = sd.parse_timestamp("2026-12-10T04:00:00+00:00")
+        folder = self.publication(day_start, day_end, left, right)
+        original = (folder / "records.jsonl").read_text()
+        self.assertNotEqual(folder, self.publication(day_start, day_end, right))
+        self.assertEqual((folder / "records.jsonl").read_text(), original)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        records = {record["session_id"]: record for record in map(json.loads, original.splitlines())}
+        self.assertEqual(set(records), {"id", "child"})
+        self.assertEqual(records["id"]["end"], day_end)
+        self.assertEqual(records["id"]["sources"], ["left", "right"])
+        self.assertEqual(records["child"]["parent_id"], "id")
+        coverage = json.loads((folder / "coverage.json").read_text())
+        self.assertEqual([row["listed"] for row in coverage], [1, 1])
+        self.assertEqual(coverage[1]["window_start"], "2026-12-10T04:00:00+00:00")
+
+    def test_monthly_profile_write_failure_removes_new_folder(self):
+        self.publication("2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")
+        with mock.patch.object(sd.os, "fsync", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                sd.run_distill(self.out_root(), today=date(2026, 12, 12))
+        self.assertFalse((self.out_root() / "session-rem/monthly/2026-12-12").exists())
+
+    def test_profile_midnight_end_counts_the_preceding_day_only(self):
+        self.publication("2026-11-16T00:00:00Z", "2026-11-17T00:00:00Z")
+        report = sd.run_distill(self.out_root(), today=date(2026, 12, 16)).read_text()
+        self.assertIn("days covered: 0 of 30", report)
+        self.publication("2026-11-17T04:00:00Z", "2026-11-17T18:00:00Z")
+        self.publication("2026-11-17T18:00:00Z", "2026-11-18T00:00:00Z")
+        report = sd.run_distill(self.out_root(), today=date(2026, 12, 16)).read_text()
+        self.assertIn("days covered: 1 of 30", report)
+
+    def test_monthly_union_keeps_unique_sessions_and_counts_copy_once(self):
+        ask = "Please collect the daily results and summarize the important points."
+        start = "2026-12-10T00:00:00+00:00"
+        end = "2026-12-11T00:00:00+00:00"
+        legacy = write_day_records(self.out_root(), end[:10], [
+            make_saved_record("codex", "shared", asks=[ask], start=start),
+            make_saved_record("codex", "legacy-only", asks=[ask], start=start),
+        ])
+        write_window(legacy, start, end)
+        self.publication("2026-12-10T12:00:00+00:00", end,
+            sd.StoreOutcome("codex", Path("personal"), [
+                sd.SessionRecord("codex", "shared", start=start, asks=[ask]),
+                sd.SessionRecord("codex", "profile-only", start=end, asks=[ask]),
+            ]))
+        report = sd.run_distill(self.out_root(), today=date(2026, 12, 12)).read_text()
+        self.assertIn("- count: 3", report)
+        self.assertIn("- distinct sessions: 3", report)
+        self.assertIn("legacy-only", report)
+        self.assertIn("profile-only", report)
+
+    def test_failed_publication_cleans_temporary_files(self):
+        day_start = "2026-12-10T00:00:00+00:00"
+        day_end = "2026-12-11T00:00:00+00:00"
+        with mock.patch.object(Path, "rename", side_effect=OSError("rename failed")):
+            with self.assertRaisesRegex(OSError, "rename failed"):
+                self.publication(day_start, day_end)
+        self.assertEqual(list((self.out_root() / "session-rem" / "profiles").iterdir()), [])
 
 
 if __name__ == "__main__":

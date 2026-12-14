@@ -400,24 +400,39 @@ class ZcodeFixtureCase(unittest.TestCase):
 
 
 class TopLevelWindowTests(ZcodeFixtureCase):
-    """Only top-level sessions of the window are listed; children count."""
+    """Top-level and child records are both available for the digest."""
 
-    def test_top_level_listed_in_start_order_children_counted_never_listed(self):
+    def test_top_level_and_child_returned_in_start_order(self):
         builder = StoreBuilder(self.store)
-        builder.session("sess-late", datetime(2026, 11, 25, 10, 0, tzinfo=timezone.utc),
-                        datetime(2026, 11, 25, 11, 0, tzinfo=timezone.utc))
         builder.session("sess-child", datetime(2026, 11, 25, 9, 0, tzinfo=timezone.utc),
                         datetime(2026, 11, 25, 9, 30, tzinfo=timezone.utc),
                         parent_id="sess-early", task_type="subagent_child")
+        builder.session("sess-child-two", datetime(2026, 11, 25, 9, 30, tzinfo=timezone.utc),
+                        datetime(2026, 11, 25, 9, 45, tzinfo=timezone.utc),
+                        parent_id="sess-early", task_type="subagent_child")
+        mid = builder.message(3, "sess-child", datetime(2026, 11, 25, 9, 10, tzinfo=timezone.utc), "user")
+        builder.text_part(30, mid, "sess-child", datetime(2026, 11, 25, 9, 10, tzinfo=timezone.utc), 0, "Check the deployment checklist")
         builder.session("sess-early", datetime(2026, 11, 25, 8, 0, tzinfo=timezone.utc),
                         datetime(2026, 11, 25, 8, 30, tzinfo=timezone.utc))
         builder.close()
         records, child_runs, skipped, oversize, not_readable = self.read()
-        self.assertEqual([record.session_id for record in records], ["sess-early", "sess-late"])
-        self.assertEqual(child_runs, 1)
+        by_id = {record.session_id: record for record in records}
+        self.assertEqual(set(by_id), {"sess-child", "sess-child-two", "sess-early"})
+        self.assertEqual(by_id["sess-child"].parent_id, "sess-early")
+        self.assertEqual(by_id["sess-child"].asks, ["Check the deployment checklist"])
+        self.assertEqual(by_id["sess-child-two"].parent_id, "sess-early")
+        self.assertEqual(child_runs, 2)
         self.assertEqual(skipped, 0)
         outcome = sd.read_store("zcode", self.store, sd.read_zcode, WINDOW_START, WINDOW_END)
-        self.assertEqual(outcome.line(), "zcode: 2 sessions listed, 1 child runs counted")
+        self.assertEqual(outcome.line(), "zcode: 1 sessions listed, 2 child runs counted")
+
+    def test_child_without_parent_is_skipped_instead_of_listed_as_top_level(self):
+        builder = StoreBuilder(self.store)
+        builder.session("orphan", INSIDE, INSIDE, task_type="subagent_child")
+        builder.close()
+        records, child_runs, skipped, _oversize, _not_readable = self.read()
+        self.assertEqual(records, [])
+        self.assertEqual((child_runs, skipped), (1, 1))
 
     def test_session_created_before_window_updated_inside_is_listed(self):
         builder = StoreBuilder(self.store)

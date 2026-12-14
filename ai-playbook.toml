@@ -1,0 +1,10 @@
+project_type = "pet"
+artifact_visibility = "public"
+base_branch = "main"
+worktree_policy = "worktrees"
+
+plans_dir = "docs/history/plans/"
+plans_completed_dir = "docs/history/plans/completed/"
+backlog_dir = "docs/history/backlog/"
+backlog_completed_dir = "docs/history/backlog/completed/"
+tmp_dir = "docs/tmp/"

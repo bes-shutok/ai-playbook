@@ -1,16 +1,16 @@
 ---
-worth: later
-reason: one witnessed case; the operator then asked for the presentation by name and got it
+worth: yes
+reason: repeated presentation failure; an investigation prompt already exists
 where: agents/skills/answer/SKILL.md (When this skill runs)
 added: 2026-12-14
-seen: 7
+seen: 8
 level: symptom
 ---
 # A question is put to the operator without the answer skill's presentation
 
 ## Observed versus expected
 
-**Observed:** an interactive session filed a question file and then asked its question in the host app's short question box, with no dictionary, full file text or recommendation. The operator had to ask for an explanation through the answer skill.
+**Observed:** an interactive session created a question file. It then asked the question in the host app's short question box, without the dictionary, full file text or recommendation. The operator asked for an answer-skill explanation.
 
 **Expected:** the answer skill, Stage 1, runs when the session is about to present a question file.
 
@@ -24,4 +24,8 @@ Claude Code desktop app, 2026-12-14.
 
 ## Second witness (2026-12-14, later exec turn)
 
-The same session asked the operator to choose between three options through the host app's question box before any question file existed on disk. The answer skill's Stage 1 needs the full file shown in chat, and it cannot run when no file exists. The file was written only after the operator answered, so the presented choice had no file, dictionary, or recommendation behind it. The witness adds a second route to the same symptom: the question is asked before the file is written, not only in the box after a file exists.
+The session asked the operator to choose between three options before creating a question file. The answer skill's Stage 1 needs the full file in chat, so it could not run yet. The file was written only after the answer. The choice therefore lacked the file, dictionary and recommendation. This shows a second route to the same symptom: asking before creating the file.
+
+## Recurrence (2026-12-15)
+
+In another turn, the operator said the question was not visible. They required future questions to use the answer skill. This confirms the presentation failure recurred. No plan implementation changed here.

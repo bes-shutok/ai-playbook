@@ -5,6 +5,7 @@ where: agents/skills/plan-stack/SKILL.md
 added: 2026-12-11
 seen: 2
 level: symptom
+plan: docs/history/plans/2026-12-15-resolve-ticket-id-before-it-names-artifacts.md
 ---
 
 # Ticket ids and reviewer names are copied from prose and never checked against the source

@@ -1050,6 +1050,8 @@ When a plan task, design invariant, or gist example makes a claim about producti
 
 **Citation-precedent example (TH-anchored transaction-view plan):** The plan's Gist bullet 1 and Invariant 2 justified a proposed `tx_id` precedence chain (`TxHash -> TxSrc -> TxDest -> None`) by citing the token-origin helper as the established precedent, claiming "real upstream exports store the transaction hash in `TxSrc`." Reading the cited code revealed it reads `TxSrc` ONLY (single field, no fallback) and an independent parser call site reads `TxHash` ONLY; the two call sites use DIFFERENT fields and neither implements a precedence chain. The chain was net-new behaviour misattributed to existing code. r1 review caught this as Blocker 1; the revision dropped the citation, marked the chain net-new, and added a Task 1 measurement step that halts for user confirmation before locking the precedence from real-CSV data. A single Read of the token-origin helper during plan authoring would have prevented the false-precedent Blocker.
 
+**Implementer-side example (2026-12-16, flaky-test grace fix):** A plan's gate assumed one shared helper default governed every site that failed under load. One read of the two always-failing tests showed each sets its own value explicitly, so the planned default change could not reach them and the gate could not pass as written. A single read of each failing test's call site, before the plan was executed, would have shown the gap.
+
 **See also:** Lesson #54 (verification-first task ordering), tax-reporting lesson "Probe the Canonical URL Before Assuming an Official Source Is Unavailable" (data trace verification), Lesson #71 (trace fixture when comparing same-unit fields by name), CLAUDE.md §4 Agent Workflow Rules.
 
 **See also (principle cluster H):** #73 (same family, distinct angle: general plan-claim rule (#72) and its two specific witnesses.).
@@ -4608,6 +4610,8 @@ When the identical command behaves differently in the agent shell versus the use
 **Shape:** you are mid-loop replacing "old mechanism X" with "cleaner mechanism Y" and the fix note is written from intent rather than from the diff; the omitted case is the one the old code handled implicitly.
 
 **Example:** Replacing a length-check guard with a builder that loops only over overrides kept override-collision detection but lost base-collision detection; the note said "guard + test restored" while only the guard existed.
+
+**Witness (2026-12-16, backlog witness rows):** a backlog row stated per-test pass and fail results for runs whose per-test output was never saved to disk, and a "routine context passed" claim the saved logs did not support. The saved logs held only red counts. A follow-up commit removed the unsupported claims and listed failing tests only where a saved log showed them. Record each witness count only from a saved artifact.
 
 **See also:** receiving-review "verify before implementing"; review-loop anti-patterns (same-round verdicts).
 
@@ -9498,3 +9502,28 @@ the same run-report discipline family).
 
 **Example (instruction-file regrouping):** A worker regrouped about 25 rules under three principles and met the word target. The mapping table and 29 anchor phrases passed. An independent clause-level diff found eight lost conditions, such as a dropped "when change history explains the result" and a "prefer" hardened into an order. Restoring them cost about 45 words, inside the fallback limit.
 
+
+## 598. A Landing's Success Line Does Not Prove Its Teardown
+
+**Principle:** Family H (verify the real thing, not the abstraction)
+
+**Why this matters:** A landing tool can report success on the merge while the temporary workspace it used remains. The success line proves the target branch took the change. It does not prove that the worktree and branch the run created are gone. A closeout that says "landed" without listing residue leaves the cleanup to the next person who finds it.
+
+**Required behavior:** After a landing, list the worktrees and branches the run created and confirm each is absent. Remove a worktree, then delete its branch only when the branch tip is an ancestor of the target. Rerun the listing. Also read the target head and its receipt line directly, not only the tool's exit line. Report any residue as part of the outcome.
+
+**Shape trigger (when to suspect this family):** A closeout reports completion from a tool's summary line, and the workflow created temporary workspaces that the tool does not clearly remove.
+
+**General form:** A tool's success signal names the step it performed. Verify the postconditions the surrounding workflow owes, such as teardown and target state, with a separate read.
+
+**Example (ad-hoc landing):** A landing script printed the landed-on-main line and an `OUTCOME: pass` line. The run's worktree and merged branch were still present. The residue was removed only after the operator asked, although the closeout had reported the work as complete.
+
+## 599. A Background Load Process Needs Its Own Stop Rule
+**Principle:** Family E (temporal / ordering invariants: a process started by one step must end under a stop rule that the same step owns)
+
+**Why this matters:** A measurement that depends on background load is valid only while the load runs as planned. An open-ended process started for that purpose outlives the step that needed it, and it changes the load seen by every later measurement, so its effect can look like a product result.
+
+**Required behavior:** When starting a background load process, give it its own stop rule: a wall-clock limit in the command (for example `timeout <seconds>`), or an end condition checked inside the loop. Do not start an open-ended loop with a plan to stop it later. Record the process id at start, and at the end stop only the processes recorded there.
+
+**Shape trigger:** you need a loaded machine to reproduce a timing or flakiness failure, and the load generator is written as a shell loop or a background job with no end time.
+
+**Witness (2026-12-16, saturated-test replay):** the first replay attempt started more than ten shell scripts, each busy-looping at 100 percent CPU with no end condition. The user objected to the method. The loops were stopped, and the replay was redone with bounded processes.

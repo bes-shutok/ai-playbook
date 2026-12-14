@@ -13,6 +13,15 @@ Run this skill when a question file exists for the operator and the session is a
 
 An unattended session never presents a question and never fills the answer field. When the operator's answer already exists in the question file, Stages 3 and 4 still route the adjudication and disposal.
 
+## Present one choice
+
+Define unfamiliar terms first. Ask one question at a time. Show the alternatives and a concrete cost or risk for each.
+Show **Recommended:** and **Why:** together. If the owner forbids a default, say there is no recommendation and explain why.
+Wait for the operator. A recommendation never counts as their answer.
+
+[Bootstrap](../bootstrap-ai-playbook/SKILL.md) uses just this section for setup. Its interview owns the choices and confirmation.
+For an existing question file apply this section together with Stage 1, then follow the remaining stages.
+
 ## Stage 1: Present the question
 
 Read the whole question file before you write the chat message. Follow the section order of the Question standard in `agents/skills/root-cause/question-standard.md`.
@@ -20,9 +29,7 @@ Read the whole question file before you write the chat message. Follow the secti
 - Open the message with the dictionary: every project term, coined phrase, and identifier gets one plain line before the question text.
 - Show the full question file in the chat message; a path alone is not a presentation. This follows the document-review exception in the root `AGENTS.md` Skill Design Guidelines output bullet (citing `agent_workflow_guidelines.md` section 69).
 - Follow the Clear technical English hard rule in `docs/AGENTS.md` (ASD-STE100 Issue 9).
-- Keep the cost or risk on every option.
 - Show a visible `Recommended:` and `Why:` block beside the dictionary and full question file before asking for a choice. Include this block in every chat presentation, even for older question files written before the new format. Read the recommendation and reason from the file when present. If the file omits one or both, state that omission plainly instead of letting it pass silently.
-- Ask the operator for a choice, one question at a time.
 
 ## Stage 2: Record the answer
 
@@ -49,6 +56,8 @@ Follow the Question-file closeout bullet of `agents/skills/plans/plan-lifecycle.
 Check `scripts/cause_check.py digest --repo .` for answered residue standing in the open folder. Route each standing file through the disposal condition that the Question-file closeout and Answer-recording disposition duties carry.
 
 ## Integration Points
+
+- [Bootstrap](../bootstrap-ai-playbook/SKILL.md) consumes Present one choice without opening a plan question.
 
 - **`root-cause` (`agents/skills/root-cause/SKILL.md`, `agents/skills/root-cause/question-standard.md`):** provider of the intake side (Question standard, recurrence rule, and mechanical checks). Once a question file exists, `root-cause` hands the question file and answered-question flow over to this skill (provider: `root-cause`; consumer: `answer`).
 - **`plans` (`agents/skills/plans/plan-lifecycle.md`):** mechanics owner of the Question-file closeout and Answer-recording disposition duties. This skill routes recording, adjudication, and disposal to those duties and never restates them (provider: `plans`; consumer: `answer`).

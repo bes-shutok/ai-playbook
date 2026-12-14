@@ -3,7 +3,7 @@ worth: yes
 reason: the required-suite runner's own suite flaked once under full-suite load, and the runner backs the landing gate, so an untraced flake there can make landing verdicts nondeterministic
 where: scripts/test_required_test_suite.py (test_safe_unittest_methods_are_grouped_by_class_on_full_run)
 added: 2026-12-04
-seen: 3
+seen: 4
 level: cause
 plan: docs/history/plans/2026-12-06-required-suite-under-load-accounting-flake.md
 ---
@@ -31,6 +31,20 @@ The duration-evidence landing gate refused four runs in one hour. Host load aver
 ## Witness (third recurrence, 2026-12-06)
 
 Captured during the under-load-accounting-flake plan's Task 2 reproduction: eight induced-load full-file runs (26 CPU hogs, load 7-13, 65-73 seconds each, byte-identical code shas across all runs). The grouping self-test itself never failed (0 mentions in any run log). Run 7 failed instead: test_load_tests_entrypoint_uses_unittest_protocol plus one more test, both passing in isolation and in the surrounding runs; runs 1-6 and 8 were green. Same rotating timing class under load; the specific grouping assertion did not reproduce within the 8 attempts the plan's stop arm prescribes.
+
+## Witness (fourth recurrence, 2026-12-15)
+
+A landing of a docs-only branch ran the full required suite (`mise run test:required`, 8 workers) four times. Three runs failed inside the self-test file. One earlier run on the same source passed. Attempts one and three failed the same three tests: test_proven_safe_suite_runs_before_queued_unknown_serial_suite, test_large_fixture_safe_unittest_methods_use_bounded_batches, and test_unknown_suite_parallelizes_only_proven_independent_class_shards. Attempt two failed with a collection error. Host load was 9 to 26 during those runs. The delta was one plan file and one deleted prompt entry, so it could not reach these tests. The file passed alone twice (76 of 76, about 55s). The landing then used a narrowed doc-surface suite set, as the done skill allows.
+
+## Cause (measured 2026-12-15)
+
+All three tests call the `run_runner` helper (`scripts/test_required_test_suite.py:35-51`). The helper starts the real runner with `--cleanup-grace 0.1`. The runner uses the remaining grace as the timeout of its process-tree snapshot (the worker snapshot budget at `scripts/run_required_test_suite.py:1056-1062`). Under CPU saturation the snapshot call exceeds 0.1s. The runner then records `worker process-tree snapshot failed: TimeoutExpired` and the shard reads `accounting_error` or `collection_error`. The inner runner exits 1 and the test asserts exit 0. The product default grace is 2.0 (`scripts/run_required_test_suite.py:68`), so production runs do not take this path.
+
+Measured on a 12-core host with 14 busy loops added (host load 80 to 199), replaying the inner call of the first test with a fixed fixture: grace 0.1 failed 2 of 2, grace 0.3 failed 3 of 3, grace 1 passed 5 of 5, grace 5 passed 2 of 2. Quiet runs with 6 busy loops passed in about 3s. Not yet checked: whether the six earlier-named tests (flap retry, global deadline, and others) use the same 0.1 grace.
+
+## Witness (fifth recurrence, 2026-12-16, grace change)
+
+The grace change was applied on the exec branch (WIP commit 38ed216dc, not landed). Five saturated replays at grace 1 (host load 3 to 87) failed in every run for two tests, global-deadline and zero-failure-flap. Neither test takes the helper default: the flap test builds its runner with `cleanup_grace=0.1` directly, and the global-deadline test runs at grace 0.1 before and after the edit. So the helper change cannot move them. Four other changed sites failed in some runs at grace 1: proven-safe-serial, unknown-shard-parallel, and safe-unittest-class-grouping (one run each), and registration-directory (two runs). Per-test results for unedited code were not saved to disk, so the grace change's effect on those four is not established. A quiet full-file run of the edited file passed once (76 of 76) and failed once on global-deadline with a missing pid file. The two tests that fail in every run move to `docs/history/backlog/2026-12-16-required-suite-saturated-reds-not-fixed-by-grace.md`. The grace change alone cannot clear the gate.
 
 ## Why it keeps happening
 
