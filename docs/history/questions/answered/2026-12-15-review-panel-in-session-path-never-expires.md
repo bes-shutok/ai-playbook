@@ -2,7 +2,7 @@
 asked: 2026-12-15
 for:
   - docs/history/backlog/2026-12-15-review-plan-subagent-template-forbids-its-own-workers.md
-  - docs/history/plans/2026-12-16-review-plan-in-session-path-runtime-scope.md
+  - docs/history/plans/2026-12-17-review-plan-in-session-path-runtime-scope.md
 answer: "Launch workers where it works (Recommended)"
 ---
 

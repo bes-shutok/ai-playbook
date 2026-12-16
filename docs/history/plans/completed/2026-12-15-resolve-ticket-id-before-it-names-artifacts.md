@@ -1,6 +1,6 @@
 # Plan: Check a ticket key against its summary before it names a plan
 
-Backlog origin: docs/history/backlog/2026-12-11-external-identifiers-taken-from-prose-unverified.md
+Backlog origin: docs/history/backlog/2026-12-11-external-identifiers-taken-from-prose-unverified.md (deleted at archive; see Backlog disposition)
 Driving force: code-quality
 Surface: agents/skills/plans/SKILL.md
 Fix level: mechanism
@@ -10,6 +10,7 @@ Cause evidence: agents/skills/plans/SKILL.md:44, agents/skills/plans/SKILL.md:49
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: .ai-playbook/reviews/2026-12-15-plan-review-resolve-ticket-id-before-it-names-artifacts-r*.md
 Execution budget: 1h total, largest task 0.5h
+Executed: yes (e135d756c)
 
 ## Terms
 
@@ -22,7 +23,7 @@ Execution budget: 1h total, largest task 0.5h
 
 ## Why
 
-A wrong ticket key sat in branch names, commit subjects, and pull request text until the operator noticed. The plans skill tells a plan to use a key in its filename and title and never says to check it. Every later artifact copies the first wrong key. The operator chose to add the check (answer "option 1 is fine" in `docs/history/questions/2026-12-13-resolve-ticket-id-before-it-names-artifacts.md`).
+A wrong ticket key sat in branch names, commit subjects, and pull request text until the operator noticed. The plans skill tells a plan to use a key in its filename and title and never says to check it. Every later artifact copies the first wrong key. The operator chose to add the check (answer "option 1 is fine" in `docs/history/questions/answered/2026-12-13-resolve-ticket-id-before-it-names-artifacts.md`).
 
 ## Gist & Examples
 
@@ -44,7 +45,7 @@ The aim: a ticket key is confirmed against its summary before it names a plan.
 
 ## Assumptions
 
-- The origin row's candidate fix (a "resolve identifiers" step in the plan and stack skills, and a reviewer-login map in repo facts) is narrowed to the one arm the operator chose. The prompt entry rejected the other arms with evidence, and the operator's answer matches the entry's wording. Basis: `docs/history/prompts/plan/2026-12-11-resolve-ticket-id-before-it-names-artifacts.md` and the answered question file.
+- The origin row's candidate fix (a "resolve identifiers" step in the plan and stack skills, and a reviewer-login map in repo facts) is narrowed to the one arm the operator chose. The prompt entry rejected the other arms with evidence, and the operator's answer matches the entry's wording. Basis: `a86b6a204` (the prompt entry that commit consumed) and the answered question file.
 - The row says `worth: later` with one witness, and the prompt entry allows deferral until a second witness. The operator's answer overrides that deferral. Basis: the answer field of the question file.
 - The prompt entry names "line 47". At base tip `4bbb934b1` the sentences are at line 44 (the Key line) and line 49 (the RFC phase key sentence). The clause goes on line 44. Simpler-design comparison: line 49 only chooses between keys, so a clause there misses a story key that comes straight from the request. Line 44 is where every key enters a plan, so one clause covers both. Basis: `git grep -n 'STORY-KEY\|phase task key' agents/skills/plans/SKILL.md`.
 - The `jira-workflow` skill stays in this repository and its Step 2 already returns the ticket summary. The clause names the skill and does not restate its steps. Basis: `agents/skills/jira-workflow/SKILL.md:87-92`.
@@ -101,8 +102,21 @@ Context surface: the plan's Terms and this task; referenced, never restated.
 Files:
 - `agents/skills/plans/SKILL.md`
 
-- [ ] Read the Key line (line 44), the RFC phase key sentence (line 49), and Step 2 of `agents/skills/jira-workflow/SKILL.md` at the base branch tip; run `git grep` to confirm no other skill already tells a plan to compare a key with its summary. [class: REPOSITORY_TEST]
-- [ ] Edit the Key line only: add one clause saying that, before a ticket key names the plan file or title, the author compares the ticket summary (read through the `jira-workflow` ticket fetch) with the planned work, asks the operator on a mismatch, and, after one failed or impossible fetch (a tracker error, or no cloud ID available; at most one retry offer), marks the key unverified on the header ticket reference line and goes on, adding that line when the plan has none. Keep the edit inside the existing line: add no step, field, gate, script, or record. Shorten a phrase on the same line if the line grows. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Walk five inputs against the edited text and record each outcome in the execution notes: a key whose summary matches the work (proceed), a key whose summary names other work (ask before naming), an unreachable tracker on a plan with no ticket reference line (key marked unverified and the line added), a request that supplies a filename carrying a key (check runs), and a date-prefix plan with no key (no check). Reword if any walk gives a different outcome. [class: REPOSITORY_TEST]
-- [ ] Run the Validation Commands: net added lines for the file are zero or less, the file stays under its cap in `scripts/skill_text_budget_caps.json`, and the em dash scan passes; then run the public hygiene scan (`public_hygiene_scan_script` in user facts) and require exit 0. [class: REPOSITORY_TEST]
-- [ ] Commit: `skills: check a ticket key against its summary before it names a plan` [class: IMPLEMENTATION_REQUIRED]
+- [x] Read the Key line (line 44), the RFC phase key sentence (line 49), and Step 2 of `agents/skills/jira-workflow/SKILL.md` at the base branch tip; run `git grep` to confirm no other skill already tells a plan to compare a key with its summary. [class: REPOSITORY_TEST]
+- [x] Edit the Key line only: add one clause saying that, before a ticket key names the plan file or title, the author compares the ticket summary (read through the `jira-workflow` ticket fetch) with the planned work, asks the operator on a mismatch, and, after one failed or impossible fetch (a tracker error, or no cloud ID available; at most one retry offer), marks the key unverified on the header ticket reference line and goes on, adding that line when the plan has none. Keep the edit inside the existing line: add no step, field, gate, script, or record. Shorten a phrase on the same line if the line grows. [class: IMPLEMENTATION_REQUIRED]
+- [x] Walk five inputs against the edited text and record each outcome in the execution notes: a key whose summary matches the work (proceed), a key whose summary names other work (ask before naming), an unreachable tracker on a plan with no ticket reference line (key marked unverified and the line added), a request that supplies a filename carrying a key (check runs), and a date-prefix plan with no key (no check). Reword if any walk gives a different outcome. [class: REPOSITORY_TEST]
+- [x] Run the Validation Commands: net added lines for the file are zero or less, the file stays under its cap in `scripts/skill_text_budget_caps.json`, and the em dash scan passes; then run the public hygiene scan (`public_hygiene_scan_script` in user facts) and require exit 0. [class: REPOSITORY_TEST]
+- [x] Commit: `skills: check a ticket key against its summary before it names a plan` [class: IMPLEMENTATION_REQUIRED]
+
+## Execution notes
+
+- Run inline in one worktree (`exec/resolve-ticket-key-check`). No sub-agents or review panel were launched for this one-task plan.
+- Walk: a matching summary proceeds; a mismatch asks before naming; an unreachable tracker on a plan with no reference line marks the key unverified and adds the line; a filename carrying a key is checked because the key names the file; a date-prefix plan with no key is not checked.
+- Checks: `git diff --check` clean; numstat `1 1` (net zero added lines); 18253 bytes against the 25247 cap; zero added em dashes (counted by script, because the em dash script could not create its temp file under the sandbox); public hygiene scan exit 0.
+- Sentence-length check flags lines 61 and 66, as on the base. The new clause adds no flagged sentence.
+
+## Backlog disposition
+
+- Promoted: the ticket key check on the plan naming line (this plan).
+- Rejected: the reviewer login map and the "resolve identifiers" step for the plan-stack and execute-plan-stack skills. The prompt entry that carried this ruling was consumed by commit `a86b6a204`. The ruling is in the answered question file and in the Assumptions section above.
+- The origin row was deleted in the commit that archived this plan. Its text is in the git history before that commit.

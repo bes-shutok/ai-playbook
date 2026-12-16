@@ -9,7 +9,7 @@ Resolution: operator
 Operator decision: docs/history/questions/2026-12-14-carrier-payload-cleanup-net-growth.md
 Plan review record: the review series .ai-playbook/reviews/2026-12-14-plan-review-maintenance-carrier-payload-left-on-delete-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 4h total, largest task 0.5h
-Executed: no
+Executed: yes
 
 ## Terms
 
@@ -143,7 +143,7 @@ Why: the 2026-12-16 live round trip showed the connector refuses a delete from a
 - [x] Step 2 of the retiring rule in `claude.md` carries the creator gate: this session made the create call for the retired id; otherwise the rule ends before any write. [class: IMPLEMENTATION_REQUIRED]
 - [x] The sweep in `claude.md` deletes a listed carrier only when this session created it; a carrier an earlier session created is reported and kept. [class: IMPLEMENTATION_REQUIRED]
 - [x] Review witness (read of the rule text): given a run woken by its own carrier, step 2 refuses with no note written and no connector call. Given the creating session after the wake, the gate passes. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `maintenance: gate carrier delete on the creating session` [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `maintenance: gate carrier delete on the creating session` [class: IMPLEMENTATION_REQUIRED]
 
 ## Review Scope
 

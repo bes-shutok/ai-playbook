@@ -11,7 +11,7 @@ Cause evidence: docs/history/backlog/2026-12-11-maintenance-stops-after-one-plan
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-15-plan-review-maintenance-stops-after-one-plan-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 1h total, largest task 0.5h
-Executed: no
+Executed: yes (1c4e3acf5)
 
 ## Terms
 
@@ -127,9 +127,9 @@ Context surface: the plan's Terms, this task, and the Gist & Examples; reference
 Files:
 - `agents/skills/maintenance/decisions.md`
 
-- [ ] Before the edit, apply the planned wording to a scratch copy of the file and record its line and byte change; given the copy, expects 1 line added, 1 removed, and a size under the cap of 92132 bytes. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Rewrite the parenthetical that defines the live continuation directive (the bullet at line 26) so it names the queue wording and the unit wording, ties both to the `mode:exec` binding, says an exec ask with no queue wording keeps the one-plan default, says unit wording wins when an ask holds both, and says the turn names the matched words beside its mode token; given a grep for the mode token and both wording families in that line, expects each present, and expects the rest of the bullet unchanged. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `skills: name the operator wording that binds a live continuation directive` [class: IMPLEMENTATION_REQUIRED]
+- [x] Before the edit, apply the planned wording to a scratch copy of the file and record its line and byte change; given the copy, expects 1 line added, 1 removed, and a size under the cap of 92132 bytes. [class: IMPLEMENTATION_REQUIRED]
+- [x] Rewrite the parenthetical that defines the live continuation directive (the bullet at line 26) so it names the queue wording and the unit wording, ties both to the `mode:exec` binding, says an exec ask with no queue wording keeps the one-plan default, says unit wording wins when an ask holds both, and says the turn names the matched words beside its mode token; given a grep for the mode token and both wording families in that line, expects each present, and expects the rest of the bullet unchanged. [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `skills: name the operator wording that binds a live continuation directive` [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 2: Prove the wording and record the result
 
@@ -139,7 +139,7 @@ Files:
 - `agents/skills/maintenance/decisions.md`
 - `docs/history/backlog/2026-12-11-maintenance-stops-after-one-plan.md`
 
-- [ ] Check with `sed -n '26p' agents/skills/maintenance/decisions.md | grep -F -e '<phrase>'` that line 26 holds each of the five phrases named in the Validation Commands, one grep per phrase, and that it also states that unit wording wins over queue wording; given the greps, expects each to match. [class: REPOSITORY_TEST]
-- [ ] Apply the rewritten bullet to each ask in the Gist examples and record, per ask, "directive" or "one-plan default" with the words that decided it; given the records, expects each to match the stated result, and a mismatch edits the bullet in Task 1's one line. [class: REPOSITORY_TEST]
-- [ ] Run the Validation Commands; expects the results stated there. [class: REPOSITORY_TEST]
-- [ ] Append one witness paragraph to the origin row (`docs/history/backlog/2026-12-11-maintenance-stops-after-one-plan.md`) that names the rewrite and its commit, and states that the recurring-payload survey wording and the failed-lookup recovery stop are separate causes this plan did not change; given the row, expects the paragraph present and no other text changed. [class: IMPLEMENTATION_REQUIRED]
+- [x] Check with `sed -n '26p' agents/skills/maintenance/decisions.md | grep -F -e '<phrase>'` that line 26 holds each of the five phrases named in the Validation Commands, one grep per phrase, and that it also states that unit wording wins over queue wording; given the greps, expects each to match. [class: REPOSITORY_TEST]
+- [x] Apply the rewritten bullet to each ask in the Gist examples and record, per ask, "directive" or "one-plan default" with the words that decided it; given the records, expects each to match the stated result, and a mismatch edits the bullet in Task 1's one line. [class: REPOSITORY_TEST]
+- [x] Run the Validation Commands; expects the results stated there. [class: REPOSITORY_TEST]
+- [x] Append one witness paragraph to the origin row (`docs/history/backlog/2026-12-11-maintenance-stops-after-one-plan.md`) that names the rewrite and its commit, and states that the recurring-payload survey wording and the failed-lookup recovery stop are separate causes this plan did not change; given the row, expects the paragraph present and no other text changed. [class: IMPLEMENTATION_REQUIRED]

@@ -37,7 +37,7 @@ Read the artifact history in chronological order. If a prior round cannot be loc
 
 ### 1. Build the recurrence map
 
-Normalize each finding to a root issue, not its finding ID or exact wording. Group findings that share a violated invariant, data flow, owner, or missing witness. Preserve distinct issues when they have different consequences, owners, or fixes.
+Normalize each finding to a root issue, not its ID or wording. Group findings that share a violated invariant, data flow, owner, or missing witness. Keep distinct issues apart when consequences, owners, or fixes differ.
 
 For every group, record:
 
@@ -47,14 +47,14 @@ For every group, record:
 | Current truth | Does the issue reproduce against the current artifact or source? |
 | Change relation | Did the prior fix touch the affected path, or is this a surviving sibling? |
 | Owner | Which artifact, implementation layer, test, guideline, or external decision owns closure? |
-| Witness | What exact test, structural check, runtime path, or decision receipt proves closure? |
-| Failure mode | Incomplete fix, split source of truth, ambiguous contract, missing class coverage, stale review, wrong owner, or catalog gap? |
+| Witness | What proves closure (test, check, runtime path, or decision receipt)? E.g. if state moves after the check, does a mismatch fail and keep the new value, or overwrite it? Success with no move fits both. |
+| Failure mode | Incomplete fix, split source of truth, ambiguous contract, missing class coverage, stale review, wrong owner, catalog gap? |
 
-Use the actual reviewed bytes and execution evidence where the finding depends on them. Treat statements such as "covered," "inherited," "validated," or "unchanged" as claims to re-probe, not closure evidence. A round-level claim about the series (which findings a round staged, which round comes next) re-derives from that round's staged canonical record before it is written; a round with no staged canonical pair is a missing round, and the selector allocates it the free slot rather than reconstructing its findings from memory or prose.
+Use reviewed bytes and execution evidence where findings depend on them. Treat "covered," "inherited," "validated," or "unchanged" as claims to re-probe, not closure evidence. A round-level claim about the series (findings staged, next round) re-derives from that round's staged canonical record before it is written; a round with no staged canonical pair is a missing round, and the selector allocates it the free slot rather than reconstructing its findings from memory or prose.
 
 ### 2. Separate the kinds of stuckness
 
-Classify each recurring group as exactly one primary disposition, with secondary causes if needed:
+Classify each recurring group as one primary disposition, with secondary causes if needed:
 
 - **Real residual**: the current artifact still permits the reported failure.
 - **Sibling residual**: the fix covered one member of a broader class; enumerate and close the class.
@@ -64,9 +64,9 @@ Classify each recurring group as exactly one primary disposition, with secondary
 - **Review-catalog gap**: the panel lacked a lens or prompt that could detect the issue reliably.
 - **Evidence blocked**: the required environment, owner, or decision is unavailable.
 
-Do not downgrade a real residual to a verification gap merely because a test is missing. Do not change product behavior to make a review artifact easier to close.
+Do not downgrade a real residual to a verification gap because a test is missing. Do not change product behavior to make a review artifact easier to close.
 
-**Design-reflection gate (third recurrence of one root, mandatory):** when the recurrence map shows the same root group in three or more consecutive rounds where each round's fix was correctly implemented against the prior round's spec, the reconciliation MUST evaluate at least one alternative representation of the mechanism (different data model, ownership, or source of truth) and either adopt it as the prescribed change or record concretely why the current representation beats it. Refining the failing mechanism's specification (tighter invariants, more witnesses, better ledgers) does not satisfy this gate: a third recurrence is evidence the invariant's representation is wrong, not that its specification is thin. The gate fires on the recurrence map alone; the caller cannot waive it without a recorded user decision.
+**Design-reflection gate (third recurrence of one root, mandatory):** when the recurrence map shows the same root group in three or more consecutive rounds where each round's fix was correctly implemented against the prior round's spec, the reconciliation MUST evaluate at least one alternative representation of the mechanism (different data model, ownership, or source of truth) and either adopt it as the prescribed change or record concretely why the current representation beats it. Refining the failing mechanism's specification (tighter invariants, more witnesses, better ledgers) does not satisfy this gate: a third recurrence is evidence the invariant's representation is wrong, not that its specification is thin. The gate fires on the recurrence map alone; only a recorded user decision waives it.
 
 ### 3. Refactor only the authoritative layer
 

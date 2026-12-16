@@ -41,7 +41,7 @@ The update can note that work is "already done".
   **Then verify the implementation and commit state from the actual source and git history**. Do not rely on session summaries, review labels, or unchecked task text.
 If implementation has started, preserve completed task history. Add or revise only the remaining corrective work. Never relabel the implemented phase as unstarted or not ready. An existing on-disk plan can differ from the local `docs` shadow branch. Treat the on-disk plan as current and the shadow copy as history. Never restore stale shadow content over an existing file.
 
-**Save plans to:** `{plans_dir}/<STORY-KEY>-<feature-name>.md` (story key prefix) or `{plans_dir}/YYYY-MM-DD-<feature-name>.md` (date prefix when no story key applies).
+**Save plans to:** `{plans_dir}/<STORY-KEY>-<feature-name>.md` (story key prefix) or `{plans_dir}/YYYY-MM-DD-<feature-name>.md` (date prefix when no story key applies). Before a ticket key names the file or title, or appears in a requested filename, compare its summary with the planned work. Read the summary through the `jira-workflow` Step 2 fetch. On a mismatch, ask the operator before naming. After one failed or impossible fetch, mark the key unverified on the RFC/PRD/ticket reference line of the plan header (`plan-format.md`). Add that line when the plan has none, and go on.
 
 **CRITICAL:** Plans go in the resolved `{plans_dir}` in the project repository; never in tool-managed default locations outside the repository. When a tool suggests its own default path, override it with `{plans_dir}`.
 

@@ -11,7 +11,7 @@ Cause evidence: docs/history/backlog/2026-12-14-execution-brief-claim-slug-from-
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-15-plan-review-execution-brief-claim-slug-from-dated-plan-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 1h total, largest task 0.5h
-Executed: no
+Executed: yes (8f456fc4c5f781284455c046ec45f57aff6ea85a)
 
 ## Terms
 

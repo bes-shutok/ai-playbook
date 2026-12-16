@@ -257,3 +257,34 @@ No instruction-file citation: corpus-side discoverability only.
 **Why:** witnessed 2026-12-09 (playbook repo, exec run of the debugging-reuse-telemetry-path plan). The plan's gate 6 ran lean-check over `base..head` while the task commit did not exist yet. Base equaled head, the measured range was empty, and the gate returned pass regardless of the working-tree change. The task's intermediate review caught the vacuity. The remediation was a post-commit re-run, which then measured the real commit diff and passed for the right reason.
 
 **See also:** Lesson 508 (vacuous window fixtures); the family-unclassified empty-class arm (a tool reports normally while the cited class sits outside its view).
+
+
+## 668. Close a Recurrence Row Only After Testing That the Text Prevents the Failure
+
+**Principle:** Family H (verify the real thing, not the abstraction: the presence of a rule's wording is not evidence that the rule stops the failure).
+
+**Trigger:** closing a backlog row as covered or stale when its failure has already recurred.
+
+**Rule:** Before closing as covered, name the step that would have stopped the failure and check that its text does stop it. When the text names a concept without its mechanism (a root without its resolver, a rule without its gate), keep the row open and treat the wording gap as the fix.
+
+**Why:** witnessed 2026-12-16 and 2026-12-17 (playbook repo): an answer-placement row was closed because placement wording had existed since 2026-12-03. The same failure recurred the next day, because that wording named a "resolved placement root" without the resolver that defines it (see lesson #667).
+
+## 670. Test an Example's Own Wording, Not Only the Rule It Illustrates
+
+**Principle:** Family H (verify the real thing, not the abstraction: a rule's text is not evidence of how a reader acts on the example that illustrates it).
+
+**Trigger:** replacing or keeping a worked example inside a skill when the example could steer the agent that reads it.
+
+**Rule:** Compare the candidate example and the current example in fresh contexts, on the same inputs. Judge the wording of the example itself, since its phrasing can drive the result on its own. Keep the original when the candidate shows no gain. Report the comparison either way.
+
+**Why:** witnessed 2026-12-17 (playbook repo, plan local-diff-annotations): in quoted-comment trials the candidate example drove 3 of 4 runs to proceed, against 0 of 4 for the original. The gap came from the example's phrasing ("I understand Tips"), not from the rule the example illustrates. The plan kept the original, because the candidate showed no gain on the other cases.
+
+## 671. A Sandbox Refusal Is a Retry Trigger, Not a Blocked Status
+
+**Principle:** Family H (verify the real thing, not the abstraction: a blocked-state claim is an assumption until the sanctioned action has run once in the execution context).
+
+**Trigger:** a skill step's write or reset is refused under the sandbox, and the run is about to record that step as blocked, skipped, or parked.
+
+**Rule:** Before recording a step as blocked, run that one command again through the harness's per-command retry, the path the permission gate covers. Record it as blocked when the retry also fails, and name the gate's denial text if the permission gate refused the retry. Never change sandbox settings to make a retry pass, and never report a retry result you did not see.
+
+**Why:** witnessed 2026-12-17 (playbook repo, learn run after plan test-disputed-review-claims): the learn skill-gate marker write and the learn counter reset were refused in the sandbox. The run held the corpus lesson and reported learn as blocked. The same two commands then succeeded on one per-command retry. See also #344 (retry a blocked teardown before parking).

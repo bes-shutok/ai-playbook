@@ -44,7 +44,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         command = [
             sys.executable, str(RUNNER), "--repo-root", str(self.repo),
             "--json-report", str(self.report), "--suite-timeout", "30",
-            "--per-script-timeout", "10", "--cleanup-grace", "0.1",
+            "--per-script-timeout", "10", "--cleanup-grace", "2",
             *args,
         ]
         return subprocess.run(command, capture_output=True, text=True,
@@ -1189,7 +1189,26 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             cleanup_grace=0.1, retry_budget=5.0, retry_base_delay=0.05,
             focused_suites=["test_flap.py"], json_report=self.report,
         )
-        original_run_once = runner._run_shard_once
+        # The collection result is fabricated, as in the sibling test, so no
+        # collection child can flake under load.
+        collection_marker = {
+            "ok": True,
+            "collection_exit": 0,
+            "runner": "pytest",
+            "test_ids": ["scripts/test_flap.py::test_flappy"],
+            "groups": [{
+                "shard_id": "scripts/test_flap.py::test_flappy",
+                "test_ids": ["scripts/test_flap.py::test_flappy"],
+            }],
+        }
+
+        async def fake_worker(mode, path, policy, deadline, *args, **kwargs):
+            return runner_module._ProcessResult(
+                "completed", 0,
+                runner_module.MARKER + json.dumps(collection_marker, sort_keys=True, separators=(",", ":")),
+                "", 0.0, 0.01, None,
+            )
+
         calls = 0
 
         async def flaky_once(path, policy, shard, classification, evidence, source_deadline, queued_at):
@@ -1207,9 +1226,20 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                     "returncode": 1, "collection_exact": True, "execution_exact": True,
                     "counts_exact": True, "stdout_sha256": "", "stderr_sha256": "", "output_tail": "",
                 }
-            return await original_run_once(path, policy, shard, classification, evidence, source_deadline, queued_at)
+            return {
+                "shard_id": shard["shard_id"], "source_suite": "scripts/test_flap.py",
+                "scheduling_class": classification, "scheduling_evidence": evidence,
+                "source_sha256": None, "test_ids": list(shard["test_ids"]),
+                "collected_ids": list(shard["test_ids"]), "executed_ids": list(shard["test_ids"]),
+                "queued_at": queued_at, "started_at": queued_at, "ended_at": queued_at + 0.01,
+                "duration": 0.01, "queue_wait": 0.0, "collected": 1, "executed": 1,
+                "failures": 0, "errors": 0, "skipped": 0, "outcome": "passed",
+                "returncode": 0, "collection_exact": True, "execution_exact": True,
+                "counts_exact": True, "stdout_sha256": "", "stderr_sha256": "", "output_tail": "",
+            }
 
-        with patch.object(runner, "_run_shard_once", side_effect=flaky_once):
+        with patch.object(runner, "_worker", side_effect=fake_worker), \
+                patch.object(runner, "_run_shard_once", side_effect=flaky_once):
             report = runner.run()
         self.assertEqual(report["status"], "passed", report)
         suite = report["suites"][0]
@@ -1522,7 +1552,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         )
         result = self.run_runner(
             "--suite", "test_slow.py", "--workers", "1", "--per-script-timeout", "5",
-            "--suite-timeout", "1", env={"AI_PLAYBOOK_START_MARKER": str(marker)}, timeout=5,
+            "--suite-timeout", "1", "--cleanup-grace", "0.1",
+            env={"AI_PLAYBOOK_START_MARKER": str(marker)}, timeout=5,
         )
         self.assertNotEqual(result.returncode, 0)
         report = self.read_report()
@@ -1674,6 +1705,155 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             if child.poll() is None:
                 child.kill()
             child.wait(timeout=2)
+
+    def slow_ps_run(self, *, slow_from_call: int, delay: float = 0.3):
+        """Return a subprocess.run stand-in that slows only `ps` calls from `slow_from_call` on.
+
+        A slow call raises TimeoutExpired when its timeout is shorter than the delay,
+        so a runner that passes a tight timeout fails the way a saturated host does.
+        The stand-in exposes `state`: `ps_calls` (all calls), `slowed` (calls that slept or
+        timed out), and `timeouts` (each call's timeout argument).
+        """
+        real_run = subprocess.run
+        state = {"ps_calls": 0, "slowed": 0, "timeouts": []}
+
+        def run(args, *a, **kw):
+            if args and args[0] == "ps":
+                state["ps_calls"] += 1
+                timeout = kw.get("timeout")
+                state["timeouts"].append(timeout)
+                if state["ps_calls"] >= slow_from_call:
+                    state["slowed"] += 1
+                    if timeout is not None and timeout < delay:
+                        time.sleep(timeout)
+                        raise subprocess.TimeoutExpired(args, timeout)
+                    time.sleep(delay)
+            return real_run(args, *a, **kw)
+
+        run.state = state
+        return run
+
+    def spawn_term_ignoring_child(self) -> subprocess.Popen:
+        ready = Path(self.tmp.name) / f"ready-{time.monotonic_ns()}"
+        code = (
+            "import pathlib, signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            f"pathlib.Path({str(ready)!r}).write_text('ready')\n"
+            "time.sleep(60)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
+
+        def reap():
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=2)
+
+        self.addCleanup(reap)
+        deadline = time.monotonic() + 10
+        while not ready.exists():
+            if time.monotonic() > deadline:
+                self.fail("detached child never installed its SIGTERM handler")
+            time.sleep(0.02)
+        return child
+
+    def test_worker_cleanup_snapshot_timeout_has_a_floor_that_grace_cannot_shrink(self):
+        import run_required_test_suite as runner_module
+
+        timeouts: list[float] = []
+
+        def record(root_pid, *, timeout):
+            timeouts.append(timeout)
+            return set(), None
+
+        with patch.object(runner_module, "_worker_process_groups", side_effect=record):
+            self.assertIsNone(runner_module._cleanup_worker_descendants(0.1))
+        self.assertGreaterEqual(
+            timeouts[0], 0.85,
+            "grace 0.1 gave the first process-tree snapshot a grace-derived timeout",
+        )
+
+    def test_worker_cleanup_snapshot_retry_has_the_same_floor(self):
+        import run_required_test_suite as runner_module
+
+        timeouts: list[float] = []
+
+        def fail_once(root_pid, *, timeout):
+            timeouts.append(timeout)
+            if len(timeouts) == 1:
+                return set(), "worker process-tree snapshot failed: transient"
+            return set(), None
+
+        with patch.object(runner_module, "_worker_process_groups", side_effect=fail_once):
+            self.assertIsNone(runner_module._cleanup_worker_descendants(0.1))
+        self.assertEqual(len(timeouts), 2)
+        self.assertGreaterEqual(
+            timeouts[1], 0.85,
+            "grace 0.1 gave the snapshot retry a grace-derived timeout",
+        )
+
+    def test_worker_cleanup_passes_a_slow_snapshot_at_grace_0_1(self):
+        import run_required_test_suite as runner_module
+
+        slow = self.slow_ps_run(slow_from_call=1)
+        with patch("subprocess.run", side_effect=slow):
+            error = runner_module._cleanup_worker_descendants(0.1)
+        self.assertGreaterEqual(slow.state["slowed"], 1, "the slow ps stand-in never slowed a call")
+        self.assertIsNone(error, "a 0.3-second ps failed the snapshot at grace 0.1")
+
+    def test_worker_cleanup_kills_a_term_ignoring_detached_group_when_verification_ps_is_slow(self):
+        import run_required_test_suite as runner_module
+
+        child = self.spawn_term_ignoring_child()
+        slow = self.slow_ps_run(slow_from_call=1)
+        with patch("subprocess.run", side_effect=slow), patch.object(
+            runner_module, "_worker_process_groups", return_value=({child.pid}, None),
+        ):
+            error = runner_module._cleanup_worker_descendants(0.1)
+        state = slow.state
+        for index, timeout in enumerate(state["timeouts"]):
+            self.assertGreaterEqual(
+                timeout, 0.85,
+                f"verification ps call {index} at grace 0.1 lost its floor: timeout {timeout}",
+            )
+        # The verification loop is skipped when the SIGTERM pass overruns its
+        # 75 ms margin under load, so the pre-kill and post-kill listings are
+        # the calls that always run.
+        self.assertGreaterEqual(state["ps_calls"], 2, f"expected at least 2 verification ps calls, got {state['timeouts']}")
+        self.assertIsNone(error, "a slow verification ps left a term-ignoring group unchecked")
+        child.wait(timeout=5)
+        self.assertEqual(child.returncode, -signal.SIGKILL)
+
+    def test_worker_cleanup_returns_a_snapshot_error_within_four_seconds_when_every_ps_times_out(self):
+        import run_required_test_suite as runner_module
+
+        real_run = subprocess.run
+
+        def always_timeout(args, *a, **kw):
+            if args and args[0] == "ps":
+                time.sleep(kw.get("timeout") or 0)
+                raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+            return real_run(args, *a, **kw)
+
+        start = time.monotonic()
+        with patch("subprocess.run", side_effect=always_timeout):
+            error = runner_module._cleanup_worker_descendants(0.1)
+        elapsed = time.monotonic() - start
+        self.assertIsNotNone(error)
+        self.assertIn("snapshot", error)
+        self.assertLess(elapsed, 4.0)
+
+    def test_worker_cleanup_normal_path_takes_one_snapshot_call_without_error(self):
+        import run_required_test_suite as runner_module
+
+        calls: list[float] = []
+
+        def record(root_pid, *, timeout):
+            calls.append(timeout)
+            return set(), None
+
+        with patch.object(runner_module, "_worker_process_groups", side_effect=record):
+            self.assertIsNone(runner_module._cleanup_worker_descendants(0.1))
+        self.assertEqual(len(calls), 1)
 
     def test_worker_exception_still_cleans_detached_child(self):
         import io
@@ -2631,7 +2811,7 @@ class SpawnRegistrationMechanismTest(unittest.TestCase):
         command = [
             sys.executable, str(RUNNER), "--repo-root", str(self.repo),
             "--json-report", str(self.report), "--suite-timeout", "30",
-            "--per-script-timeout", "10", "--cleanup-grace", "0.1",
+            "--per-script-timeout", "10", "--cleanup-grace", "2",
             *args,
         ]
         return subprocess.run(command, capture_output=True, text=True,

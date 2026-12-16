@@ -1,8 +1,7 @@
 ---
 asked: 2026-12-13
 for:
-  - docs/history/backlog/2026-12-11-external-identifiers-taken-from-prose-unverified.md
-  - docs/history/plans/2026-12-15-resolve-ticket-id-before-it-names-artifacts.md
+  - docs/history/plans/completed/2026-12-15-resolve-ticket-id-before-it-names-artifacts.md
 answer: "option 1 is fine"
 ---
 

@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-13
-for:
-  - docs/history/plans/2026-12-13-primary-placement-dirty-tree-operator-override.md
-  - docs/history/backlog/2026-12-11-execute-plan-primary-placement-operator-override.md
+for: []
 answer: "I think instead the task shall be kept by default, instead the user should be asked whether he wants the files to be included in the new commit or squash merge back to main\n\nno"
 ---
 

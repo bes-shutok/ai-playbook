@@ -11,7 +11,8 @@ Cause evidence: docs/history/backlog/2026-12-04-required-suite-grouping-test-fla
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-15-plan-review-self-test-inner-runner-cleanup-grace-under-load-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 1.5h total, largest task 0.5h
-Executed: no
+Executed: yes
+Re-scoped: 2026-12-16 after the saturated replay stayed red (see Re-scope record); completed under the operator acceptance bar (answer 1)
 
 ## Terms
 
@@ -60,6 +61,44 @@ Aim: the runner's self-tests no longer fail the landing gate because a busy host
 - `scripts/run_required_test_suite.py` is not edited.
 
 Gate delta: none. The plan adds no refusal class, hard gate, fence, protocol layer, schema field, or pausing task condition, and removes none. It edits constants in a self-test file, so the net harness line delta is zero. Task 3 re-measures it with the numstat command.
+
+## Re-scope record (2026-12-16)
+
+Operator choice: re-scope with a cause pass (not land a partial fix, not drop the claim). Wip checkpoint `5fb055f13` holds the grace-2 change and is not landed.
+
+Measured on this host:
+
+- Quiet host (load about 9 to 133): 76 of 76 pass at grace 0.1 (baseline), 1 (with the deadline test at 0.1), and 2.
+- Saturated (14 busy loops, host load 75 to 183): baseline grace 0.1 gives 27 failures; grace 1 gives 19, 18, and 10 in 3 runs (all red); grace 2 gives 13 to 18 in 5 of 5 runs (all red).
+
+Cause pass, one saturated pass at grace 2 (load peak 183), classified by exception:
+
+- Harness timeouts: 4 `subprocess.TimeoutExpired` from the test's own `timeout=` calls (the calls near lines 156, 1084, 1442, 1526, 2829). These are wall-clock limits of the test, not the runner grace.
+- Runner outcome mismatches: 9 assertions where the inner runner reported `collection_error` where the test expects `passed`, `timeout`, or `cancelled`. The message behind each `collection_error` was not captured. The cause is not yet proven (candidates: the 10-second per-script budget during Python startup and discovery, or the 5 to 30 second suite budgets).
+- Cleanup and process-group checks: 2 assertions (a process group that did not disappear, a snapshot expected to fail) and one missing `signal-descendant.pid` file.
+
+Conclusion: the cleanup grace is one of several wall-clock budgets. The grace change lowers the failure count but does not clear it, so the grace-only premise of the Why section is incomplete.
+
+Open items (not decided here):
+
+- Acceptance bar (operator answer 1, 2026-12-16): five consecutive runs green at host load below 40, host load recorded per run. The threshold 40 was proposed by the agent and is not derived from the landing gate's load, which the plan does not record; check it against real landing loads before execution.
+- Next measurement: capture each inner-runner message for every failing test under load, then classify each failure as harness budget, runner budget, or grace before any new constant changes.
+
+Tasks 1 to 3 below are superseded by this record until plan review rewrites them.
+
+## Acceptance result (2026-12-16)
+
+Operator answer 1 sets the acceptance bar: five consecutive green runs at host load below 40, host load recorded per run. The helper default is grace 2 and the global-deadline test keeps an explicit 0.1.
+
+| Run | Host load (1 min) before run | Result |
+|---|---|---|
+| 1 | 32.3 | 76 of 76 passed |
+| 2 | 21.7 | 76 of 76 passed |
+| 3 | 15.4 | 76 of 76 passed |
+| 4 | 12.3 | 76 of 76 passed |
+| 5 | 8.6 | 76 of 76 passed |
+
+Scope limit: the saturated replay (14 busy loops, load above 40) is still red at grace 2 (13 to 18 failures per run). That load is outside the accepted bar. The cause pass in the re-scope record is incomplete: the empty `collection_error` path is not reproduced in isolation, and the runner drops the worker's `cleanup_error` field when it reports `collection_error`. A runner change for that is outside this plan's scope.
 
 ## Assumptions
 

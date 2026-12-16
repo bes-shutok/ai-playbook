@@ -11,7 +11,7 @@ Under the worktrees resolution, a run never moves the primary checkout off the b
 ## Terms
 
 - **Primary checkout**: the repository root checkout; under the worktrees resolution it sits on the base branch between runs, and under the primary resolution it stays on the ended run's task branch between runs, until the next claim checks out that run's own new branch.
-- **Task branch**: the run's own branch. Execution: `exec/<plan-slug>-t<N>`. Authoring: `plan/<slug>`. Other runs: a short unique name such as `work/<slug>`.
+- **Task branch**: the run's own branch. Execution: `exec/<plan-slug>-t<N>` (`<plan-slug>` is `<PLAN_SLUG>`, the canonical session slug of `run-setup.md`: the plan file name without `.md` and without its leading `YYYY-MM-DD-`; `2026-12-13-foo.md` claims `exec/foo-t1`). Authoring: `plan/<slug>`. Other runs: a short unique name such as `work/<slug>`.
 - **Claim**: the task branch itself. `git branch <name> <base>` is the claim. Git refuses when the branch exists, and a refused run stands down and writes nothing, except when the existing branch is a survey-recorded stalled claim (the Branch-claim consult's classification, `agents/skills/maintenance/survey-arms.md`; the consult's strand-resume suspension keeping the stand-down while it stands): the run claims the takeover name per its owning claim step's refusal carve-out (`agents/skills/maintenance/template-execution.md` for exec claims, `agents/skills/maintenance/template-authoring.md` for authoring and fix claims; never the stalled branch's exact name) instead of standing down.
 
 ## Project worktree policy

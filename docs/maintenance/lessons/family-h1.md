@@ -2120,3 +2120,23 @@ No instruction-file citation: corpus-side discoverability only.
 **Rule:** derive the claim slug by dropping the leading `YYYY-MM-DD-` from the plan basename, so the claim is `exec/<slug>-t<N>` as the existing branches show (plan `2026-12-13-deployed-prompt-hook-drift-probe` claims `exec/deployed-prompt-hook-drift-probe-t1`). Before dispatching, list `git branch --list 'exec/*' 'plan/*'` and match on the slug, not only on the exact name about to be created, so a peer's claim under the convention is seen.
 
 **Why:** witnessed 2026-12-14 (playbook repo, a maintenance exec run). The orchestrator briefed two children with the dated slug, so `exec/2026-12-13-racing-question-file-appends-corrupt-frontmatter-t1` did not collide with a parallel run's `exec/racing-question-file-appends-corrupt-frontmatter-t1`. The parallel run landed the plan first. The child's landing stopped on a rebase conflict, and its branch was force-deleted, leaving two unreferenced squash commits. The second child used the same dated form and avoided a collision only by timing.
+
+## 661. A Budget Cap Makes a Larger Input a No-Op: Compute the Effective Value Before Tuning
+
+**Principle:** Family H (verify the real thing, not the parameter name: a constant whose formula is capped has a smaller effective range than its name suggests).
+
+**Trigger:** tuning a timeout, grace, or budget whose value comes from a formula with min or max bounds.
+
+**Rule:** Before choosing a candidate value, compute the effective value at each candidate from the formula. Candidates above a cap produce the same effective value, so a result that does not change between them cannot be caused by that input.
+
+**Why:** witnessed 2026-12-16 (playbook repo, the self-test grace experiments). The worker snapshot budget is `min(0.5, max(0.1, grace / 4))`. Grace 2 already reaches the 0.5 cap, so grace 5 would change nothing on that budget. Measured: the snapshot failed 37 of 40 calls at grace 0.1 and passed 40 of 40 at grace 1 and 2. Witnessed again 2026-12-17: the global-deadline plan assumed the cleanup grace was not an input, but the same formula feeds the collect worker's snapshot budget (0.075 s at grace 0.1), so the assumption held only until the formula was computed.
+
+## 663. Reproduce a Failing Suite Under the Runner's Own Environment Before Classifying It
+
+**Principle:** Family H (verify the real thing: a direct call is a different environment from the harness that reports the failure).
+
+**Trigger:** classifying the failures of a test suite by running its file by hand.
+
+**Rule:** Run the file with the same interpreter and PATH the task runner uses (the configured test venv first on PATH), or through the task runner itself. Only after that, read the failures. An environment error is not a test result.
+
+**Why:** witnessed 2026-12-16. A direct `python3 -m unittest` call without the venv on PATH failed dozens of tests with `RuntimeError: run the required-suite runner with the configured test virtual environment active`. The same file under the venv had one real failure. Witnessed again 2026-12-17: `python3 -m unittest` with the system interpreter, which has no pytest, made the collect step fail with an empty `collection_error` before any test ran.

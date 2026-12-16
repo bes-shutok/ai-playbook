@@ -9527,3 +9527,25 @@ the same run-report discipline family).
 **Shape trigger:** you need a loaded machine to reproduce a timing or flakiness failure, and the load generator is written as a shell loop or a background job with no end time.
 
 **Witness (2026-12-16, saturated-test replay):** the first replay attempt started more than ten shell scripts, each busy-looping at 100 percent CPU with no end condition. The user objected to the method. The loops were stopped, and the replay was redone with bounded processes.
+
+## 600. A Command Handed to the User Must Carry the Identity It Needs
+**Principle:** Family H (verify the real thing, not the abstraction: a command that depends on the runtime environment must be checked in the environment where it will run)
+
+**Why this matters:** A command that reads an environment variable works in the session that sets the variable. Copied to another shell, the same command reads an empty value and still succeeds. The output then carries a key that no later check reads, so the operator's run looks complete and the gate still refuses.
+
+**Required behavior:** When asking the user to run a command that depends on a session-scoped value, give the literal value in the command and do not rely on the variable. After the run, confirm the expected output file or key exists before asking the user to run anything else.
+
+**Shape trigger:** a gate, marker, or cache key is derived from an agent session id, and a person runs the write command from their own terminal.
+
+**Witness (2026-12-17, learn marker in the playbook repo):** the operator ran the marker command in a terminal without the session variable set. It wrote a no-session marker, and the agent's gate did not see it. The run then asked for a second write with the literal session id, which worked.
+
+## 601. A Scheduled Wake-Up Prompt Is Its Own Instruction
+**Principle:** Family H (verify the real thing, not the abstraction: a scheduled prompt is read as a new instruction on wake, so its text must be checked before it is armed)
+
+**Why this matters:** A wake-up scheduled outside a loop runs its prompt as a fresh instruction, with no memory of the session that armed it. A loop sentinel in that prompt re-enters the loop's own rules. The wake-up then does work the operator did not ask for at the time it fires.
+
+**Required behavior:** Before arming a wake-up, check the prompt text against the mode it will run in. Write the continuation prompt in plain words that name the task, its records, and the stop conditions. Use a loop sentinel only inside the loop that owns it. If an armed prompt is wrong, replace it before the turn ends.
+
+**Shape trigger:** a wake-up or delayed-run tool is armed from inside a task, and its prompt field is filled from a template or a loop-mode placeholder.
+
+**Witness (2026-12-17, carrier round trip live check):** the first wake-up was armed with the autonomous-loop sentinel instead of a continuation prompt. It was replaced in the same turn, before it fired, with a plain prompt that names the test carriers and the stop conditions.

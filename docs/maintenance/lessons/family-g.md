@@ -116,3 +116,13 @@ Re-witnessed 2026-10-20 (playbook repo, corrections-chain Task 3 review): the sa
 
 **See also:** #423 (verify a folded finding's load-bearing premise against the source; this is its fix-applier twin), #140 (derive pins from the prescribing checkbox's own phrase).
 
+
+## 662. A Failure Classifier Must Surface the Worker's Own Error Field
+
+**Principle:** Family G (data-loss observability: a mapping that drops a field makes the real cause invisible).
+
+**Trigger:** a parent process maps a child's result into one outcome label and reports only some fields.
+
+**Rule:** When a child result carries an error field, the parent's outcome record must carry that field too, or name it as dropped. A generic label such as `collection_error` with an empty message is not a diagnosis.
+
+**Why:** witnessed 2026-12-16. The runner's worker sets `cleanup_error` and marks the collection result not ok, but `scripts/run_required_test_suite.py:2057-2059` reports only the `error` field and stderr. Each saturated failure read `collection_error` with an empty message, and the cause stayed hidden across the saturated runs. Witnessed again 2026-12-17 in a second saturated campaign: the empty `collection_error` hid the same `cleanup_error` until the collect worker's marker was read directly.

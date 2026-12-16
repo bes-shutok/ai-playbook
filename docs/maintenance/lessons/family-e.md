@@ -257,3 +257,23 @@ three new pin names, proving both directions without touching the blocker.
 **Why:** witnessed 2026-12-04 (playbook repo, the family-shard run's landing fold): the fold ran a corpus migration inside a scratch git repository created in the system temp directory. The closeout verified the worktree and branch were gone and reported teardown clean, but the scratch repo survived. The residue surfaced only when the operator asked whether all ad-hoc worktrees and branches were removed; answering required sweeping the temp directory to find and delete it.
 
 **See also:** #424 (the report-side twin: a closeout report carries cleanup status and standing state as separate lines, each by path).
+
+## 666. Finish Independent Work Before Stopping for a Decision
+
+**Principle:** Family E (temporal ordering: a stop placed before independent work leaves measurable progress undone).
+
+**Trigger:** a plan's stop rule fires while a decision is pending.
+
+**Rule:** Before stopping, finish every step that does not depend on the pending decision. Then report the stop with the exact blocker, the sources checked, and the next action the decision unlocks.
+
+**Why:** witnessed 2026-12-16. The grace-plan run stopped after the saturated runs stayed red. It waited on the acceptance bar without first classifying the failures or measuring the load-gated runs the bar could use. The operator had to ask why the run had stopped.
+
+## 669. Tick a Check Step Only After the Proof It Names Exists
+
+**Principle:** Family E (temporal and ordering invariants: a record written before the check it claims has run is stale the moment the check changes the state).
+
+**Trigger:** ticking a plan step whose text names a specific check, such as a fresh-context replay, a second reviewer, or a clean-room run.
+
+**Rule:** Tick the step only after the named check's output is in the run log. A same-context run does not satisfy a fresh-context step, and a summary of the check does not stand in for its output. When the check cannot run in the required form, leave the step open and name the gap.
+
+**Why:** witnessed 2026-12-17 (playbook repo, plan test-disputed-review-claims, Task 1): the parent ticked the fresh-context replay step after a same-context replay. The tick was reopened when the review found the gap, and a fresh replay agent was then run.

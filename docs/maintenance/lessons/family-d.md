@@ -2056,3 +2056,24 @@ re-ticked with an EOF-bounded slice, and the local unlanded commit was
 amended before the landing. A louder shape: assert `end > start` before
 slicing, so the pass fails instead of duplicating.
 
+
+## 664. Check the Backlog and Main for an Existing Row Before Filing a New One
+
+**Principle:** Family D (single source of truth: two rows for one problem drift apart).
+
+**Trigger:** filing a backlog row for a failure that a run has just seen.
+
+**Rule:** Before creating a row, search `docs/history/backlog/` for the same `where:` path and key phrase, and re-check `main` after fetching it, because a parallel session may have filed the row. If a row exists, extend it instead of creating a second one.
+
+**Why:** witnessed 2026-12-16. A row `2026-12-16-required-suite-saturated-reds-not-fixed-by-grace.md` was already on `main` from another session. It covered two tests. The follow-up was added to that row (landed `59c698e99`) instead of as a duplicate.
+
+
+## 667. Resolve Placement From the Worktree Policy Before the First Write
+
+**Principle:** Family D (single source of truth: a generic "branch first" rule and the project's worktree policy disagree, and the skill that writes names neither).
+
+**Trigger:** a run is about to write or commit tracked files: a question record, a backlog row, a lesson, or a plan checkpoint.
+
+**Rule:** Read the project's `worktree_policy` fact and load its placement module before the first write. Under the `worktrees` policy, claim a branch with `git branch`, work in a worktree on that branch, and land it through the placement module. Never switch the primary checkout's branch. A generic "branch first" instruction does not name a worktree and does not override the policy.
+
+**Why:** witnessed 2026-12-17 (playbook repo): a run that was told to move 11 answered question files ran `git checkout -b` in the primary checkout and committed there, against `worktree_policy = "worktrees"`. The answer skill named a "resolved placement root" but not the resolver, so the run had no pointer to the policy. The same failure had been filed and closed as covered on 2026-12-16 (see lesson #668).

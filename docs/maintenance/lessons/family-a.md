@@ -1324,3 +1324,13 @@ plan entry; corpus-side discoverability only.
 **See also:** #250 (pick-time coverage re-derivation in the execution lane; the same family at the authoring pick).
 
 No instruction-file citation: corpus-side discoverability only.
+
+## 665. An Acceptance Bar Must Name the Load Band It Covers and Record the Load Per Run
+
+**Principle:** Family A (equivalence-class coverage: a test pins one cell of an input class, so the bar must say which cell).
+
+**Trigger:** writing an acceptance bar for a test whose result depends on host load or timing.
+
+**Rule:** State the load band the bar covers. Record the load before each run. Count a run only when it starts inside the band, and reset the streak on a run outside it or on a red run. A bar measured in one band says nothing about another band.
+
+**Why:** witnessed 2026-12-16. The same grace-2 code passed five consecutive runs at 1-minute load 8.6 to 32.3 and failed five of five runs at load 75 to 142. The 1-minute load average also lags, so wait for it to fall before the first counted run.

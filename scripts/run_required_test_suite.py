@@ -66,6 +66,7 @@ RETRY_BASE_DELAY_SECONDS = 5.0
 RETRY_PRE_PAUSE_SECONDS = 60.0
 DEFAULT_SUITE_TIMEOUT = 270.0
 DEFAULT_CLEANUP_GRACE = 2.0
+WORKER_PROCESS_LISTING_FLOOR = 1.0
 MAX_WORKERS = 8
 PYTEST_BATCH_SIZE = 16
 SAFE_METHOD_BATCHES_PER_WORKER = 1
@@ -1052,17 +1053,11 @@ def _live_process_groups(groups: set[int], *, timeout: float) -> tuple[set[int],
 
 def _cleanup_worker_descendants(grace: float) -> str | None:
     """Stop and verify detached descendants before the worker exits."""
-    started = time.monotonic()
-    deadline = started + max(0.05, grace)
-    verify_reserve = min(0.15, max(0.01, grace / 4))
-    snapshot_budget = min(0.5, max(0.1, grace / 4))
-    groups, error = _worker_process_groups(
-        os.getpid(), timeout=min(snapshot_budget, max(0.01, deadline - time.monotonic() - verify_reserve)),
-    )
+    groups, error = _worker_process_groups(os.getpid(), timeout=WORKER_PROCESS_LISTING_FLOOR)
     if error:
-        retry_budget = min(snapshot_budget, max(0.0, deadline - time.monotonic() - verify_reserve))
-        if retry_budget > 0:
-            groups, error = _worker_process_groups(os.getpid(), timeout=retry_budget)
+        groups, error = _worker_process_groups(os.getpid(), timeout=WORKER_PROCESS_LISTING_FLOOR)
+    deadline = time.monotonic() + max(0.05, grace)
+    verify_reserve = min(0.15, max(0.01, grace / 4))
     # Spawn-time registrations join the kill set even when the tree snapshot
     # finds nothing: a reparented registered descendant is invisible to the
     # live parent chain. On a snapshot error this union is read but not killed
@@ -1080,15 +1075,13 @@ def _cleanup_worker_descendants(grace: float) -> str | None:
             return f"worker could not terminate descendant group {group}: {type(exc).__name__}: {exc}"
     while time.monotonic() < deadline - verify_reserve:
         remaining = deadline - time.monotonic() - verify_reserve
-        live, error = _live_process_groups(groups, timeout=min(0.2, max(0.01, remaining)))
+        live, error = _live_process_groups(groups, timeout=WORKER_PROCESS_LISTING_FLOOR)
         if error:
             return error
         if not live:
             return None
         time.sleep(min(0.025, max(0.0, remaining)))
-    remaining, error = _live_process_groups(
-        groups, timeout=min(verify_reserve, max(0.01, deadline - time.monotonic())),
-    )
+    remaining, error = _live_process_groups(groups, timeout=WORKER_PROCESS_LISTING_FLOOR)
     if error:
         return error
     for group in remaining:
@@ -1098,8 +1091,7 @@ def _cleanup_worker_descendants(grace: float) -> str | None:
             pass
         except OSError as exc:
             return f"worker could not kill descendant group {group}: {type(exc).__name__}: {exc}"
-    remaining_time = max(0.01, deadline - time.monotonic())
-    live, error = _live_process_groups(remaining, timeout=remaining_time)
+    live, error = _live_process_groups(remaining, timeout=WORKER_PROCESS_LISTING_FLOOR)
     if error:
         return error
     if live:
