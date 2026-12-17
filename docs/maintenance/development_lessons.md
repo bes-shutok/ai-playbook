@@ -709,3 +709,4 @@ operations. Use the current execute-plan skill and runtime contract for runs.
 #669: Tick a Check Step Only After the Proof It Names Exists (family-e.md)
 #670: Test an Example's Own Wording, Not Only the Rule It Illustrates (family-h2.md)
 #671: A Sandbox Refusal Is a Retry Trigger, Not a Blocked Status (family-h2.md)
+#672: Pin a Source-Scanning Tool's Verdict When Tests Are Generated at Runtime (family-h2.md)

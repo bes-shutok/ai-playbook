@@ -32,8 +32,9 @@ Commands:
       path is gone and a `completed/` or `rejected/` copy exists), print `stale for: entries: N`
       and one line per entry; no such entries means no such line.
   archive-check --repo DIR --arm completed|superseded|rejected PLAN
-      Run before the archive move on the live plan PLAN (a direct child `.md` of
-      docs/history/plans/). Print one line per problem and exit 1 on any: `archive-check:
+      Run before the archive move on the plan PLAN (a direct child `.md` of
+      docs/history/plans/ or, for the completed arm after the move, of docs/history/plans/completed/).
+      Print one line per problem and exit 1 on any: `archive-check:
       unchecked boxes: N` (completed arm; a box is kept by an `Unchecked-box waiver: <box
       text>; exercised: <tracked repo path or commit>` line), `archive-check: missing
       disposition section` (completed and superseded arms), `archive-check: unclosed code fence`, `archive-check: still listed in
@@ -681,8 +682,8 @@ MIN_PREFIX = 12
 FOR_REGION_LINES = 60
 
 
-def _plan_argument(repo, arg):
-    """The repo-relative posix path of the live plan `arg`, or a ToolError naming the cause."""
+def _plan_argument(repo, arg, arm):
+    """The repo-relative posix path of the plan `arg`, or a ToolError naming the cause. A direct child of `completed/` is accepted for the completed arm only."""
     root = Path(repo).resolve()
     path = (Path(arg) if os.path.isabs(arg) else root / arg).resolve()
     try:
@@ -693,7 +694,8 @@ def _plan_argument(repo, arg):
         raise ToolError("plan file is missing: %s" % rel)
     if path.suffix != ".md":
         raise ToolError("plan is not a .md file: %s" % rel)
-    if PurePosixPath(rel).parent.as_posix() != PLANS_DIR:
+    allowed = [PLANS_DIR] + (["%s/completed" % PLANS_DIR] if arm == "completed" else [])
+    if PurePosixPath(rel).parent.as_posix() not in allowed:
         raise ToolError("plan is not a direct child of %s (archived or deferred path?): %s" % (PLANS_DIR, rel))
     return rel
 
@@ -788,7 +790,7 @@ def _listing_files(repo, rel):
     the plan's live, `completed/` or `rejected/` path. The folder list repeats `question_files`;
     change both together."""
     name = PurePosixPath(rel).name
-    forms = [rel] + ["%s/%s/%s" % (PLANS_DIR, arm, name) for arm in ("completed", "rejected")]
+    forms = ["%s/%s" % (PLANS_DIR, name)] + ["%s/%s/%s" % (PLANS_DIR, arm, name) for arm in ("completed", "rejected")]
     pattern = re.compile("|".join(r"(?<![\w/.-])(?:\./)?%s(?![\w/-]|\.\w)" % re.escape(f) for f in forms))
     open_dir = Path(repo) / QUESTIONS_DIR
     answered = Path(repo) / answered_dir(repo)
@@ -802,7 +804,7 @@ def cmd_archive_check(args):
     if args.arm not in ARMS:
         raise ToolError("unknown --arm %r (expected one of %s)" % (args.arm, ", ".join(ARMS)))
     _check_repo(args.repo)
-    rel = _plan_argument(args.repo, args.plan)
+    rel = _plan_argument(args.repo, args.plan, args.arm)
     lines, open_fence = _plan_lines(_read(Path(args.repo) / rel))
     problems = ["unclosed code fence"] if open_fence else []
     if args.arm == "completed":

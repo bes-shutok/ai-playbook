@@ -1707,7 +1707,7 @@ class ArchiveCheckTests(TempRepoCase):
             (self.check(plan=str(Path(outside.name) / "p.md")), "outside the repo"),
             (self.check(plan="docs/history/plans/missing.md"), "missing"),
             (self.check(plan="docs/history/plans/notes.txt"), "not a .md file"),
-            (self.check(plan=ARCH_DONE), "direct child"),
+            (self.check(arm="superseded", plan=ARCH_DONE), "direct child"),
             (self.check(plan="docs/history/plans/deferred/2026-12-01-arch.md"), "direct child"),
             (self.check(arm="archived"), "unknown --arm"),
             (self.check(repo=outside.name), "git"),
@@ -1715,6 +1715,28 @@ class ArchiveCheckTests(TempRepoCase):
         for proc, text in cases:
             with self.subTest(text=text):
                 self.assertToolError(proc, text)
+
+    # ---- a plan already at its completed path
+
+    def test_a_completed_path_plan_is_read_under_the_completed_arm(self):
+        self.plan("- [x] done\n", rel=ARCH_DONE)
+        self.assertClean(self.check(plan=ARCH_DONE))
+
+    def test_a_completed_path_plan_with_an_unticked_box_is_refused(self):
+        self.plan("- [ ] open\n", rel=ARCH_DONE)
+        self.assertRefused(self.check(plan=ARCH_DONE), "unchecked boxes: 1")
+
+    def test_a_completed_path_plan_is_refused_when_its_live_path_is_listed(self):
+        self.plan("text\n", rel=ARCH_DONE)
+        rel = QDIR + "/q.md"
+        self.put(rel, question(for_=[OTHER, ARCH]))
+        self.assertRefused(self.check(plan=ARCH_DONE), "still listed in " + rel)
+
+    def test_completed_path_is_a_tool_error_outside_the_completed_arm_or_nested(self):
+        self.plan("text\n", rel=ARCH_DONE)
+        self.plan("text\n", rel="docs/history/plans/completed/sub/x.md")
+        self.assertToolError(self.check(arm="rejected", plan=ARCH_DONE), "direct child")
+        self.assertToolError(self.check(plan="docs/history/plans/completed/sub/x.md"), "direct child")
 
     def test_control_valid_plan_passes_for_every_arm(self):
         self.plan("- [x] done\n")

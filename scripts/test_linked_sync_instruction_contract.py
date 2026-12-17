@@ -147,15 +147,17 @@ class LinkedSyncInstructionContractTest(unittest.TestCase):
         # the names still fails here.
         step3 = done.split("## Step 3: Land the branch", 1)[1].split("\n## ", 1)[0]
         self.assertIn("agents/skills/execute-plan/worktree-first.md", step3)
+        # Re-aimed 2026-12-18: commit 0728fed10 rewrote Step 3; the delegation
+        # now names the Landing and removal section and Lifecycle steps 4-6.
         self.assertIn(
-            "artifact transfer verification, worktree removal, and kept-branch "
-            "reporting follow the loaded placement module (`placement-worktrees.md`",
+            "Use **Landing and removal (done Step 3, worktrees arm)** (with "
+            "**Lifecycle** steps 4 through 6) in `placement-worktrees.md`",
             step3)
         self.assertIn(
-            "deletes its worktree under the worktrees resolution only after the run's "
-            "gitignored artifacts are transferred out and verified", standard)
-        self.assertIn("when that transfer cannot be verified, the worktree remains "
-                      "alongside the kept branch", standard)
+            "A failed or stopped run deletes its worktree and keeps its branch, "
+            "after step 5 passes for its artifacts.", standard)
+        self.assertIn("When the transfer cannot be verified, or the branch still "
+                      "carries commits the base branch lacks, keep both", standard)
         # Both readings stay anchored in the lifecycle standard the sentence names.
         self.assertIn("Transfer the artifacts out and verify", standard)
         self.assertIn("after step 5 passes for its artifacts", standard)

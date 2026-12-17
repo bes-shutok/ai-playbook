@@ -3,7 +3,7 @@ worth: yes
 reason: in a sandboxed Claude Code session the skill-gate marker write is refused, and the recipe forbids widening the sandbox, so every plan authoring run stops to ask the operator
 where: agents/hooks/skill-gate/README.md (Marker WRITE RECIPE), agents/skills/maintenance/claude.md (Worktree notes)
 added: 2026-12-13
-seen: 1
+seen: 2
 level: mechanism
 ---
 # Claude sandbox refuses the skill-gate marker write
@@ -39,3 +39,17 @@ The implement worker's Bash could not write `agents/skills/` or `docs/tmp/` in i
 A per-command retry of the same learn marker write and counter reset succeeded. The sandbox was disabled for those two commands only, and no settings changed. An earlier unsandboxed marker attempt that day was denied by the auto-mode classifier (see the operator question below), so the retry outcome depends on the permission gate at the time of the call.
 
 The operator answered the question docs/history/questions/2026-12-17-marker-store-sandbox-write-allowlist.md with Option 1: add the marker folder and the learn counter path to the sandbox write list. The operator applies that settings change. This run did not verify the change. The earlier "could not write lessons" report was wrong: the run had not tried the retry. Lesson #671 records the retry rule.
+
+## Witness 2026-12-17 (session-rem daily pass)
+
+The skill-gate Edit hook refused a plan-file edit with the message that the plans skill must be invoked first. At least five refusals appear in day folder 2026-12-17T000000Z and four more in day folder 2026-12-17T212603Z, across sessions dcd80510-4424-4d96-b491-fde977a80dca and 078d946c-7786-49a7-81fc-f0553b4d5f34. Not established here: whether the plans skill had been invoked in those sessions, so the marker cause is unverified.
+
+## Applied-fix check (2026-12-18)
+
+At the time of the first check, the operator's Option 1 answer had put `/tmp/learn-counter-*` on the sandbox write list. A sandboxed probe still failed. Creating `/tmp/learn-counter-0-probe<pid>` returns `Operation not permitted`, and so does deleting a real counter file. Outside the sandbox both work.
+
+On this machine `/tmp` is a symlink to `private/tmp`. The same sandbox list names `/tmp/claude` and `/private/tmp/claude` as two separate entries. At that time the counter path was listed only in the `/tmp` form, so the symlink form was the likely cause.
+
+Verified (2026-12-18, fresh session). The operator replaced the entry with `/private/tmp/learn-counter-*`. It is the only counter entry on the list. A sandboxed probe passed with no bypass. The command `T=/tmp/learn-counter-0-probe$$; touch $T && rm $T && echo ok` printed `ok` and exited 0. The passing probe supports the symlink diagnosis. It is one observation, not a separate test of the mechanism. The marker folder entry holds no symlink and was not probed here.
+
+Before the correction, each counter reset needed a sandbox-disabled retry of the exact path. The retry witness above records this. The open plan docs/history/plans/2026-12-14-retire-boundary-learn.md removes the counter duty and would make this half moot.

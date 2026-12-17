@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # land_squash.sh: land a task branch on the base branch with rebase, test, fast-forward.
 #
-#   land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack] [--preserve-commits]
+#   land_squash.sh land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack] [--preserve-commits] [--archive-no-note <plan-path>]
 #
 # Outside the lock: squash the branch to one commit (in its own worktree), or
 # preserve its commits when explicitly requested, rebase it onto the base, run
@@ -28,6 +28,21 @@
 # `lean-check: ` lines (the pinned consumption line, a skip note) are printed
 # once, only after the merge commits; never cause_check's own contract OUTCOME
 # line. This script writes no files.
+#
+# Archive gate: after the lean check, each plan the squash archives (a top-level
+# plan renamed into plans/completed/, or a single-file plan added there) is looked
+# up for an execution note (`*-plan-review-<slug>-exec-r<N>.md`) in the reviews
+# home of the branch checkout and of the primary. A plan with no note stops the
+# landing before the merge; the branch is kept (blocking since the operator's
+# answer of 2026-12-18 in docs/history/questions/). The operator can waive the stop for one
+# plan on one landing with `--archive-no-note <plan-path>` (repeatable); the waived plan then gets
+# a warning line instead. The archive-check runs on
+# that plan too, and its findings (each archive-check problem, an archive-check
+# that could not run, or no resolvable reviews home) print once, after the merge commits or
+# before a note stop, as `land_squash: warning: ...` lines. Those warnings stay warning-only
+# (review 2027-03-17) and never change an exit code. Fail-open by design: when no reviews
+# home resolves (no facts file, or no reviews_dir), no execution note can exist to find, so the
+# plan gets a warning line instead of a stop.
 #
 # Exit codes (scripts/OUTCOME_CONTRACT.md): 0 landed, 1 stopped (report the branch),
 # 3 usage error. Env: LAND_SQUASH_LOCK_WAIT_SECS (default 300).
@@ -75,11 +90,11 @@ holder_facts() {
   HOLDER_FACTS="(holder $branch at $tip, $age)"
 }
 
-[[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack] [--preserve-commits]"
+[[ "${1:-}" == "land" ]] || usage_error "usage: land <task-branch> --test-cmd <cmd> [--primary <path>] [--base main] [--operator-ack] [--preserve-commits] [--archive-no-note <plan-path>]"
 shift
 BRANCH="${1:-}"; [[ -n "$BRANCH" ]] || usage_error "missing task branch"
 shift
-TEST_CMD=""; PRIMARY=""; BASE="main"; ACK_FLAG=""; PRESERVE_COMMITS=0
+TEST_CMD=""; PRIMARY=""; BASE="main"; ACK_FLAG=""; PRESERVE_COMMITS=0; WAIVED_PLANS=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --test-cmd) TEST_CMD="${2:-}"; shift 2 ;;
@@ -87,6 +102,7 @@ while [[ $# -gt 0 ]]; do
     --base) BASE="${2:-}"; shift 2 ;;
     --operator-ack) ACK_FLAG="--operator-ack"; shift ;;
     --preserve-commits) PRESERVE_COMMITS=1; shift ;;
+    --archive-no-note) [[ -n "${2:-}" ]] || usage_error "--archive-no-note needs a plan path"; WAIVED_PLANS+="$2"$'\n'; shift 2 ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -164,15 +180,23 @@ merge_locked() {
 # Sets PLANS to the top-level plans changed between $1 and $2, one path per line: the base-side path, plus the
 # head-side path of a plan that was renamed out of an archive folder (a reactivated plan).
 # A failing listing stops the landing: no plan list must never read as "no plan changed".
+# Also sets ARCHIVES to the archive-move head-side paths, one per line.
 changed_plans() {
   local listing status p1 p2 top='^docs/history/plans/([^/]+\.md|[^/]+/PLAN\.md)$'
+  local live_md='^docs/history/plans/[^/]+\.md$' done_md='^docs/history/plans/completed/[^/]+\.md$'
   listing="$(git -C "$WT" diff --name-status -M -z "$1" "$2" -- docs/history/plans/ | tr '\0' '\n')" \
     || stop "cannot list the plan changes"
   PLANS=""
+  ARCHIVES=""
   while IFS= read -r status; do
     IFS= read -r p1
     p2=""
     case "$status" in R*|C*) IFS= read -r p2 ;; esac
+    # Archive moves (head-side path): a top-level plan renamed into completed/, or a file added there.
+    case "$status" in
+      R*) if [[ "$p1" =~ $live_md && "$p2" =~ $done_md ]]; then ARCHIVES+="$p2"$'\n'; fi ;;
+      A*) if [[ "$p1" =~ $done_md ]]; then ARCHIVES+="$p1"$'\n'; fi ;;
+    esac
     case "$p1" in
       docs/history/plans/completed/*|docs/history/plans/deferred/*|docs/history/plans/rejected/*)
         p1="" ;;
@@ -226,14 +250,90 @@ lean_check() {
   done <<< "$PLANS"
 }
 
+# The reviews home of checkout $1 as one absolute directory, or nothing. A checkout with no facts file
+# or no reviews_dir contributes none; a relative value is anchored at that checkout root.
+reviews_home() {
+  python3 -c '
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import facts_paths
+v = facts_paths.resolve_toml_key_raw(sys.argv[2], "reviews_dir")
+if v:
+    p = os.path.expanduser(v)
+    p = p if os.path.isabs(p) else os.path.join(sys.argv[2], p)
+    if os.path.isdir(p):
+        print(os.path.realpath(p))
+' "$SCRIPT_DIR" "$1" 2>/dev/null </dev/null || true
+}
+
+# Buffer one line per finding for each plan this attempt archives. A plan with no execution note is
+# collected in ARCHIVE_NOTE_MISSING and stops the landing (see the caller); other findings are
+# warning lines printed after the merge or before such a stop. Recomputed on every attempt.
+archive_checks() {
+  local plan name slug root home homes="" found m suffix out rc last lines
+  ARCHIVE_WARN_LINES=""
+  ARCHIVE_NOTE_MISSING=""
+  ARCHIVE_HOMES=""
+  [[ -n "$ARCHIVES" ]] || return 0
+  for root in "$WT" "$PRIMARY"; do
+    home="$(reviews_home "$root")"
+    [[ -n "$home" ]] || continue
+    printf '%s' "$homes" | grep -qxF -- "$home" && continue
+    homes+="$home"$'\n'
+  done
+  ARCHIVE_HOMES="$homes"
+  while IFS= read -r plan; do
+    [[ -n "$plan" ]] || continue
+    name="$(basename "$plan" .md)"
+    slug="$(printf '%s' "${name#????-??-??-}" | tr 'A-Z' 'a-z')"
+    if [[ -z "$homes" ]]; then
+      ARCHIVE_WARN_LINES+="land_squash: warning: reviews home unresolved for $plan"$'\n'
+    else
+      found=0
+      while IFS= read -r home; do
+        [[ -n "$home" ]] || continue
+        for m in "$home"/*-plan-review-"$slug"-exec-r[0-9]*.md; do
+          [[ -s "$m" ]] || continue
+          suffix="${m##*-exec-r}"; suffix="${suffix%.md}"
+          [[ "$suffix" =~ ^[0-9]+$ ]] && found=1
+        done
+      done <<< "$homes"
+      if [[ "$found" -ne 1 ]]; then
+        if printf '%s' "$WAIVED_PLANS" | grep -qxF -- "$plan"; then
+          ARCHIVE_WARN_LINES+="land_squash: warning: $plan: no execution note, waived by --archive-no-note"$'\n'
+        else
+          ARCHIVE_NOTE_MISSING+="$plan"$'\n'
+        fi
+      fi
+    fi
+    out="$(python3 "$SCRIPT_DIR/cause_check.py" archive-check --repo "$WT" --arm completed "$plan" 2>/dev/null </dev/null)"
+    rc=$?
+    last="$(printf '%s\n' "$out" | awk 'NF { l = $0 } END { print l }')"
+    case "$rc:$last" in
+      0:OUTCOME:*|1:OUTCOME:*)
+        lines="$(printf '%s\n' "$out" | P="$plan" awk 'index($0, "archive-check: ") == 1 { print "land_squash: warning: " ENVIRON["P"] ": " $0 }')"
+        [[ -z "$lines" ]] || ARCHIVE_WARN_LINES+="$lines"$'\n' ;;
+      *) ARCHIVE_WARN_LINES+="land_squash: warning: archive-check could not run for $plan"$'\n' ;;
+    esac
+  done <<< "$ARCHIVES"
+}
+
 [[ -f "$SCRIPT_DIR/cause_check.py" ]] || usage_error "cause_check.py not found beside land_squash.sh"
 
 for attempt in 1 2; do
   if prepare; then
     (cd "$WT" && bash -c "$TEST_CMD") || stop "tests failed (before the lock)"
     lean_check
+    archive_checks
+    if [[ -n "$ARCHIVE_NOTE_MISSING" ]]; then
+      [[ -z "$ARCHIVE_WARN_LINES" ]] || printf '%s' "$ARCHIVE_WARN_LINES"
+      missing="${ARCHIVE_NOTE_MISSING%$'\n'}"; missing="${missing//$'\n'/, }"
+      homes="${ARCHIVE_HOMES%$'\n'}"; homes="${homes//$'\n'/, }"
+      stop "archive without an execution note: $missing (no non-empty *-plan-review-<slug>-exec-r<N>.md in: $homes; write it, then land again)"
+    fi
     if merge_locked; then
       [[ -z "$LEAN_CHECK_LINES" ]] || printf '%s' "$LEAN_CHECK_LINES" | awk 'NF && !seen[$0]++'
+      [[ -z "$ARCHIVE_WARN_LINES" ]] || printf '%s' "$ARCHIVE_WARN_LINES"
       echo "land_squash: landed $BRANCH on $BASE"; outcome pass; exit 0
     fi
     echo "land_squash: attempt $attempt: $BASE moved or the merge refused"

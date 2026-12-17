@@ -8,7 +8,7 @@ Triggers: T1 yes, T2 yes, T3 no, T4 no
 Resolution: operator
 Operator decision: docs/history/questions/2026-12-14-session-rem-replaces-boundary-learn.md
 Execution dependency: docs/history/plans/2026-12-14-session-rem-since-last-run.md (land first)
-External gate: 2026-12-23
+External gate: 2026-12-18
 Plan review record: the review series .ai-playbook/reviews/2026-12-14-plan-review-retire-boundary-learn-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 4.5h total, largest task 1.5h
 Executed: no
@@ -25,7 +25,7 @@ Executed: no
 - shadow week: the seven daily session-rem runs after Part 1 lands, while boundary learn still runs.
 - shadow window: the time range those seven runs cover.
 - learn-filed item: one backlog row, lesson, or instruction-rule change that a learn run wrote during the shadow window.
-- day folder: the output folder of one default session-rem window, `<output root>/session-rem/<window stem>/` (`digest.md`, `records.jsonl`, `coverage.json`, and the run summary). Manual-run folders under `session-rem/manual/` are not day folders; of two folders with overlapping windows only the one with the greater window end counts.
+- day folder: the output folder of one default session-rem window, `<output root>/session-rem/<window stem>/` (`digest.md`, `records.jsonl`, `coverage.json`, and the run summary). A replayed day also counts: a run with the landed reader that digests one whole UTC day, filed directly under `session-rem/` and marked consolidated, with its run summary naming the replay. A replayed day may predate Part 1's landing. Manual-run folders under `session-rem/manual/` are not day folders; of two folders with overlapping windows only the one with the greater window end counts.
 - output root: the folder that holds the `session-rem/` folder, resolved from the `metrics_dir` facts key in the primary checkout (fallback `.ai-playbook/metrics`).
 - on-demand learn: a learn run the operator asks for by name.
 - shadow report: `docs/history/release-evidence/retire-boundary-learn/shadow-comparison.md`, the tracked report Task 1 writes; its first line is `Status: clear` or `Status: blocked`, and its second line is `History:` followed by the first lines of earlier reports, oldest first (empty on the first report). It names items by path, commit, agent, session id, and day folder by window stem, and quotes no transcript text or absolute path.
@@ -78,8 +78,8 @@ Follow-up disposition: a shadow-week miss with a fixable cause becomes a backlog
 - assume the shadow comparison is a reading task; basis: matching a learn-filed item to a digest card needs judgment.
 - assume session-rem's filing through learn keeps learn's own skill-gate marker recipe for corpus writes; basis: the recipe belongs to learn (`agents/skills/learn/SKILL.md`, Writing project lessons corpus), not to its callers.
 - assume this plan's operator decision supersedes the 2026-11-23 operator answer that the maintenance learn entry cites (end-of-session lesson step kept in done) and the 2026-12-13 answer `docs/history/questions/answered/2026-12-13-compaction-rule-on-automatic-compaction.md` (the current Compaction wording); basis: `docs/history/questions/2026-12-14-session-rem-replaces-boundary-learn.md` moves that step to the daily pass and removes the rule.
-- assume the External gate date is an estimate (Part 1 landing plus seven days); basis: Task 1 checks the seven joined day folders itself and ends in an operator stop when they are not there yet.
-Decision points requiring a grill: done Step 1: remove, learn on demand only (user, 2026-12-14, Task 3); cutover: shadow week first (user, 2026-12-14, Task 1 and the External gate line); worker coverage: digest child runs (user, 2026-12-14, Part 1)
+- assume the External gate date is the date replays can first run; basis: Task 1 checks the seven whole-day folders itself and ends in an operator stop when they are not there yet.
+Decision points requiring a grill: done Step 1: remove, learn on demand only (user, 2026-12-14, Task 3); cutover: shadow week first (user, 2026-12-14, Task 1 and the External gate line); worker coverage: digest child runs (user, 2026-12-14, Part 1); replayed whole days count as day folders, and the External gate moves to 2026-12-18 (user, 2026-12-18, Terms day folder, Task 1 week check, and the External gate line)
 
 ## Evaluation Criteria
 
@@ -165,7 +165,7 @@ Files:
 - `docs/history/release-evidence/retire-boundary-learn/shadow-comparison.md` *(new)*
 
 - [ ] Read the day folders from the output root of the primary checkout (resolve `metrics_dir` from the primary checkout's facts file; a worktree run reads that path, never its own `.ai-playbook/`). [class: REPOSITORY_TEST]
-- [ ] Week check: count only day folders (default runs under `<output root>/session-rem/`, `manual/` skipped, overlapping reruns counted once). Given fewer than seven whose windows start after Part 1's landing commit and join without a gap, expects an operator stop with reason `shadow week incomplete` naming the folders found and a proposed later gate date, no shadow report written, and Task 1 unticked. The question asks the operator to confirm the date; when the answer gives one, the answer step edits this plan's `External gate` line to it, so the plan does not dispatch again before that date. [class: REPOSITORY_TEST]
+- [ ] Week check: count only whole-day folders (default runs or replays, one per UTC day, under `<output root>/session-rem/`, `manual/` skipped). Given fewer than seven distinct whole days, or no whole-day folder for 2026-12-16 and 2026-12-17, expects an operator stop with reason `shadow week incomplete` naming the folders found and a proposed later gate date, no shadow report written, and Task 1 unticked. The question asks the operator to confirm the date; when the answer gives one, the answer step edits this plan's `External gate` line to it, so the plan does not dispatch again before that date. [class: REPOSITORY_TEST]
 - [ ] Witness: given that operator stop in a maintenance child, with the new question file open, listed for this plan, landed, and passing `lint-question`, expects the child recorded with `outcome_reason` `needs-operator` and `consecutive_failures` unchanged; given a second stop after the first file was answered, expects a new open file, not an extension of the answered one. [class: REPOSITORY_TEST]
 - [ ] Build the learn-filed item list from three sources: the `committed:` receipts and `task_boundary:` manifest rows of execute-plan runs in the shadow window; the learn commits of done closeouts in the window; and every commit in the window whose touched paths include backlog rows, lesson corpora, or instruction files. When a commit bundles learn paths with task paths, list only the learn paths. Given a window whose only learn item rode inside a task commit, expects that item on the list. [class: REPOSITORY_TEST]
 - [ ] For each item, record: the item path and commit; the session it came from (agent, session id); and either the card match (day folder and card from a window that starts before the item's commit) or the reason no card shows it. An item whose only session-rem trace is that session-rem met the row learn already wrote is unmatched. [class: REPOSITORY_TEST]

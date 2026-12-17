@@ -11,7 +11,7 @@ Cause evidence: agents/skills/review-plan/SKILL.md:53 335f9da0d
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-17-plan-review-review-plan-in-session-path-runtime-scope-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 0.5h total, largest task 0.5h
-Executed: no
+Executed: yes
 
 ## Terms
 
@@ -148,8 +148,16 @@ Files:
 - `agents/skills/review-plan/SKILL.md`
 - `agents/skills/plans/plan-quality-gate.md`
 
-- [ ] Re-run the dry patch of probe 4 on the unedited files: given the three anchors, expects each occurs once, `git diff --numstat` shows `1 1` for each edited line, and the budget gate shows 0 ceiling breaches. Restore the files with `git checkout --`. Any other result stops the task and corrects the plan. [class: REPOSITORY_TEST]
-- [ ] Replace the three anchors with the new text from Gist & Examples, each in place on its own physical line, with the Edit tool (no new line, no helper). Given the edits, expects the first three Validation Commands to print 0, 1, 1 and the numstat to show equal added and removed counts per file. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the Validation Commands: given the edits, expects the results stated there. A positive net line count or a budget breach stops the task and goes to the operator. [class: REPOSITORY_TEST]
-- [ ] Run the public hygiene scan and review the full diff of both files for anything beyond the three edits: given the edits, expects `bash scripts/scan-public-hygiene.sh` exits 0 and the diff holds only the three lines. [class: REPOSITORY_TEST]
-- [ ] Commit: `review-plan: launch the workers first and keep the in-session path for failed launches` [class: IMPLEMENTATION_REQUIRED]
+- [x] Re-run the dry patch of probe 4 on the unedited files: given the three anchors, expects each occurs once, `git diff --numstat` shows `1 1` for each edited line, and the budget gate shows 0 ceiling breaches. Restore the files with `git checkout --`. Any other result stops the task and corrects the plan. [class: REPOSITORY_TEST]
+- [x] Replace the three anchors with the new text from Gist & Examples, each in place on its own physical line, with the Edit tool (no new line, no helper). Given the edits, expects the first three Validation Commands to print 0, 1, 1 and the numstat to show equal added and removed counts per file. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the Validation Commands: given the edits, expects the results stated there. A positive net line count or a budget breach stops the task and goes to the operator. [class: REPOSITORY_TEST]
+- [x] Run the public hygiene scan and review the full diff of both files for anything beyond the three edits: given the edits, expects `bash scripts/scan-public-hygiene.sh` exits 0 and the diff holds only the three lines. [class: REPOSITORY_TEST]
+- [x] Commit: `review-plan: launch the workers first and keep the in-session path for failed launches` [class: IMPLEMENTATION_REQUIRED]
+
+## Disposition
+
+Executed 2026-12-18. The Step 2 sentence and the two template sentences were reworded in place. Result: the old phrase is gone, the new sentence occurs once on line 53, numstat shows 1/1 and 2/2 (net 0), the budget gate shows 0 ceiling breaches, and the em-dash and hygiene scans exit 0. The answered question already listed this plan in its `for:` list, so no edit to it was needed.
+
+## Disposition of question file
+
+The operator answer `docs/history/questions/answered/2026-12-15-review-panel-in-session-path-never-expires.md` (option 1) is implemented by this plan; the file stays in `answered/`.

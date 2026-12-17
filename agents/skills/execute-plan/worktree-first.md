@@ -2,7 +2,7 @@
 
 Every plan-authoring and plan-execution run resolves its placement from the project facts' persisted `worktree_policy` key under the Project worktree policy below.
 
-Every other run that writes tracked files (investigate entries, backlog capture, learn artifacts, plan checkpoints) resolves its placement the same way.
+Every other run that writes or creates tracked files (investigate entries, backlog capture, learn artifacts, plan checkpoints, a new untracked skill) resolves its placement the same way before the first write, and discloses edit locations per its loaded placement module.
 
 This file is the choice-neutral resolver. It carries no placement-specific procedure: after resolving, load ONLY the one placement module the dispatch table below names.
 

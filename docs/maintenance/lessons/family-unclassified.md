@@ -1700,6 +1700,8 @@ No instruction-file citation: corpus-side discoverability only.
 
 **Why:** witnessed twice in one repository: a red test suite was committed because the suite command was piped through a summarizer before the `&&` commit, and earlier a hygiene scan's failing status was chained into a commit with a separator. Both commits carried failing-gate changes. The fixed shape captures `rc` from the gate itself and makes the commit conditional on it; the summary tail stays for human output only.
 
+Third witness (2026-12-18, playbook repo): a chained `archive-check && ...` let the archive move run after the check returned 1, and the summary reported the move as a success. The check's own exit code, captured before the move, is the gate.
+
 **See also:** #38 (owner).
 
 ## 609. A review fold that tightens a reader predicate lands its writer in the same fold

@@ -37,7 +37,7 @@ One skill reads every agent's past sessions through one bundled digest reader, f
 - **facts document:** the gitignored `.ai-playbook/facts.md` whose opening TOML block carries project keys.
 - **harvest-owned output directory:** `<output root>/session-rem/friction-audit`, the friction-reader output folder the daily pass always uses, so its checkpoints advance from run to run and stay separate from the weekly audit's; a manual run uses its own root's friction folder instead.
 - **data map:** the `## Data map` section of `docs/maintenance/recurring-tasks/friction-audit.md`, the single home of the store shapes.
-- **candidate:** a repeated pattern the `distill` command reports with its count, sessions, days, agents, and source quotes; the **evidence bar** it must show is 3 distinct sessions on 2 distinct days.
+- **candidate:** a repeated pattern the `distill` command reports with its count, sessions, days, agents, and source quotes.
 - **monthly report:** `<output root>/session-rem/monthly/<date>/candidates.md`, the report a **monthly folder** (the dated folder under `session-rem/monthly/`) holds beside its `proposals.md`.
 
 ## Configuration (from facts document)
@@ -114,7 +114,7 @@ Read the README skill catalog first, so nothing is proposed twice: a pattern an 
 
 ### Gather
 
-When the due rule holds, run the `distill` command from the skill folder under the memory guard:
+When the due rule holds, run the `distill` command from the skill folder under the memory guard, whose computed candidates each show the evidence bar of 3 distinct sessions on 2 distinct days:
 
 ```text
 ../../../scripts/py_guard.sh python3 scripts/session_digest.py distill

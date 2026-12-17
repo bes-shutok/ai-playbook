@@ -1,8 +1,6 @@
 ---
 asked: 2026-12-17
-for:
-  - docs/history/backlog/2026-12-17-exec-lane-skipped-execute-plan-gates.md
-  - docs/history/plans/2026-12-17-inline-run-archives-without-gate.md
+for: []
 answer: "Warning-only (Recommended): option 1, a warning-only landing check, answered in chat on 2026-12-17."
 ---
 

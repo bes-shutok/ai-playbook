@@ -39,12 +39,12 @@ Before finalizing a new or updated plan, run the `review-plan` skill as a sub-ag
 **Execution:**
 Launch a sub-agent with the `review-plan` instructions.
 It runs the five-worker panel from `review-agents/review-panel-selection.md`.
-Workers load several lenses and launch no nested review agents.
+Workers load several lenses and launch no nested review agents of their own.
 
 **Sub-agent prompt template:**
 ```
 You are running the review-plan skill. Review the following implementation plan with the five-worker
-panel from review-panel-selection.md. Apply severity-calibration.md and do not launch nested review agents.
+panel from review-panel-selection.md. Apply severity-calibration.md and tell each worker to launch no nested review agents.
 
 Follow review-plan Step 1 for source and direct-consumer reads. The plan file is READ-ONLY for you:
 record findings only in the review record, never edit the plan.

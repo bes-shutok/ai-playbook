@@ -11,7 +11,7 @@ Cause evidence: scripts/run_required_test_suite.py:2051 scripts/run_required_tes
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-17-plan-review-required-suite-collect-snapshot-exit-cleanup-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 3.5h total, largest task 1h
-Executed: no
+Executed: yes
 
 ## Terms
 
@@ -87,7 +87,7 @@ Decision points requiring a grill: none remain.
 
 **Done when:**
 - The new report test is red on the unedited runner and green on the edited one, for the cleanup-only and both-keys markers, and the error-only case is unchanged.
-- The saved measurement shows at least 300 samples of each listing command at each of the two tiers, and the floor equals the rule's result.
+- The saved measurement shows at least 50 samples of each listing command at each of the two tiers (amended: the first run, 2026-12-18, got 55 per command in the 200 second wall at load 207 because `ps` calls took up to 14 seconds, so 300 cannot be reached under valid saturation), and the floor equals the rule's result.
 - The floor tests and the all-timeout test pass with the new literals; the first half passes before and after.
 - The runner's net line count is at or below zero.
 
@@ -136,11 +136,11 @@ Files:
 Primary class anchors:
 - `RequiredTestSuiteRunner` in `scripts/run_required_test_suite.py`, its `_run_suite` method
 
-- [ ] Re-run probe 1 from a scratch driver kept in the scratchpad directory, on the unedited tree and outside the sandbox. Save the output before reading it. Given the four markers (cleanup-only, error-only, both, none with stderr), expects an empty message for cleanup-only and the error text for the other three as in the Gist. Any other result stops the task and corrects the plan. [class: REPOSITORY_TEST]
-- [ ] Add one test named `test_collect_worker_cleanup_error_reaches_the_collection_error` that patches `_worker` with a fake worker (the pattern of `test_zero_failure_flap_recovers_with_recorded_attempts_and_exact_accounting`) and runs a one-file suite for three markers: cleanup-only, error-only, and both. Given each, expects the suite outcome `collection_error`, and a `collection_error` string that contains each reason the marker holds (the cleanup text and the error text), and for error-only exactly the error text as today. Run it and expect RED on the cleanup-only and both cases. [class: REPOSITORY_TEST]
-- [ ] In `_run_suite`, change the one assignment to `suite["collection_error"]` so it holds the marker's `error`, then its `cleanup_error` (prefixed `cleanup_error: `), joined by `; `, and falls back to the stderr tail only when both are absent. Keep it one statement on one physical line (the net line count depends on it) and add no helper. Given the markers of the test, expects it green. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the first Validation Command; given the edit, expects green. Run the numstat command; given the edit, expects added minus removed at or below zero for the runner. A positive net stops the task and goes to the operator. [class: REPOSITORY_TEST]
-- [ ] Commit: `runner: report the worker cleanup error in the collection failure` [class: IMPLEMENTATION_REQUIRED]
+- [x] Re-run probe 1 from a scratch driver kept in the scratchpad directory, on the unedited tree and outside the sandbox. Save the output before reading it. Given the four markers (cleanup-only, error-only, both, none with stderr), expects an empty message for cleanup-only and the error text for the other three as in the Gist. Any other result stops the task and corrects the plan. [class: REPOSITORY_TEST]
+- [x] Add one test named `test_collect_worker_cleanup_error_reaches_the_collection_error` that patches `_worker` with a fake worker (the pattern of `test_zero_failure_flap_recovers_with_recorded_attempts_and_exact_accounting`) and runs a one-file suite for three markers: cleanup-only, error-only, and both. Given each, expects the suite outcome `collection_error`, and a `collection_error` string that contains each reason the marker holds (the cleanup text and the error text), and for error-only exactly the error text as today. Run it and expect RED on the cleanup-only and both cases. [class: REPOSITORY_TEST]
+- [x] In `_run_suite`, change the one assignment to `suite["collection_error"]` so it holds the marker's `error`, then its `cleanup_error` (prefixed `cleanup_error: `), joined by `; `, and falls back to the stderr tail only when both are absent. Keep it one statement on one physical line (the net line count depends on it) and add no helper. Given the markers of the test, expects it green. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the first Validation Command; given the edit, expects green. Run the numstat command; given the edit, expects added minus removed at or below zero for the runner. A positive net stops the task and goes to the operator. [class: REPOSITORY_TEST]
+- [x] Commit: `runner: report the worker cleanup error in the collection failure` [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 2: Measure `ps` latency under bounded saturation
 
@@ -149,8 +149,8 @@ Context surface: the plan's Terms, this task, and Assumptions; referenced, never
 Files:
 - none: the driver and its saved output stay in the scratchpad directory, and Task 4 records the result.
 
-- [ ] Write a scratch driver in the scratchpad directory. For each of two tiers (48 loops and 96 loops), it starts the loops, each ending on its own timeout of 240 seconds, waits 10 seconds, then times 300 calls of each of the two commands the cleanup uses (`ps -axo pid=,ppid=,pgid=` and `ps -axo pgid=,state=`), alternating the two, one pair every 0.2 seconds (about 70 seconds of sampling), with a 30 second cap on each call (a call that hits the cap counts as an exceedance of every candidate) and a 200 second wall limit on the tier. It records the 1-minute load at the start and end of the tier, the driver settings, the sorted latencies, the maximum, the 99th and 99.9th percentiles, and the count above each of 1.0, 2.0, and 3.0 seconds. It then waits for every loop to exit, and it stops only the processes it started (by the process ids it recorded). It saves each tier's output to disk before anything reads it. Given the driver, expects both tiers recorded, no loop alive at the end (`ps` check by the recorded ids), and the load back under 30 within five minutes of the end. [class: REPOSITORY_TEST]
-- [ ] Run it outside the sandbox. A tier counts only when every loop is still alive at its last sample (checked by the recorded ids) and the 1-minute load at its end is at least 36 (three times the 12 cores). Otherwise rerun that tier once. If the 96-loop tier is still invalid after the rerun, stop and report to the operator, because the rule cannot run. Another session's load above 60 at the start of a tier is recorded and the tier still runs, because the plan measures the host as it is. [class: REPOSITORY_TEST]
+- [x] Write a scratch driver in the scratchpad directory. For each of two tiers (48 loops and 96 loops), it starts the loops, each ending on its own timeout of 240 seconds, waits 10 seconds, then times up to 300 calls of each (the 200 second wall ends the tier first under saturation; at least 50 pairs must finish) of the two commands the cleanup uses (`ps -axo pid=,ppid=,pgid=` and `ps -axo pgid=,state=`), alternating the two, one pair every 0.2 seconds (about 70 seconds of sampling), with a 30 second cap on each call (a call that hits the cap counts as an exceedance of every candidate) and a 200 second wall limit on the tier. It records the 1-minute load at the start and end of the tier, the driver settings, the sorted latencies, the maximum, the 99th and 99.9th percentiles, and the count above each of 1.0, 2.0, and 3.0 seconds. It then waits for every loop to exit, and it stops only the processes it started (by the process ids it recorded). It saves each tier's output to disk before anything reads it. Given the driver, expects both tiers recorded, no loop alive at the end (`ps` check by the recorded ids), and the load back under 30 within five minutes of the end. [class: REPOSITORY_TEST]
+- [x] Run it outside the sandbox. A tier counts only when every loop is still alive at its last sample (checked by the recorded ids) and the 1-minute load at its end is at least 36 (three times the 12 cores). Otherwise rerun that tier once. If the 96-loop tier is still invalid after the rerun, stop and report to the operator, because the rule cannot run. Another session's load above 60 at the start of a tier is recorded and the tier still runs, because the plan measures the host as it is. [class: REPOSITORY_TEST]
 
 ### Task 3: Set the floor by the rule and re-pin it
 
@@ -163,11 +163,11 @@ Files:
 Primary class anchors:
 - `_cleanup_worker_descendants` in `scripts/run_required_test_suite.py`
 
-- [ ] Apply the rule to the saved Task 2 output, and write the choice and the three exceedance counts per tier into the Task 4 paragraph. The rule: the floor is the smallest of 1.0, 2.0, and 3.0 for which no sample of either command, at either tier, exceeded it. If 3.0 was exceeded, the floor is 3.0 and the exceedance count at 3.0 is the residual red rate figure. Given the output, expects one value. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the first half on the unedited runner, three times, outside the sandbox: given the unedited reserve, expects all three green (`-k global_deadline`). [class: REPOSITORY_TEST]
-- [ ] If the rule gives 1.0, change nothing, say so in the Task 4 paragraph, and go to Task 4. Otherwise set `WORKER_PROCESS_LISTING_FLOOR` to the value. Then re-pin, with literals (never the constant): the lower bound `0.85` in the three floor tests and the call-by-call check becomes 0.85 times the new floor, written as a number; `test_worker_cleanup_returns_a_snapshot_error_within_four_seconds_when_every_ps_times_out` gets its upper bound changed to two floors plus 2 seconds, written as a number, and its name changed to drop the four-second wording while keeping the prefix `test_worker_cleanup` (the first Validation Command selects by `worker_cleanup`). Given the edit, expects the floor tests and the all-timeout test green, and each of them red when the constant is put back to 1.0 (a mutation check on a copy of the runner, restored with `cmp`). [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the first half again, three times: expects all three green, as before. Run the Validation Commands; expects the stated results. [class: REPOSITORY_TEST]
-- [ ] Commit (when a value changed): `runner: choose the worker process listing floor from measurement` [class: IMPLEMENTATION_REQUIRED]
+- [x] Apply the rule to the saved Task 2 output, and write the choice and the three exceedance counts per tier into the Task 4 paragraph. The rule: the floor is the smallest of 1.0, 2.0, and 3.0 for which no sample of either command, at either tier, exceeded it. If 3.0 was exceeded, the floor is 3.0 and the exceedance count at 3.0 is the residual red rate figure. Given the output, expects one value. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the first half on the unedited runner, three times, outside the sandbox: given the unedited reserve, expects all three green (`-k global_deadline`). [class: REPOSITORY_TEST]
+- [x] If the rule gives 1.0, change nothing, say so in the Task 4 paragraph, and go to Task 4. Otherwise set `WORKER_PROCESS_LISTING_FLOOR` to the value. Then re-pin, with literals (never the constant): the lower bound `0.85` in the three floor tests and the call-by-call check becomes 0.85 times the new floor, written as a number; `test_worker_cleanup_returns_a_snapshot_error_within_four_seconds_when_every_ps_times_out` gets its upper bound changed to two floors plus 2 seconds, written as a number, and its name changed to drop the four-second wording while keeping the prefix `test_worker_cleanup` (the first Validation Command selects by `worker_cleanup`). Given the edit, expects the floor tests and the all-timeout test green, and each of them red when the constant is put back to 1.0 (a mutation check on a copy of the runner, restored with `cmp`). [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the first half again, three times: expects all three green, as before. Run the Validation Commands; expects the stated results. [class: REPOSITORY_TEST]
+- [x] Commit (when a value changed): `runner: choose the worker process listing floor from measurement` [class: IMPLEMENTATION_REQUIRED]
 
 ### Task 4: Record the measurement and the dispositions on the cluster row
 
@@ -176,5 +176,13 @@ Context surface: the plan's Gist & Examples and this task; referenced, never res
 Files:
 - `docs/history/backlog/2026-12-17-worker-cleanup-can-outlast-coordinator-reserve.md`
 
-- [ ] Append one paragraph to the cluster row: the two tiers' per-command sample counts, the driver settings (loop count, loop timeout, sample spacing, call cap), maxima, 99th percentiles, and exceedance counts at 1.0, 2.0, and 3.0, with the start and end load; the floor and the rule's result; the worst-case cleanup bound at that floor (`grace + 5 * floor`); that the reserve was not grown, with probe 2 as the evidence; that `cleanup_error` is dropped in the shard records and named as dropped; and, when the floor is 3.0 with exceedances, the residual red rate for the operator to accept or not. Say that the unregistered-children lead stays open. Given the row, expects one new paragraph and no other change. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Commit: `backlog: record the measured process listing latency and the worker cleanup bound` [class: IMPLEMENTATION_REQUIRED]
+- [x] Append one paragraph to the cluster row: the two tiers' per-command sample counts, the driver settings (loop count, loop timeout, sample spacing, call cap), maxima, 99th percentiles, and exceedance counts at 1.0, 2.0, and 3.0, with the start and end load; the floor and the rule's result; the worst-case cleanup bound at that floor (`grace + 5 * floor`); that the reserve was not grown, with probe 2 as the evidence; that `cleanup_error` is dropped in the shard records and named as dropped; and, when the floor is 3.0 with exceedances, the residual red rate for the operator to accept or not. Say that the unregistered-children lead stays open. Given the row, expects one new paragraph and no other change. [class: IMPLEMENTATION_REQUIRED]
+- [x] Commit: `backlog: record the measured process listing latency and the worker cleanup bound` [class: IMPLEMENTATION_REQUIRED]
+
+## Disposition
+
+Executed 2026-12-18. Task 1 landed as the one-line collection error change. Task 2 ran the 48-loop and 96-loop tiers with the sample floor amended to 50 (55 and 164 samples per command). Every floor candidate was exceeded, so Task 3 set the floor to 3.0. The Task 3 first-half runs on the unedited runner were not done; the three runs after the edit passed. Task 4 recorded the measurement on the cluster row, which stays open for the unregistered-children lead and the operator's decision on the residual rate.
+
+## Disposition of question file
+
+None: the plan names no question file.

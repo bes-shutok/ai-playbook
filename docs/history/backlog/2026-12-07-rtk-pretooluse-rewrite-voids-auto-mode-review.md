@@ -3,7 +3,7 @@ worth: yes
 reason: the user-level rtk PreToolUse hook (matcher Bash) rewrites Bash inputs after the Claude Code auto-mode classifier reviewed the original call, so the classifier abstains on the rewritten input and the session must re-issue each novel command, one refused turn per command shape, recurring across consecutive daily windows
 where: user-level hook configuration outside this repository (the PreToolUse Bash hook in ~/.claude/settings.json) interacting with the Claude Code auto-mode permission flow
 added: 2026-12-07
-seen: 6
+seen: 8
 level: cause
 ---
 # rtk PreToolUse rewrite lands after auto-mode classification and voids the review
@@ -39,3 +39,11 @@ One Claude-runtime session in this repository (plan authoring, then learn) hit t
 ## Operator decision 2026-12-16
 
 Question `docs/history/questions/2026-12-15-command-rewrite-hook-voids-auto-mode-review.md` was answered with option 1: turn the rewrite hook off in the personal settings file and run rtk by hand when wanted. The repository holds no fix for this row. The change is the operator's own edit of `~/.claude/settings.json` (the hook entry `rtk hook claude`, matcher Bash). Close this row after the operator confirms the hook is off. The overlay re-issue rule at `agents/skills/maintenance/claude.md:64` stays until then.
+
+## Witness 2026-12-17 (session-rem daily pass)
+
+The classifier gave no verdict on a Bash call after a hook changed its input in at least 17 tool calls in the day folder 2026-12-17T000000Z (window 2026-12-16T16:44:18+00:00 to 2026-12-17T00:00:00+00:00) and more in day folder 2026-12-17T212603Z. Source: the friction signals in those folders' digest.md; no transcript text is quoted here.
+
+## Witness (2026-12-18, interactive exec, Bash call)
+
+The auto-mode classifier returned no verdict for a Bash call. Its error text said a hook had rewritten the input to `rtk read agents/skills/maintenance/claude.md` and asked the session to re-issue that exact rewritten command once. The session did not re-issue it. It read the file with the Read tool instead. The maintenance overlay in that repository names the same re-issue as the sanctioned route, so the two instructions conflict. The row's own remedy is unchanged.

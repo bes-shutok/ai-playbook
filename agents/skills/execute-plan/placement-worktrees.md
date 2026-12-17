@@ -24,7 +24,10 @@ Worktree-first.md resolves the placement and dispatches here. This module carrie
 
 3. **Work in the worktree, on its branch.**
 
+   - Capture the primary baseline (branch, commit, index, unstaged and untracked paths) before setup and the task baseline before edits. After setup and each shell reset, verify the write root and branch. At each handoff state the location, the commit state and what remains.
    - Make all edits and commits there. Make checklist-only progress edits there too.
+   - On discovering edits on primary, disclose the paths and state at once and keep the baseline. Copy only provably owned changes to a clean task destination, verifying bytes, modes and staging. On overlap, a missing baseline or a changed destination, leave both versions and name the blocker. Restoring a duplicate on primary needs the operator's informed override and a fresh identity and content check.
+   - Use minimal synthetic data. Record the exact paths this run created and dispose of only those when released, also on failure, never following links. Keep archives, shared or changed paths, links of uncertain destination and recovery material. Never scan a shared root for candidates.
    - Do not create a worktree only for a progress edit.
    - A plan checkpoint commit (`wip:`) stays on the authoring branch.
 
@@ -49,7 +52,6 @@ Worktree-first.md resolves the placement and dispatches here. This module carrie
    - After a landed run and a verified transfer, run `git worktree remove <path>` and `git branch -d <task-branch>`.
    - A failed or stopped run deletes its worktree and keeps its branch, after step 5 passes for its artifacts.
    - Report the kept branch to the operator.
-   - Confirm with `git worktree list --porcelain` that no registration remains.
    - Never delete a branch whose commits are not on the base branch except as this step states.
 
 ## Provisioned-worktree adoption
@@ -144,14 +146,10 @@ The done skill's Step 3 runs `## Lifecycle` steps 4 through 6 from the placement
 - Never force, never retry in a loop, and never edit in the primary checkout.
 - Never hand-release another process's merge-lock hold. If the helper reports a held lock, wait or report `blocked` with the holder evidence.
 
-A failed run deletes its worktree under the worktrees resolution only after the run's gitignored artifacts are transferred out and verified.
-
-- Verification follows `## Transfer-out-and-deletion implementation` above.
-- Otherwise, when that transfer cannot be verified, the worktree remains alongside the kept branch. Report the kept branch name and the reason.
-
 After a successful landing, run `## Lifecycle` steps 5 and 6 to transfer artifacts out and delete the worktree and branch.
 
-- Report the landed commit hash and confirm that the worktree registration and task branch were removed.
+- After helper success and before teardown, capture the owned task branch tip and tree, and confirm with `git merge-base --is-ancestor` that the primary, on the expected base, contains the tip. Report that tested commit even when a peer advanced the base. On uncertain ownership or ancestry keep the branch and investigate.
+- Reconcile the remaining known temporary paths and verify required evidence at its destination before teardown. On a transfer failure keep the source and pause teardown. Afterward compare baseline dirt, registration, directory and branch; an unverifiable result is unresolved. Never retry a successful squash to repair cleanup.
 - When the transfer cannot be verified, or the branch still carries commits the base branch lacks, keep both and report why.
 
 Admission witness: the answered question docs/history/questions/answered/2026-11-29-done-landing-run-tail-retirement.md.

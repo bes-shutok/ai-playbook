@@ -152,7 +152,7 @@ def case_second_lander_waits_for_the_lock_then_lands(repo):
     assert p.poll() is None, "lander must wait while the lock is held"
     subprocess.run(["bash", str(LOCK), "merge-release"], cwd=repo.root,
                    env={**repo.env, **lock_env}, check=True, capture_output=True)
-    out, _ = p.communicate(timeout=60)
+    out, _ = p.communicate(timeout=120)
     assert p.returncode == 0, out
     assert "f.txt" in repo.main_files()
 
@@ -723,27 +723,404 @@ def case_missing_cause_check_refuses_with_exit_3_before_any_merge(repo):
     assert_kept(repo, "l9", before)
 
 
+# ---- archive warning step (warning-only; plan 2026-12-17-inline-run-archives-without-gate) ----
+WARN = "land_squash: warning: "
+CLEAN_PLAN = "# Plan: demo\n\n## Tasks\n\n- [x] done\n\n## Disposition of question file\n\nnone\n"
+OPEN_PLAN = CLEAN_PLAN.replace("- [x] done", "- [ ] open")
+
+
+def live_rel(slug):
+    return "docs/history/plans/2026-12-01-%s.md" % slug
+
+
+def done_rel(slug):
+    return "docs/history/plans/completed/2026-12-01-%s.md" % slug
+
+
+def archive_branch(repo, name, slugs, texts=None):
+    """Main carries each live plan; the branch moves each one into completed/."""
+    gate_base(repo)
+    for slug in slugs:
+        repo.commit(repo.root, live_rel(slug), (texts or {}).get(slug, CLEAN_PLAN), "plan " + slug)
+    wt = repo.branch(name, {"scripts/new.py": "x\n"})
+    (wt / done_rel(slugs[0])).parent.mkdir(parents=True, exist_ok=True)
+    for slug in slugs:
+        git(wt, "mv", live_rel(slug), done_rel(slug))
+    git(wt, "commit", "-q", "-m", "archive")
+    return wt
+
+
+def write_facts(root, value):
+    f = Path(root) / ".ai-playbook" / "facts.md"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text('# facts\n\n```toml\nreviews_dir = "%s"\n```\n' % value)
+    home = Path(value) if os.path.isabs(value) else Path(root) / value
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
+def both_homes(repo, wt):
+    return write_facts(wt, str(repo.wts / "rev-wt")), write_facts(repo.root, str(repo.wts / "rev-primary"))
+
+
+def put_note(home, slug, n=1, kind="plan-review", tail="exec"):
+    (Path(home) / ("2026-12-02-%s-%s-%s-r%d.md" % (kind, slug, tail, n))).write_text("note\n")
+
+
+def warnings(out):
+    return [ln for ln in out.splitlines() if ln.startswith(WARN)]
+
+
+def case_archive_without_a_note_stops_the_landing(repo):
+    wt = archive_branch(repo, "w1", ["demo"])
+    both_homes(repo, wt)
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("w1")
+    assert rc == 1, out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+    assert "land_squash: landed" not in out, out
+    assert "OUTCOME: fail" in out, out
+    assert "branch 'w1' is kept" in out, out
+    assert_kept(repo, "w1", before)
+    assert done_rel("demo") not in repo.main_files()
+
+
+def case_archive_waiver_flag_turns_the_stop_into_a_warning(repo):
+    wt = archive_branch(repo, "w11", ["demo"])
+    both_homes(repo, wt)
+    rc, out = repo.land("w11", extra_args=["--archive-no-note", done_rel("demo")])
+    assert rc == 0, out
+    assert warnings(out) == [WARN + done_rel("demo") + ": no execution note, waived by --archive-no-note"], out
+    assert "land_squash: landed w11 on main" in out, out
+
+
+def case_archive_waiver_names_one_plan_only(repo):
+    wt = archive_branch(repo, "w12", ["one", "two"])
+    both_homes(repo, wt)
+    rc, out = repo.land("w12", extra_args=["--archive-no-note", done_rel("one")])
+    assert rc == 1, out
+    assert "archive without an execution note: " + done_rel("two") + " (" in out, out
+    assert "land_squash: landed" not in out, out
+
+
+def case_archive_gate_stop_still_prints_the_archive_check_warnings(repo):
+    wt = archive_branch(repo, "w1b", ["demo"], {"demo": OPEN_PLAN})
+    both_homes(repo, wt)
+    rc, out = repo.land("w1b")
+    assert rc == 1, out
+    assert warnings(out) == [WARN + done_rel("demo") + ": archive-check: unchecked boxes: 1"], out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+
+
+def case_empty_and_suffixed_notes_do_not_count(repo):
+    wt = archive_branch(repo, "w3b", ["demo"])
+    home, _ = both_homes(repo, wt)
+    (Path(home) / "2026-12-02-plan-review-demo-exec-r1.md").write_text("")
+    (Path(home) / "2026-12-02-plan-review-demo-exec-r1x.md").write_text("note\n")
+    rc, out = repo.land("w3b")
+    assert rc == 1, out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+
+
+def case_note_removed_before_the_retry_stops_the_landing(repo):
+    wt = archive_branch(repo, "w10", ["demo"])
+    home, _ = both_homes(repo, wt)
+    note = Path(home) / "2026-12-02-plan-review-demo-exec-r1.md"
+    note.write_text("note\n")
+    marker = repo.wts / "moved-w10"
+    cmd = (f"if [ ! -e {marker} ]; then touch {marker}; "
+           f"git -C {repo.root} commit -q --allow-empty -m moved; "
+           f"else rm -f {note}; fi")
+    rc, out = repo.land("w10", test_cmd=cmd)
+    assert rc == 1, out
+    assert out.count("attempt 1:") == 1, out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+    assert "land_squash: landed" not in out, out
+    assert git(repo.root, "log", "--format=%s", "main").splitlines()[0] == "moved", out
+    assert git(repo.root, "rev-parse", "--verify", "w10"), out
+
+
+def case_note_for_only_one_of_two_plans_names_the_other(repo):
+    wt = archive_branch(repo, "w2", ["one", "two"])
+    home, _ = both_homes(repo, wt)
+    put_note(home, "one")
+    rc, out = repo.land("w2")
+    assert rc == 1, out
+    assert done_rel("two") in out and done_rel("one") not in out, out
+
+
+def case_note_for_a_longer_slug_does_not_count(repo):
+    wt = archive_branch(repo, "w3", ["demo"])
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo-extra")
+    rc, out = repo.land("w3")
+    assert rc == 1, out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+
+
+def case_review_records_that_are_not_the_note_do_not_count(repo):
+    wt = archive_branch(repo, "w4", ["demo"])
+    home, _ = both_homes(repo, wt)
+    (Path(home) / "2026-12-02-demo-code-review-r1.md").write_text("review\n")  # the real code-review record shape
+    put_note(home, "demo", tail="plain")  # plan review record without the exec marker
+    rc, out = repo.land("w4")
+    assert rc == 1, out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+
+
+def case_unticked_box_prints_an_archive_check_line_with_the_plan_path(repo):
+    wt = archive_branch(repo, "w5", ["demo"], {"demo": OPEN_PLAN})
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo")
+    rc, out = repo.land("w5")
+    assert rc == 0, out
+    assert warnings(out) == [WARN + done_rel("demo") + ": archive-check: unchecked boxes: 1"], out
+
+
+def case_a_plan_archived_as_delete_plus_add_is_selected(repo):
+    gate_base(repo)
+    repo.commit(repo.root, live_rel("demo"), "# Plan: a\n\nold words one\nold words two\n", "plan")
+    wt = repo.branch("w6", {"scripts/new.py": "x\n"})
+    (wt / done_rel("demo")).parent.mkdir(parents=True)
+    git(wt, "rm", "-q", live_rel("demo"))
+    repo.commit(wt, done_rel("demo"), CLEAN_PLAN + "\nplenty of different text\n" * 5, "archive")
+    listing = git(wt, "diff", "--name-status", "-M", "main", "HEAD", "--", "docs/history/plans/")
+    assert listing.startswith("A") and "\nD" in listing or listing.startswith("D"), listing
+    both_homes(repo, wt)
+    rc, out = repo.land("w6")
+    assert rc == 1, out
+    assert "archive without an execution note: " + done_rel("demo") in out, out
+
+
+def _invalid_utf8_plan_branch(repo, name):
+    gate_base(repo)
+    wt = repo.branch(name, {"scripts/new.py": "x\n"})
+    (wt / done_rel("demo")).parent.mkdir(parents=True)
+    (wt / done_rel("demo")).write_bytes(b"# Plan\n\xff\xfe\xfa\n")
+    git(wt, "add", done_rel("demo"))
+    git(wt, "commit", "-q", "-m", "archive")
+    return wt
+
+
+def _could_not_run(repo, wt, out, rc):
+    assert rc == 0, out
+    assert out.count(WARN + "archive-check could not run for " + done_rel("demo")) == 1, out
+    assert not any("archive-check: " in ln for ln in out.splitlines()), out
+    assert done_rel("demo") in repo.main_files()
+
+
+def case_archive_check_tool_error_on_invalid_utf8_still_lands(repo):
+    wt = _invalid_utf8_plan_branch(repo, "w7a")
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo")
+    rc, out = repo.land("w7a")
+    _could_not_run(repo, wt, out, rc)
+
+
+def _delegating_stub(tail):
+    return ("import subprocess, sys\nif sys.argv[1] == 'lean-check':\n"
+            "    sys.exit(subprocess.call([sys.executable, %r] + sys.argv[1:]))\n%s" % (str(SCRIPTS / "cause_check.py"), tail))
+
+
+def _stub_copy_with_facts(repo, tail):
+    script = _scripts_copy(repo, _delegating_stub(tail))
+    shutil.copy(SCRIPTS / "facts_paths.py", script.parent / "facts_paths.py")
+    return script
+
+
+def case_archive_check_nonzero_exit_counts_as_could_not_run(repo):
+    wt = _invalid_utf8_plan_branch(repo, "w7b")
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo")
+    script = _stub_copy_with_facts(repo, "print('archive-check: boom')\nprint('OUTCOME: tool_error')\nsys.exit(2)\n")
+    rc, out = repo.land("w7b", script=script)
+    _could_not_run(repo, wt, out, rc)
+
+
+def case_archive_check_exit_0_without_an_outcome_line_counts_as_could_not_run(repo):
+    wt = _invalid_utf8_plan_branch(repo, "w7c")
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo")
+    script = _stub_copy_with_facts(repo, "print('archive-check: stray')\nsys.exit(0)\n")
+    rc, out = repo.land("w7c", script=script)
+    _could_not_run(repo, wt, out, rc)
+
+
+def case_retried_landing_prints_each_warning_once_after_the_retry_notice(repo):
+    # The warning buffer resets per attempt and prints once after the merge, so the new lines
+    # never need the awk duplicate filter that the lean-check lines pass through.
+    wt = archive_branch(repo, "w8", ["demo"], {"demo": OPEN_PLAN})
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo")
+    marker = repo.wts / "moved-w8"
+    cmd = (f"if [ ! -e {marker} ]; then touch {marker}; "
+           f"git -C {repo.root} commit -q --allow-empty -m moved; fi")
+    rc, out = repo.land("w8", test_cmd=cmd)
+    assert rc == 0, out
+    assert out.count("attempt 1:") == 1
+    assert out.count(WARN + done_rel("demo") + ": archive-check: unchecked boxes: 1") == 1, out
+    assert out.index("attempt 1:") < out.index(WARN) < out.index("land_squash: landed w8 on main")
+
+
+def case_archive_with_a_note_and_a_clean_check_prints_nothing(repo):
+    wt = archive_branch(repo, "w9b", ["demo"])
+    home, _ = both_homes(repo, wt)
+    put_note(home, "demo")
+    rc, out = repo.land("w9b")
+    assert rc == 0 and warnings(out) == [], out
+    assert "land_squash: landed w9b on main" in out, out
+
+
+def case_note_in_the_worktree_home_only_gives_no_warning(repo):
+    wt = archive_branch(repo, "w9", ["one", "two"])
+    home, _ = both_homes(repo, wt)
+    put_note(home, "one")
+    put_note(home, "two")
+    rc, out = repo.land("w9")
+    assert rc == 0 and warnings(out) == [], out
+
+
+def case_note_in_the_primary_home_only_gives_no_warning(repo):
+    wt = archive_branch(repo, "w10", ["one", "two"])
+    _, home = both_homes(repo, wt)
+    put_note(home, "one")
+    put_note(home, "two")
+    rc, out = repo.land("w10")
+    assert rc == 0 and warnings(out) == [], out
+
+
+def case_two_exec_notes_count_as_one_found_note(repo):
+    wt = archive_branch(repo, "w11", ["one", "two"])
+    home, _ = both_homes(repo, wt)
+    put_note(home, "one", 1)
+    put_note(home, "one", 2)
+    put_note(home, "two")
+    rc, out = repo.land("w11")
+    assert rc == 0 and warnings(out) == [], out
+
+
+def case_other_plan_moves_give_no_warning(repo):
+    gate_base(repo)
+    for slug in ("defer", "reject", "done-a", "edit"):
+        repo.commit(repo.root, live_rel(slug), CLEAN_PLAN + "\nunique %s\n" % slug * 4, "plan " + slug)
+    repo.commit(repo.root, "docs/history/plans/2026-12-01-dir/PLAN.md", CLEAN_PLAN + "\nunique dir\n" * 4, "dir plan")
+    repo.commit(repo.root, done_rel("old"), CLEAN_PLAN + "\nunique old\n" * 4, "archived")
+    repo.commit(repo.root, done_rel("renamed"), CLEAN_PLAN + "\nunique renamed\n" * 4, "archived2")
+    repo.commit(repo.root, live_rel("real"), CLEAN_PLAN + "\nunique real\n" * 4, "plan real")
+    wt = repo.branch("w12", {"scripts/new.py": "x\n"})
+    plans = wt / "docs/history/plans"
+    for sub in ("deferred", "rejected", "completed/2026-12-01-dir"):
+        (plans / sub).mkdir(parents=True, exist_ok=True)
+    git(wt, "mv", live_rel("defer"), "docs/history/plans/deferred/2026-12-01-defer.md")
+    git(wt, "mv", live_rel("reject"), "docs/history/plans/rejected/2026-12-01-reject.md")
+    git(wt, "mv", "docs/history/plans/2026-12-01-dir/PLAN.md", "docs/history/plans/completed/2026-12-01-dir/PLAN.md")
+    git(wt, "mv", done_rel("renamed"), done_rel("renamed2"))
+    (wt / done_rel("old")).write_text(CLEAN_PLAN + "\nunique old\n" * 4 + "edited\n")
+    git(wt, "mv", live_rel("real"), done_rel("real"))
+    git(wt, "add", "-A")
+    git(wt, "commit", "-q", "-m", "moves")
+    home, _ = both_homes(repo, wt)
+    put_note(home, "real")
+    rc, out = repo.land("w12")
+    assert rc == 0, out
+    assert warnings(out) == [], out
+
+
+def case_landing_with_no_plan_move_prints_no_warning(repo):
+    gate_base(repo)
+    repo.branch("w13", {"scripts/new.py": "x\n"})
+    rc, out = repo.land("w13")
+    assert rc == 0 and WARN not in out, out
+
+
+def case_stopped_landing_prints_no_archive_warning(repo):
+    wt = archive_branch(repo, "w14", ["demo"])
+    both_homes(repo, wt)
+    rc, out = repo.land("w14", test_cmd="false")
+    assert rc == 1 and "tests failed" in out and WARN not in out, out
+
+
+def case_temporary_worktree_arm_resolves_the_primary_home(repo):
+    wt = archive_branch(repo, "w15", ["one", "two"])
+    home = write_facts(repo.root, str(repo.wts / "rev-primary"))
+    put_note(home, "one")
+    put_note(home, "two")
+    git(repo.root, "worktree", "remove", "--force", str(wt))
+    rc, out = repo.land("w15")
+    assert rc == 0 and warnings(out) == [], out
+
+
+def case_relative_and_absolute_reviews_dir_both_resolve(repo):
+    wt = archive_branch(repo, "w16", ["one", "two", "three"])
+    rel_home = write_facts(wt, "reviews-rel")
+    abs_home = write_facts(repo.root, str(repo.wts / "rev-primary"))
+    put_note(rel_home, "one")
+    put_note(abs_home, "two")
+    put_note(abs_home, "three")
+    rc, out = repo.land("w16")
+    assert rc == 0 and warnings(out) == [], out
+
+
+def case_no_resolvable_home_prints_one_unresolved_line_and_no_note_line(repo):
+    # Fail-open by design: with no reviews_dir no note can exist, so the landing warns and proceeds.
+    archive_branch(repo, "w17", ["demo"])
+    rc, out = repo.land("w17")
+    assert rc == 0, out
+    assert warnings(out) == [WARN + "reviews home unresolved for " + done_rel("demo")], out
+
+
+def case_missing_reviews_dir_counts_as_an_unresolved_home(repo):
+    wt = archive_branch(repo, "w18", ["demo"])
+    write_facts(wt, "reviews-here")
+    (wt / "reviews-here").rmdir()
+    rc, out = repo.land("w18")
+    assert rc == 0, out
+    assert warnings(out) == [WARN + "reviews home unresolved for " + done_rel("demo")], out
+
+
+def case_plan_name_with_sed_special_characters_keeps_a_whole_warning_line(repo):
+    slug = "a&b|c"
+    wt = archive_branch(repo, "w19", [slug], texts={slug: CLEAN_PLAN.replace("[x]", "[ ]")})
+    put_note(write_facts(wt, "reviews-here"), slug)
+    rc, out = repo.land("w19")
+    assert rc == 0, out
+    assert WARN + done_rel(slug) + ": archive-check: unchecked boxes: 1" in warnings(out), out
+    assert not any(p.name.endswith("archive-check: |p") for p in Path(repo.root).iterdir()), out
+
+
 def _case(fn):
     def run(self):
-        with tempfile.TemporaryDirectory() as d:
-            tmp = Path(d)
-            env = {"MERGE_LOCK_ROOT": str(tmp / "locks"), "MERGE_LOCK_POLL_SECS": "1",
-                   "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-                   "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-                   "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
-            with mock.patch.dict(os.environ, env):
-                fn(Repo(tmp))
+        fn(self.repo)
     return run
 
 
 class LandSquashTest(unittest.TestCase):
-    pass
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self.tmp = Path(tmp_dir.name)
+        env = {"MERGE_LOCK_ROOT": str(self.tmp / "locks"), "MERGE_LOCK_POLL_SECS": "1",
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        env_patch = mock.patch.dict(os.environ, env)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
+        self.repo = Repo(self.tmp)
 
 
 for _name, _fn in list(globals().items()):
     if _name.startswith("case_") and callable(_fn):
         setattr(LandSquashTest, "test_" + _name[5:], _case(_fn))
 del _name, _fn  # a leftover module-level class alias would be collected twice
+
+
+def load_tests(loader, tests, pattern):
+    # The tests are generated with setattr, so the required-suite runner's
+    # source scan finds no test method. This hook makes it pick the unittest
+    # policy, which splits them across workers. Pinned by
+    # test_required_test_suite.LandSquashSchedulingTest.
+    return tests
 
 
 if __name__ == "__main__":

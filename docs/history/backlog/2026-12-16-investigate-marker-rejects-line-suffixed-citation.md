@@ -21,3 +21,9 @@ Expected: a path followed by a line number, such as `path.md:11`, counts as a fi
 ## Scope and related rows
 
 Related: `2026-12-16-plan-restates-rule-text-in-gist-examples-assumptions` (both rows came from one entry-emission session). The checker's docstring defines the marker floor, so a fix there must keep that floor.
+
+## Second witness (2026-12-18)
+
+A rejected-alternative line ended with ``Evidence: `scripts/backlog_list.py`.``. The checker reported no evidence-basis marker. The cited file exists. The same citation written as a `.md` path passed. A bare `scripts/backlog_list.py` with no backticks or final period also passed.
+
+Cause in the same two functions: for a non-`.md` existing file, `_has_path_marker` compares the line end with the stripped span, so the backticks and the final period fail the end test. The `.md` branch strips that punctuation first. The checker's docstring says closing punctuation is tied to the citation, so a backtick-wrapped path to an existing file should pass the same way. A fix for the `:line` suffix should cover both shapes.

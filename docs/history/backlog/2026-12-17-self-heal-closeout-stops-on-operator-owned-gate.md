@@ -51,4 +51,6 @@ Proposed correction (smallest owner-layer changes, not applied here):
 
 Recommendation: A first, since it removes the recurring stop. B, C, and D are small text changes to the self-heal and done skills and can land as one plan after A.
 
+Applied: C, by operator answer 1 on the question file `2026-12-17-complete-directive-commit-authority.md` (answer recorded in f7c6ed56a). Self-heal Recovery step 5 now states that a "complete the plan" directive authorizes the local closeout commit, with no push. A, B, and D remain open.
+
 Not run: the full `investigate` skill, which would produce prompt entries. This row is the investigation record; a full run can follow if the operator wants prompt entries.

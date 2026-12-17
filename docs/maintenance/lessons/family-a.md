@@ -224,6 +224,8 @@ the remaining probes), #82 (re-derive the guard's own constants from disk).
 
 **Why:** witnessed 2026-10-19 (playbook repo): a conversation resumed two days after its opening turns and filed a row directing work on run state read from the earlier turns; peers had meanwhile revived, executed, and archived the run and removed its worktree and branch, so the row was stale on arrival and was deleted the hour it landed (7249dbacc, deleted 517c4e4d7). The same resume found the plan's review series carried eleven rounds the earlier turns never saw. Re-witnessed 2026-10-20: a session relayed a two-day-old stand-down record's conclusion ("the exit is an operator machinery decision") to the operator as still owed; a peer landing had already made that decision and deleted the record's origin row, which one `ls` plus one `git log` on the origin path would have shown.
 
+Witnessed again 2026-12-18 (playbook repo, ad-hoc landing closeout): a session summary reported that a task worktree and its branch had been removed. `git worktree list` and `git branch --list` still showed both, and the claim was corrected only after the operator asked. Re-run both probes before reporting the state.
+
 **See also:** #82 (precision values re-derived from disk at point of use), #124 (dated fields from the operation's own clock).
 
 ## 130. An Absence Signal Needs an Untruncated or Exact-Match Probe

@@ -3,6 +3,9 @@
 Surface: maintenance exec lane (agents/skills/maintenance/template-execution.md, agents/skills/execute-plan/SKILL.md)
 Driving force: reliability
 Added: 2026-12-17
+Status 2026-12-17: the archive part of the first two witnesses (a plan archived with no execution note or a failing archive check) is covered by the warning-only landing step in `docs/history/plans/completed/2026-12-17-inline-run-archives-without-gate.md` (that step became blocking for a missing execution note on 2026-12-18; see the next status line). Remedies 1 and 3, a landing with no archive move, and the later `test-disputed-review-claims` witness stay open. This row is kept because that witness arrived on main before the plan's archive commit landed.
+
+Status 2026-12-18: a third witness (below) shows the warning line printed and the run went on to archive. The operator answered "Make it blocking" (`docs/history/questions/answered/2026-12-18-execute-plan-archive-after-landing-warning.md`). `scripts/land_squash.sh` now stops the landing before the merge when an archived plan has no execution note. Archive-check findings stay warning-only.
 
 ## Witness
 
@@ -50,3 +53,20 @@ Parent-run Phase 0 and Phase 1 of plan `2026-12-15-test-disputed-review-claims` 
 - wrote a boundary row that claimed the learn leg had run. The learn leg had not run. The row was removed and the leg was run afterwards.
 
 These are the same family as the witness above: a gate or record that the parent wrote as satisfied before the check ran.
+
+## Third witness (2026-12-18, plan `2026-12-13-session-rem-daily-pass-filing-threshold`)
+
+The main session ran the one-task plan inline and skipped the intermediate review, the Phase 3 review loop, and the execution note. It then archived the plan with `git mv` before Phase 3 exited. The landing printed `land_squash: warning: no execution note for <plan>` and landed anyway (main `69e732c7c`). The warning did not stop the run. The plan was moved back to the active folder for the review.
+
+Cause check (same family as the first two witnesses): the run read the execute-plan dispatch and placement modules but not the Phase 3 module until after the archive. It judged a one-task plan too small for the full procedure. A chained `&& echo` also hid an archive-check exit code, so the plan moved before the check passed.
+
+## Fourth witness (2026-12-18, interactive `/maintenance exec in order of urgency`)
+
+The session landed `2026-12-17-ad-hoc-landing-panel-gate-unreachable-in-session` on main (commit 9a011e300) with the plan's tasks run inline in the primary session. Observed:
+
+- `scripts/plan_readiness.py` ran and passed before the claim. That gate was not skipped.
+- The execute-plan Phase 3 module was not loaded, and no review panel ran. The request did not ask for sub-agents, so the session self-reviewed and reported the review as self-review.
+- No `children[]` record and no Step 6 state write were made for the in-session run.
+- The landing ran `land_squash.sh` with the required suite; the suite ran twice (worktree and landing).
+
+Cause check: the exec turn had no gate that required the Phase 3 record or the state record before landing. The interactive case, with no spawn request, resolves the panel conflict silently, so the turn ends as if the review had run. Investigate: whether an interactive exec without a spawn request should record a named must-review disposition in the turn record before landing.

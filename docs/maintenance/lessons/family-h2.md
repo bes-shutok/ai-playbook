@@ -288,3 +288,13 @@ No instruction-file citation: corpus-side discoverability only.
 **Rule:** Before recording a step as blocked, run that one command again through the harness's per-command retry, the path the permission gate covers. Record it as blocked when the retry also fails, and name the gate's denial text if the permission gate refused the retry. Never change sandbox settings to make a retry pass, and never report a retry result you did not see.
 
 **Why:** witnessed 2026-12-17 (playbook repo, learn run after plan test-disputed-review-claims): the learn skill-gate marker write and the learn counter reset were refused in the sandbox. The run held the corpus lesson and reported learn as blocked. The same two commands then succeeded on one per-command retry. See also #344 (retry a blocked teardown before parking).
+
+## 672. Pin a Source-Scanning Tool's Verdict When Tests Are Generated at Runtime
+
+**Principle:** Family H (verify the real thing: a source-reading tool judges what is written, not what runs).
+
+**Trigger:** a test file builds its test methods at runtime. A scheduler classifies its tests by reading source.
+
+**Rule:** Run the tool's real classifier on the file. Do this before you trust a report about its schedule. When the verdict depends on a written anchor, add a cheap test that asserts the verdict. Then a later edit cannot change it silently.
+
+**Why:** witnessed 2026-12-18 (playbook repo, landing gate timeouts). A report called `scripts/test_land_squash.py` a pytest file. It is a unittest class with 77 methods attached by `setattr`. The runner's syntax-tree scan saw no test method and chose pytest. So the class ran as one serial shard of about 220 s. A `setUp` fixture and a `load_tests` hook moved it to 8 shards (about 28 s). A runner test asserts the verdict. Backlog row: `docs/history/backlog/2026-12-18-runner-policy-blind-to-generated-tests.md`.

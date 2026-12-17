@@ -66,7 +66,7 @@ RETRY_BASE_DELAY_SECONDS = 5.0
 RETRY_PRE_PAUSE_SECONDS = 60.0
 DEFAULT_SUITE_TIMEOUT = 270.0
 DEFAULT_CLEANUP_GRACE = 2.0
-WORKER_PROCESS_LISTING_FLOOR = 1.0
+WORKER_PROCESS_LISTING_FLOOR = 3.0
 MAX_WORKERS = 8
 PYTEST_BATCH_SIZE = 16
 SAFE_METHOD_BATCHES_PER_WORKER = 1
@@ -2048,7 +2048,7 @@ class RequiredTestSuiteRunner:
                     "cancelled" if collection_process.outcome == "signal" else
                     collection_process.outcome if collection_process.outcome != "completed" else "collection_error"
                 )
-                suite["collection_error"] = (collection or {}).get("error") or collection_process.stderr[-2000:]
+                suite["collection_error"] = "; ".join(filter(None, [(collection or {}).get("error"), (collection or {}).get("cleanup_error") and "cleanup_error: " + collection["cleanup_error"]])) or collection_process.stderr[-2000:]
                 return suite
             test_ids = list(collection.get("test_ids", []))
             suite["runner"] = policy

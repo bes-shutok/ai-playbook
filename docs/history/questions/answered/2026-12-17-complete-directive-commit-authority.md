@@ -2,7 +2,7 @@
 asked: 2026-12-17
 for:
   - docs/history/backlog/2026-12-17-self-heal-closeout-stops-on-operator-owned-gate.md
-answer: ""
+answer: "1"
 ---
 
 # Question: Does a "complete the plan" instruction also authorize the local closeout commit?

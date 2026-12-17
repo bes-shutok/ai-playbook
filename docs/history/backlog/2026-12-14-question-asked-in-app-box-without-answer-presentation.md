@@ -3,7 +3,7 @@ worth: yes
 reason: repeated presentation failure; an investigation prompt already exists
 where: agents/skills/answer/SKILL.md (When this skill runs)
 added: 2026-12-14
-seen: 8
+seen: 9
 level: symptom
 ---
 # A question is put to the operator without the answer skill's presentation
@@ -29,3 +29,7 @@ The session asked the operator to choose between three options before creating a
 ## Recurrence (2026-12-15)
 
 In another turn, the operator said the question was not visible. They required future questions to use the answer skill. This confirms the presentation failure recurred. No plan implementation changed here.
+
+## Witness 2026-12-17 (session-rem daily pass)
+
+Three wrap_up closeouts named a commit action while the app listed only create_pr or no actions, so the app reported the question as not shown (two in day folder 2026-12-17T212603Z, one in day folder 2026-12-17T000000Z). Two other wrap_up calls were rejected by the validator for an action name outside the allowed set (one per day folder). Source: the friction signals of both folders; session identifiers are in their digest.md.

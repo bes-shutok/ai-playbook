@@ -10,7 +10,7 @@ Cause evidence: agents/skills/investigate/SKILL.md:43 fd9b19149
 Lean claim: no machinery; harness non-test lines <= 0
 Plan review record: the review series .ai-playbook/reviews/2026-12-17-plan-review-investigate-entry-seen-copied-from-command-r*.md (the highest rN is authoritative, including any residual-findings list).
 Execution budget: 0.5h total, largest task 0.5h
-Executed: no
+Executed: yes
 
 ## Terms
 
@@ -131,7 +131,15 @@ Context surface: the plan's Terms, this task, and Gist & Examples; referenced, n
 Files:
 - `agents/skills/investigate/SKILL.md`
 
-- [ ] Re-run the dry patch of probe 2 on the unedited file, outside the sandbox: given the anchor, expects it occurs once, `git diff --numstat` shows `1 1`, and the budget gate shows 0 ceiling breaches. Restore the file with `git checkout --`. Any other result stops the task and corrects the plan. [class: REPOSITORY_TEST]
-- [ ] Replace the anchor with the new text from Gist & Examples, in place on the same physical line, with the Edit tool (no new line, no helper). Given the edit, expects the first Validation Command (the grep anchored on line 43) to print 1 and the numstat to show equal added and removed counts. [class: IMPLEMENTATION_REQUIRED]
-- [ ] Run the Validation Commands: given the edit, expects the results stated there. A positive net line count or a budget breach stops the task and goes to the operator. [class: REPOSITORY_TEST]
-- [ ] Commit: `investigate: ask the entry's Seen answer to open with the command's own line` [class: IMPLEMENTATION_REQUIRED]
+- [x] Re-run the dry patch of probe 2 on the unedited file, outside the sandbox: given the anchor, expects it occurs once, `git diff --numstat` shows `1 1`, and the budget gate shows 0 ceiling breaches. Restore the file with `git checkout --`. Any other result stops the task and corrects the plan. [class: REPOSITORY_TEST]
+- [x] Replace the anchor with the new text from Gist & Examples, in place on the same physical line, with the Edit tool (no new line, no helper). Given the edit, expects the first Validation Command (the grep anchored on line 43) to print 1 and the numstat to show equal added and removed counts. [class: IMPLEMENTATION_REQUIRED]
+- [x] Run the Validation Commands: given the edit, expects the results stated there. A positive net line count or a budget breach stops the task and goes to the operator. [class: REPOSITORY_TEST]
+- [x] Commit: `investigate: ask the entry's Seen answer to open with the command's own line` [class: IMPLEMENTATION_REQUIRED]
+
+## Disposition
+
+Executed 2026-12-18. The Stage 2 sentence now carries the clause in place. Result: the clause occurs once on line 43, numstat is 1/1 (net 0), the three suites pass (197 passed, 110 subtests), the budget gate shows 0 ceiling breaches, and the em-dash and hygiene scans exit 0. The two open entries with a hand count were not edited, as the plan states.
+
+## Disposition of question file
+
+None: the plan names no question file.

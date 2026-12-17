@@ -1253,6 +1253,37 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.assertAlmostEqual(attempts[1]["delay"], 0.05)
         self.assertEqual(attempts[1]["outcome"], "passed")
 
+    def test_collect_worker_cleanup_error_reaches_the_collection_error(self):
+        import run_required_test_suite as runner_module
+        self.write_suite("test_collect_marker.py", "def test_one(): assert True\n")
+        cases = {
+            "cleanup-only": ({"ok": False, "cleanup_error": "ps timed out"}, ["ps timed out"], "cleanup_error: ps timed out"),
+            "error-only": ({"ok": False, "error": "boom"}, ["boom"], "boom"),
+            "both": ({"ok": False, "error": "boom", "cleanup_error": "ps timed out"}, ["boom", "ps timed out"], "boom; cleanup_error: ps timed out"),
+        }
+        for name, (marker, reasons, exact) in cases.items():
+            with self.subTest(name):
+                runner = runner_module.RequiredTestSuiteRunner(
+                    self.repo, workers=1, per_script_timeout=10, suite_timeout=30,
+                    cleanup_grace=0.1, focused_suites=["test_collect_marker.py"], json_report=self.report,
+                )
+
+                async def fake_worker(mode, path, policy, deadline, *args, _marker=marker, **kwargs):
+                    return runner_module._ProcessResult(
+                        "completed", 0,
+                        runner_module.MARKER + json.dumps(_marker, sort_keys=True, separators=(",", ":")),
+                        "", 0.0, 0.01, None,
+                    )
+
+                with patch.object(runner, "_worker", side_effect=fake_worker):
+                    report = runner.run()
+                suite = report["suites"][0]
+                self.assertEqual(suite["outcome"], "collection_error", suite)
+                for reason in reasons:
+                    self.assertIn(reason, suite["collection_error"])
+                if exact:
+                    self.assertEqual(suite["collection_error"], exact)
+
     def test_unrecovered_load_flap_keeps_suite_red(self):
         import run_required_test_suite as runner_module
         self.write_suite(
@@ -1768,7 +1799,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         with patch.object(runner_module, "_worker_process_groups", side_effect=record):
             self.assertIsNone(runner_module._cleanup_worker_descendants(0.1))
         self.assertGreaterEqual(
-            timeouts[0], 0.85,
+            timeouts[0], 2.55,
             "grace 0.1 gave the first process-tree snapshot a grace-derived timeout",
         )
 
@@ -1787,7 +1818,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             self.assertIsNone(runner_module._cleanup_worker_descendants(0.1))
         self.assertEqual(len(timeouts), 2)
         self.assertGreaterEqual(
-            timeouts[1], 0.85,
+            timeouts[1], 2.55,
             "grace 0.1 gave the snapshot retry a grace-derived timeout",
         )
 
@@ -1812,7 +1843,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         state = slow.state
         for index, timeout in enumerate(state["timeouts"]):
             self.assertGreaterEqual(
-                timeout, 0.85,
+                timeout, 2.55,
                 f"verification ps call {index} at grace 0.1 lost its floor: timeout {timeout}",
             )
         # The verification loop is skipped when the SIGTERM pass overruns its
@@ -1823,7 +1854,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         child.wait(timeout=5)
         self.assertEqual(child.returncode, -signal.SIGKILL)
 
-    def test_worker_cleanup_returns_a_snapshot_error_within_four_seconds_when_every_ps_times_out(self):
+    def test_worker_cleanup_returns_a_snapshot_error_within_eight_seconds_when_every_ps_times_out(self):
         import run_required_test_suite as runner_module
 
         real_run = subprocess.run
@@ -1840,7 +1871,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         elapsed = time.monotonic() - start
         self.assertIsNotNone(error)
         self.assertIn("snapshot", error)
-        self.assertLess(elapsed, 4.0)
+        self.assertLess(elapsed, 8.0)
 
     def test_worker_cleanup_normal_path_takes_one_snapshot_call_without_error(self):
         import run_required_test_suite as runner_module
@@ -3111,6 +3142,22 @@ class SpawnRegistrationMechanismTest(unittest.TestCase):
         self.advertise_registration_directory()
         cleanup_error = self.runner_module._cleanup_worker_descendants(1.0)
         self.assertIsNone(cleanup_error, cleanup_error)
+
+
+class LandSquashSchedulingTest(unittest.TestCase):
+    """The landing helper's suite must stay split across workers, not one serial shard."""
+
+    def test_land_squash_suite_is_split_across_workers(self):
+        import run_required_test_suite as runner_module
+        import test_land_squash
+
+        source = REPO_ROOT / "scripts" / "test_land_squash.py"
+        self.assertEqual(runner_module._policy(source), "unittest")
+        self.assertEqual(runner_module._scheduling_class(source)[0], "isolated-fixture")
+        self.assertTrue(runner_module._class_method_shards_are_safe(test_land_squash.LandSquashTest))
+        collection = runner_module._unittest_collection(source)
+        self.assertTrue(all(group["method_shardable"] for group in collection["groups"]))
+        self.assertGreater(len(runner_module._source_shards(collection, "unittest")), 1)
 
 
 if __name__ == "__main__":
