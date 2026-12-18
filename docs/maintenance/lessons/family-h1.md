@@ -2129,7 +2129,7 @@ No instruction-file citation: corpus-side discoverability only.
 
 **Rule:** Before choosing a candidate value, compute the effective value at each candidate from the formula. Candidates above a cap produce the same effective value, so a result that does not change between them cannot be caused by that input.
 
-**Why:** witnessed 2026-12-16 (playbook repo, the self-test grace experiments). The worker snapshot budget is `min(0.5, max(0.1, grace / 4))`. Grace 2 already reaches the 0.5 cap, so grace 5 would change nothing on that budget. Measured: the snapshot failed 37 of 40 calls at grace 0.1 and passed 40 of 40 at grace 1 and 2. Witnessed again 2026-12-17: the global-deadline plan assumed the cleanup grace was not an input, but the same formula feeds the collect worker's snapshot budget (0.075 s at grace 0.1), so the assumption held only until the formula was computed.
+**Why:** witnessed 2026-12-16 (playbook repo, the self-test grace experiments). The worker snapshot budget is `min(0.5, max(0.1, grace / 4))`. Grace 2 already reaches the 0.5 cap, so grace 5 would change nothing on that budget. Measured: the snapshot failed 37 of 40 calls at grace 0.1 and passed 40 of 40 at grace 1 and 2. Witnessed again 2026-12-17: the global-deadline plan assumed the cleanup grace was not an input, but the same formula feeds the collect worker's snapshot budget (0.075 s at grace 0.1), so the assumption held only until the formula was computed. Witnessed again 2026-12-18: a plan keyed a hang rule to the 60 second per-script limit, but the gate runs the runner's default routine context, which does not enforce that wall (a hang ends by the 90 second silence stop), so the rule would never have fired in the gate; a plan review caught it by reading the runner source. Check which mode the real invocation uses before relying on a limit that only one mode enforces.
 
 ## 663. Reproduce a Failing Suite Under the Runner's Own Environment Before Classifying It
 
@@ -2140,3 +2140,13 @@ No instruction-file citation: corpus-side discoverability only.
 **Rule:** Run the file with the same interpreter and PATH the task runner uses (the configured test venv first on PATH), or through the task runner itself. Only after that, read the failures. An environment error is not a test result.
 
 **Why:** witnessed 2026-12-16. A direct `python3 -m unittest` call without the venv on PATH failed dozens of tests with `RuntimeError: run the required-suite runner with the configured test virtual environment active`. The same file under the venv had one real failure. Witnessed again 2026-12-17: `python3 -m unittest` with the system interpreter, which has no pytest, made the collect step fail with an empty `collection_error` before any test ran.
+
+## 673. Attribute a Branch or Worktree to Its Creator From Its Reflog, Not From Its Name
+
+**Principle:** Family H (verify the real thing, not the abstraction: a name is a label, the creation record is the evidence).
+
+**Trigger:** stating who created a branch or worktree, or whether this session owns it, before any cleanup or removal.
+
+**Rule:** Read the branch's creation entry first: `git reflog show --date=iso <branch>`, where the oldest line reads `branch: Created from <base>`, and the commit history. State ownership only from that record and from this session's own actions. A naming pattern or an assumed session type is not evidence.
+
+**Why:** witnessed 2026-12-18 (playbook repo, a cleanup question about two work branches). The first answer attributed both to another session's investigate run from their names and timing, with no record checked. The reflog then showed the creation times and that both came from main. It did not name a session, so the owner stayed unverified. Ownership decides removal: a peer's worktree can hold unlanded work. See also #649 (reflog timestamps).

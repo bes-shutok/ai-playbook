@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -15,6 +16,14 @@ from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RUNNER = REPO_ROOT / "scripts" / "run_required_test_suite.py"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
 
 
 class RequiredTestSuiteRunnerTest(unittest.TestCase):
@@ -39,6 +48,9 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         child_env.pop("PYTHONHOME", None)
         child_env.pop("PYTHONPATH", None)
         child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+        child_env["AI_PLAYBOOK_TEST_SLOT_DIR"] = str(Path(self.tmp.name) / "slots")
+        child_env["AI_PLAYBOOK_TEST_SLOTS"] = "1"
         if env:
             child_env.update(env)
         command = [
@@ -108,12 +120,323 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         self.assertEqual(env["PYTHONHOME"], "")
         self.assertEqual(env["PYTHONPATH"], "")
         self.assertTrue(task["raw_args"])
-        self.assertEqual(task["timeout"], "295s")
+        self.assertEqual(task["timeout"], "2150s")
+        import run_required_test_suite as runner_module
+        copy_and_cleanup_slack = 60.0
+        needed = runner_module.SLOT_WAIT_MAX + runner_module.DEFAULT_SUITE_TIMEOUT + copy_and_cleanup_slack
+        self.assertGreaterEqual(float(task["timeout"].rstrip("s")), needed,
+                                "mise guard must cover the longest slot wait plus the run clock")
         self.assertIsInstance(task["run"], str, "mise task must run one command")
         self.assertIn("--workers 8", task["run"])
         self.assertIn("--per-script-timeout 60", task["run"])
         self.assertIn("--suite-timeout 270", task["run"])
         self.assertIn("--json-report", task["run"])
+
+    # ---- machine-wide slot, per-run reports, load-flap exit code ----
+
+    @property
+    def slot_dir(self) -> Path:
+        return Path(self.tmp.name) / "slots"
+
+    def slot_env(self, **extra: str) -> dict[str, str]:
+        child_env = dict(os.environ)
+        child_env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
+        child_env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + child_env.get("PATH", "")
+        child_env.pop("PYTHONHOME", None)
+        child_env.pop("PYTHONPATH", None)
+        child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+        child_env["AI_PLAYBOOK_TEST_SLOT_DIR"] = str(self.slot_dir)
+        child_env["AI_PLAYBOOK_TEST_SLOTS"] = "1"
+        child_env.update(extra)
+        return child_env
+
+    def raw_command(self, *args: str) -> list[str]:
+        """Runner command without --json-report (per-run report mode)."""
+        return [sys.executable, str(RUNNER), "--repo-root", str(self.repo), "--suite-timeout", "30",
+                "--per-script-timeout", "10", "--cleanup-grace", "2", "--workers", "1", *args]
+
+    def latest_copy(self) -> Path:
+        return self.repo / "docs" / "tmp" / "test-suite-fast-feedback-runner-report.json"
+
+    def start_holder(self, *, grandchild: bool = False):
+        """Hold slot 0 from a separate process; returns (process, grandchild pid or None)."""
+        self.slot_dir.mkdir(parents=True, exist_ok=True)
+        code = (
+            "import fcntl, os, subprocess, time\n"
+            f"fd = os.open({str(self.slot_dir / 'slot-0.lock')!r}, os.O_CREAT | os.O_RDWR)\n"
+            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            f"pid = subprocess.Popen(['sleep', '60']).pid if {grandchild!r} else 0\n"
+            "print(pid, flush=True)\n"
+            "time.sleep(60)\n"
+        )
+        holder = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
+                                  start_new_session=True)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(holder.wait)
+        self.addCleanup(lambda: holder.poll() is None and holder.kill())
+        self.addCleanup(self._kill_group, holder.pid)  # also reaps the grandchild if the pid read fails
+        import select
+        ready, _, _ = select.select([holder.stdout], [], [], 60)
+        self.assertTrue(ready, "holder did not report its pid within 20 s")
+        child_pid = int(holder.stdout.readline())
+        if child_pid:
+            self.addCleanup(lambda: _pid_alive(child_pid) and os.kill(child_pid, signal.SIGKILL))
+        return holder, child_pid or None
+
+    @staticmethod
+    def _kill_group(pgid: int) -> None:
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    def write_passing_suite(self) -> None:
+        self.write_suite("test_ok_suite.py",
+                         "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        pass\n")
+
+    def run_raw(self, *args: str, timeout: float = 30, **env: str) -> subprocess.CompletedProcess:
+        return subprocess.run(self.raw_command(*args), capture_output=True, text=True,
+                              timeout=timeout, env=self.slot_env(**env))
+
+    def test_gate_busy_exits_75_and_leaves_no_latest_copy(self):
+        self.write_passing_suite()
+        self.latest_copy().parent.mkdir(parents=True)
+        self.latest_copy().write_text("old", encoding="utf-8")
+        self.start_holder()
+        result = self.run_raw(AI_PLAYBOOK_TEST_SLOT_WAIT="1", AI_PLAYBOOK_TEST_SLOT_POLL="0.1")
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertIn("waiting for test slot", result.stderr)
+        self.assertIn("gate busy", result.stderr)
+        self.assertFalse(self.latest_copy().exists())
+
+    def test_mise_task_ends_with_gate_busy_not_a_mise_kill(self):
+        import shutil
+
+        mise = shutil.which("mise")
+        if mise is None:
+            self.skipTest("mise is not installed")
+        self.start_holder()
+        result = subprocess.run(
+            [mise, "run", "test:required", "--", "--repo-root", str(self.repo)], cwd=REPO_ROOT, capture_output=True, text=True, timeout=60,
+            env=self.slot_env(AI_PLAYBOOK_TEST_SLOT_WAIT="1", AI_PLAYBOOK_TEST_SLOT_POLL="0.1"))
+        self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
+        self.assertIn("gate busy", result.stdout + result.stderr)
+
+    def test_runner_error_leaves_no_latest_copy_and_malformed_settings_exit_2(self):
+        self.latest_copy().parent.mkdir(parents=True)
+        self.latest_copy().write_text("old", encoding="utf-8")
+        result = self.run_raw("--test-id", "malformed-selector")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertFalse(self.latest_copy().exists())
+        for name, value in (("AI_PLAYBOOK_TEST_SLOT_WAIT", "1801"), ("AI_PLAYBOOK_TEST_SLOT_WAIT", "abc"),
+                            ("AI_PLAYBOOK_TEST_SLOTS", "0"), ("AI_PLAYBOOK_TEST_SLOTS", "x"),
+                            ("AI_PLAYBOOK_TEST_SLOT_POLL", "0")):
+            with self.subTest(name=name, value=value):
+                result = self.run_raw(**{name: value})
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(name, result.stderr)
+                self.assertFalse(self.latest_copy().exists())
+        self.write_passing_suite()
+        with self.subTest(edge="wait 1800 is accepted"):
+            result = self.run_raw(AI_PLAYBOOK_TEST_SLOT_WAIT="1800")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_two_runners_run_one_after_the_other_with_own_reports(self):
+        started = self.repo / "started.txt"
+        release = self.repo / "release.txt"
+        self.write_suite(
+            "test_gate_order_suite.py",
+            "import os, time, unittest\n"
+            "class T(unittest.TestCase):\n"
+            "    def test_wait(self):\n"
+            f"        with open({str(started)!r}, 'a') as handle: handle.write('x\\n')\n"
+            "        end = time.time() + 25\n"
+            f"        while not os.path.exists({str(release)!r}) and time.time() < end: time.sleep(0.05)\n",
+        )
+        env = self.slot_env()
+        wide = ["--per-script-timeout", "40", "--suite-timeout", "60"]  # load margin for the two-run dance
+        first = subprocess.Popen(self.raw_command(*wide), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(lambda: first.poll() is None and first.kill())
+        deadline = time.time() + 20
+        while not started.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(started.exists(), "first run must start its suite")
+        second = subprocess.Popen(self.raw_command(*wide), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(lambda: second.poll() is None and second.kill())
+        watchdog = threading.Timer(30, second.kill)
+        watchdog.start()
+        self.addCleanup(watchdog.cancel)
+        self.assertEqual(second.stderr.readline().strip(), "waiting for test slot")
+        # event order: the second run waits while the first still holds the slot.
+        self.assertIsNone(first.poll())
+        self.assertEqual(len(started.read_text().split()), 1)
+        release.write_text("go", encoding="utf-8")
+        first_out, first_err = first.communicate(timeout=30)
+        second_out, second_err = second.communicate(timeout=30)
+        self.assertEqual(first.returncode, 0, first_out + first_err)
+        self.assertEqual(second.returncode, 0, second_out + second_err)
+        first_report = Path(json.loads(first_out.strip().splitlines()[-1])["report"])
+        second_report = Path(json.loads(second_out.strip().splitlines()[-1])["report"])
+        self.assertTrue(first_report.is_file())
+        self.assertTrue(second_report.is_file())
+        self.assertNotEqual(first_report, second_report)
+        self.assertEqual(self.latest_copy().read_text(encoding="utf-8"), second_report.read_text(encoding="utf-8"))
+        second_data = json.loads(second_report.read_text(encoding="utf-8"))
+        self.assertEqual(second_data["slot_index"], 0)
+        self.assertGreater(second_data["slot_wait"], 0)
+
+    def test_sigkilled_holder_with_live_grandchild_frees_the_slot(self):
+        self.write_passing_suite()
+        holder, grandchild = self.start_holder(grandchild=True)
+        holder.kill()
+        holder.wait()
+        self.assertTrue(_pid_alive(grandchild), "the grandchild must outlive the holder")
+        result = self.run_raw(AI_PLAYBOOK_TEST_SLOT_WAIT="5", AI_PLAYBOOK_TEST_SLOT_POLL="0.1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(_pid_alive(grandchild))
+
+    def test_killed_runner_with_live_detached_child_frees_the_slot(self):
+        sleeper_marker = Path(self.tmp.name) / "sleeper.pid"
+        worker_marker = Path(self.tmp.name) / "worker.pid"
+        leak_marker = Path(self.tmp.name) / "leaked-slot-fd"
+        lock_path = self.slot_dir / "slot-0.lock"
+        self.write_suite(
+            "test_hold_suite.py",
+            "import os, subprocess, time\nfrom pathlib import Path\n"
+            "def _write(path, text):\n"
+            "    tmp = path + '.tmp'\n"
+            "    Path(tmp).write_text(text)\n"
+            "    os.replace(tmp, path)\n"
+            "def test_hold():\n"
+            f"    lock = os.stat({str(lock_path)!r})\n"
+            "    for fd in range(3, 256):\n"
+            "        try:\n"
+            "            info = os.fstat(fd)\n"
+            "        except OSError:\n"
+            "            continue\n"
+            "        if (info.st_dev, info.st_ino) == (lock.st_dev, lock.st_ino):\n"
+            f"            Path({str(leak_marker)!r}).write_text(str(fd))\n"
+            "    child = subprocess.Popen(['sleep', '30'], start_new_session=True)\n"
+            f"    _write({str(worker_marker)!r}, str(os.getpid()))\n"
+            f"    _write({str(sleeper_marker)!r}, str(child.pid))\n"
+            "    time.sleep(20)\n")
+
+        def kill_recorded(marker: Path) -> None:
+            try:
+                pid = int(marker.read_text().strip())
+            except (OSError, ValueError):
+                return
+            if pid > 1 and _pid_alive(pid):
+                os.kill(pid, signal.SIGKILL)
+
+        runner = subprocess.Popen(self.raw_command("--per-script-timeout", "40", "--suite-timeout", "60"),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=self.slot_env(),
+                                  start_new_session=True)
+        self.addCleanup(runner.stderr.close)
+        self.addCleanup(runner.stdout.close)
+        self.addCleanup(runner.wait)
+        self.addCleanup(self._kill_group, runner.pid)
+        self.addCleanup(kill_recorded, worker_marker)
+        self.addCleanup(kill_recorded, sleeper_marker)
+        deadline = time.monotonic() + 25  # the whole test must fit the 60 s per-script cap
+        while time.monotonic() < deadline and runner.poll() is None:
+            if all(m.exists() and m.read_text().strip() for m in (sleeper_marker, worker_marker)):
+                break
+            time.sleep(.05)
+        self.assertTrue(sleeper_marker.exists() and worker_marker.exists(),
+                        "the suite must start before the runner is killed")
+        sleeper = int(sleeper_marker.read_text().strip())
+        runner.kill()
+        runner.wait()
+        self.assertTrue(_pid_alive(sleeper), "the detached child must outlive the runner")
+        # The fd scan only guards a later pass_fds or set_inheritable change; the second run below is the witness.
+        self.assertFalse(leak_marker.exists(), "the slot lock file must not be open in the suite worker")
+        for path in self.repo.rglob("test_hold_suite.py"):
+            path.unlink()
+        self.write_passing_suite()
+        result = self.run_raw(AI_PLAYBOOK_TEST_SLOT_WAIT="10", AI_PLAYBOOK_TEST_SLOT_POLL="0.1", timeout=25)
+        self.assertEqual(result.returncode, 0, "a second run must get the slot: " + result.stdout + result.stderr)
+
+    def test_held_flag_reaches_workers_and_skips_the_slot_wait(self):
+        dump = self.repo / "held.txt"
+        self.write_suite(
+            "test_held_probe.py",
+            "import os, unittest\nclass T(unittest.TestCase):\n    def test_env(self):\n"
+            f"        open({str(dump)!r}, 'w').write(os.environ.get('AI_PLAYBOOK_TEST_SLOT_HELD', 'unset'))\n",
+        )
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(dump.read_text(encoding="utf-8"), "1")
+        self.start_holder()
+        result = self.run_raw(AI_PLAYBOOK_TEST_SLOT_HELD="1", AI_PLAYBOOK_TEST_SLOT_WAIT="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("waiting for test slot", result.stderr)
+
+    def test_unusable_slot_dir_fails_open(self):
+        self.write_passing_suite()
+        blocker = Path(self.tmp.name) / "not-a-dir"
+        blocker.write_text("file", encoding="utf-8")
+        result = self.run_raw(AI_PLAYBOOK_TEST_SLOT_DIR=str(blocker / "slots"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("slot dir unavailable, running without a slot", result.stderr)
+        self.assertIsNone(json.loads(self.latest_copy().read_text(encoding="utf-8"))["slot_index"])
+
+    def test_old_reports_are_swept_and_recent_files_kept(self):
+        self.write_passing_suite()
+        reports = self.repo / "docs" / "tmp" / "test-reports"
+        reports.mkdir(parents=True)
+        old, recent, other = reports / "old.json", reports / "recent.json", reports / "notes.txt"
+        for path in (old, recent, other):
+            path.write_text("{}", encoding="utf-8")
+        now = time.time()
+        os.utime(old, (now - 8 * 86400, now - 8 * 86400))
+        os.utime(recent, (now - 86400, now - 86400))
+        os.utime(other, (now - 30 * 86400, now - 30 * 86400))
+        result = self.run_raw()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(old.exists())
+        self.assertTrue(recent.exists())
+        self.assertTrue(other.exists())
+        named = Path(json.loads(result.stdout.strip().splitlines()[-1])["report"])
+        self.assertTrue(named.is_file())
+        self.assertEqual(named.parent, reports.resolve())
+
+    def test_exit_76_only_for_a_load_flap(self):
+        import run_required_test_suite as runner_module
+
+        flap = {"status": "timeout", "failures": 0, "errors": 0,
+                "suites": [{"outcome": "passed"}, {"outcome": "timeout"}, {"outcome": "accounting_error"}]}
+        self.assertTrue(runner_module._is_load_flap(flap))
+        self.assertTrue(runner_module._is_load_flap({**flap, "status": "failed"}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "status": "cancelled"}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "inventory_drift": {}}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "inventory_error": "x"}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "failures": 1}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "errors": 1}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "suites": [{"outcome": "failed"}]}))
+        self.assertFalse(runner_module._is_load_flap({**flap, "suites": [{"outcome": "inventory_drift"}]}))
+        self.assertFalse(runner_module._is_load_flap({"status": "passed", "failures": 0, "errors": 0, "suites": []}))
+        # Real timeout shape: queued suites come back "cancelled" when the run deadline fires.
+        queued = {"status": "timeout", "failures": 0, "errors": 0, "cancellation_reason": "timeout",
+                  "suites": [{"outcome": "timeout"}, {"outcome": "cancelled"}]}
+        self.assertTrue(runner_module._is_load_flap(queued))
+        self.assertFalse(runner_module._is_load_flap({**queued, "cancellation_reason": "signal"}))
+        self.assertFalse(runner_module._is_load_flap({**queued, "status": "failed"}))
+
+    def test_exit_code_1_for_a_failing_test(self):
+        self.write_suite(
+            "test_fail_suite.py",
+            "import unittest\nclass T(unittest.TestCase):\n    def test_fail(self):\n        self.fail('x')\n")
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_child_env_always_carries_the_held_flag(self):
+        import run_required_test_suite as runner_module
+
+        runner = runner_module.RequiredTestSuiteRunner(self.repo)
+        with patch.dict(os.environ, {"AI_PLAYBOOK_TEST_SLOT_HELD": ""}):
+            self.assertEqual(runner._child_env()["AI_PLAYBOOK_TEST_SLOT_HELD"], "1")
 
     def test_matched_worker_campaign_uses_median_gain_range_and_resource_gates(self):
         import run_required_test_suite as runner_module
@@ -220,6 +543,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             previous = Path.cwd()
             try:
                 os.chdir(outside)
+                child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+                child_env.update(AI_PLAYBOOK_TEST_SLOT_DIR=str(Path(self.tmp.name) / "slots"), AI_PLAYBOOK_TEST_SLOTS="1")
                 with patch.dict(os.environ, child_env, clear=True):
                     result = runner_module.main([
                         "--repo-root", str(self.repo),
@@ -285,6 +610,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                     os.environ.get("PATH", ""),
         }
         with patch.object(runner_module, "_safe_first_schedule", interrupted_schedule):
+            child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+            child_env.update(AI_PLAYBOOK_TEST_SLOT_DIR=str(Path(self.tmp.name) / "slots"), AI_PLAYBOOK_TEST_SLOTS="1")
             with patch.dict(os.environ, child_env, clear=True):
                 result = runner_module.main([
                     "--repo-root", str(self.repo), "--json-report", str(self.report),
@@ -329,6 +656,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         with patch.object(
             runner_module, "RequiredTestSuiteRunner", side_effect=stop_at_round_construction,
         ):
+            child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+            child_env.update(AI_PLAYBOOK_TEST_SLOT_DIR=str(Path(self.tmp.name) / "slots"), AI_PLAYBOOK_TEST_SLOTS="1")
             with patch.dict(os.environ, child_env, clear=True):
                 with self.assertRaises(ReachedCampaignRounds):
                     runner_module._run_matched_campaign(
@@ -401,6 +730,8 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         with patch.object(runner_module, "_safe_first_schedule", interrupted_schedule):
             try:
                 os.chdir(outside)
+                child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+                child_env.update(AI_PLAYBOOK_TEST_SLOT_DIR=str(Path(self.tmp.name) / "slots"), AI_PLAYBOOK_TEST_SLOTS="1")
                 with patch.dict(os.environ, child_env, clear=True):
                     result = runner_module.main([
                         "--repo-root", str(self.repo), "--json-report", "reports/r.json",
@@ -1083,7 +1414,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
             "--suite", "test_timeout.py", "--workers", "1", "--per-script-timeout", "1",
             "--suite-timeout", "5", "--cleanup-grace", "0.1", "--timeout-context", "strict", timeout=8,
         )
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 76, "a zero-failure timeout is a load flap")
         report = self.read_report()
         suite = report["suites"][0]
         self.assertEqual(suite["outcome"], "timeout", suite)
@@ -1428,6 +1759,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         )
         result = self.run_runner("--suite", "test_drift.py", "--workers", "1")
         self.assertNotEqual(result.returncode, 0)
+        self.assertNotEqual(result.returncode, 76, "inventory drift is not a load flap")
         self.assertEqual(self.read_report()["suites"][0]["outcome"], "inventory_drift")
 
         source.write_text("# intentionally has no tests\n", encoding="utf-8")
@@ -1584,14 +1916,16 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         result = self.run_runner(
             "--suite", "test_slow.py", "--workers", "1", "--per-script-timeout", "5",
             "--suite-timeout", "1", "--cleanup-grace", "0.1",
-            env={"AI_PLAYBOOK_START_MARKER": str(marker)}, timeout=5,
+            env={"AI_PLAYBOOK_START_MARKER": str(marker)}, timeout=15,
         )
-        self.assertNotEqual(result.returncode, 0)
         report = self.read_report()
         self.assertTrue(report["report_complete"])
         self.assertIn(report["suites"][0]["outcome"], {"timeout", "cancelled"})
-        deadline_child = json.loads(pidfile.read_text())
-        self.assert_process_group_reaped(deadline_child)
+        if report["suites"][0]["outcome"] == "cancelled":  # a queued suite is cancelled by the deadline
+            self.assertEqual(report.get("cancellation_reason"), "timeout")
+        self.assertEqual(result.returncode, 76, result.stdout + result.stderr)  # real deadline shape is a load flap
+        if pidfile.exists():  # a suite cancelled before it starts never writes the pid file
+            self.assert_process_group_reaped(json.loads(pidfile.read_text()))
 
         self.report.unlink(missing_ok=True)
         marker.unlink(missing_ok=True)
@@ -1607,6 +1941,9 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         env["AI_PLAYBOOK_TEST_VENV"] = str(Path(sys.executable).parent)
         env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
         env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+        env["AI_PLAYBOOK_TEST_SLOT_DIR"] = str(Path(self.tmp.name) / "slots")
+        env["AI_PLAYBOOK_TEST_SLOTS"] = "1"
         env["AI_PLAYBOOK_START_MARKER"] = str(marker)
         for cancellation_signal in (signal.SIGTERM, signal.SIGINT):
             with self.subTest(signal=cancellation_signal.name):
@@ -1625,6 +1962,7 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
                 child.send_signal(cancellation_signal)
                 stdout, stderr = child.communicate(timeout=5)
                 self.assertNotEqual(child.returncode, 0, (stdout, stderr))
+                self.assertNotEqual(child.returncode, 76, "a signal cancel is not a load flap")
                 report = self.read_report()
                 self.assertTrue(report["partial"])
                 self.assertTrue(report["report_complete"])
@@ -2087,6 +2425,9 @@ class RequiredTestSuiteRunnerTest(unittest.TestCase):
         child_env.pop("PYTHONHOME", None)
         child_env.pop("PYTHONPATH", None)
         child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+        child_env["AI_PLAYBOOK_TEST_SLOT_DIR"] = str(Path(self.tmp.name) / "slots")
+        child_env["AI_PLAYBOOK_TEST_SLOTS"] = "1"
         command = [
             sys.executable, str(RUNNER), "--repo-root", str(self.repo),
             "--json-report", str(self.report), "--workers", "1",
@@ -2839,6 +3180,9 @@ class SpawnRegistrationMechanismTest(unittest.TestCase):
         child_env.pop("PYTHONHOME", None)
         child_env.pop("PYTHONPATH", None)
         child_env.pop("AI_PLAYBOOK_REQUIRED_SUITE_REGISTRATION_DIR", None)
+        child_env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+        child_env["AI_PLAYBOOK_TEST_SLOT_DIR"] = str(Path(self.tmp.name) / "slots")
+        child_env["AI_PLAYBOOK_TEST_SLOTS"] = "1"
         command = [
             sys.executable, str(RUNNER), "--repo-root", str(self.repo),
             "--json-report", str(self.report), "--suite-timeout", "30",
@@ -3158,6 +3502,146 @@ class LandSquashSchedulingTest(unittest.TestCase):
         collection = runner_module._unittest_collection(source)
         self.assertTrue(all(group["method_shardable"] for group in collection["groups"]))
         self.assertGreater(len(runner_module._source_shards(collection, "unittest")), 1)
+
+
+class OwnLimitStopTest(unittest.TestCase):
+    """The runner records own-limit stops and names them in the summary line."""
+
+    HANG = "import time\ndef test_hang(): time.sleep(30)\n"
+    PASS = "def test_ok(): assert True\n"
+    FAIL = "def test_bad(): assert False\n"
+
+    def setUp(self):
+        import run_required_test_suite as runner_module
+        self.runner_module = runner_module
+        self.tmp = tempfile.TemporaryDirectory(prefix="required-suite-own-limit-")
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = Path(self.tmp.name) / "repo"
+        (self.repo / "scripts").mkdir(parents=True)
+        self.report = Path(self.tmp.name) / "report.json"
+
+    def write_suite(self, name: str, source: str) -> None:
+        (self.repo / "scripts" / name).write_text(source, encoding="utf-8")
+
+    def run_in_process(self, *args: str, silence: float | None = None) -> tuple[int, dict]:
+        """Run main() in this process (so the silence constant can be patched); return exit code and summary."""
+        import contextlib
+        import io
+        argv = ["--repo-root", str(self.repo), "--json-report", str(self.report), "--workers", "1", *args]
+        out = io.StringIO()
+        with patch.dict(os.environ, {"AI_PLAYBOOK_TEST_SLOT_HELD": "1"}), contextlib.redirect_stdout(out):
+            if silence is None:
+                code = self.runner_module.main(argv)
+            else:
+                with patch.object(self.runner_module, "HEALTH_SILENCE_SECONDS", silence):
+                    code = self.runner_module.main(argv)
+        lines = [line for line in out.getvalue().splitlines() if line.strip()]
+        return code, json.loads(lines[-1])
+
+    # Helper unit tests
+
+    def suite(self, source, outcome, *shards):
+        return {"source_suite": source, "outcome": outcome,
+                "shards": [{"outcome": o, "stop_cause": c} for o, c in shards]}
+
+    def test_helper_lists_silence_and_wall_causes(self):
+        helper = self.runner_module._timed_out_sources
+        suites = [
+            self.suite("scripts/test_a.py", "timeout", ("timeout", "silence")),
+            self.suite("scripts/test_b.py", "timeout", ("passed", None), ("timeout", "wall")),
+        ]
+        self.assertEqual(helper(suites), ["scripts/test_a.py", "scripts/test_b.py"])
+
+    def test_helper_skips_timeout_without_cause(self):
+        helper = self.runner_module._timed_out_sources
+        suites = [
+            self.suite("scripts/test_a.py", "timeout", ("timeout", None)),
+            self.suite("scripts/test_b.py", "timeout"),
+        ]
+        self.assertEqual(helper(suites), [])
+
+    def test_helper_mixed_run_lists_only_the_cause_suite(self):
+        helper = self.runner_module._timed_out_sources
+        suites = [
+            self.suite("scripts/test_a.py", "timeout", ("timeout", "silence")),
+            self.suite("scripts/test_b.py", "accounting_error", ("accounting_error", None)),
+            self.suite("scripts/test_c.py", "cancelled", ("cancelled", None)),
+            self.suite("scripts/test_d.py", "timeout", ("timeout", None)),
+        ]
+        self.assertEqual(helper(suites), ["scripts/test_a.py"])
+
+    def test_helper_skips_suite_whose_final_attempt_passed(self):
+        helper = self.runner_module._timed_out_sources
+        suites = [self.suite("scripts/test_a.py", "passed", ("passed", None))]
+        self.assertEqual(helper(suites), [])
+
+    def test_helper_sorts_and_deduplicates(self):
+        helper = self.runner_module._timed_out_sources
+        suites = [
+            self.suite("scripts/test_z.py", "timeout", ("timeout", "silence"), ("timeout", "silence")),
+            self.suite("scripts/test_a.py", "timeout", ("timeout", "wall")),
+            self.suite("scripts/test_z.py", "timeout", ("timeout", "silence")),
+        ]
+        self.assertEqual(helper(suites), ["scripts/test_a.py", "scripts/test_z.py"])
+
+    # Real runner runs
+
+    def test_routine_silence_stop_is_listed_and_the_shard_carries_the_cause(self):
+        self.write_suite("test_hang.py", self.HANG)
+        code, summary = self.run_in_process(
+            "--per-script-timeout", "10", "--suite-timeout", "30", "--cleanup-grace", "0.1", silence=1.0,
+        )
+        self.assertEqual(code, 76)
+        self.assertEqual(summary["timed_out"], ["scripts/test_hang.py"])
+        shard = json.loads(self.report.read_text(encoding="utf-8"))["suites"][0]["shards"][0]
+        self.assertEqual(shard["stop_cause"], "silence")
+
+    def test_strict_wall_stop_is_listed_and_the_shard_carries_the_cause(self):
+        self.write_suite("test_hang.py", self.HANG)
+        code, summary = self.run_in_process(
+            "--timeout-context", "strict", "--per-script-timeout", "3",
+            "--suite-timeout", "20", "--cleanup-grace", "0.1",
+        )
+        self.assertEqual(code, 76)
+        self.assertEqual(summary["timed_out"], ["scripts/test_hang.py"])
+        shard = json.loads(self.report.read_text(encoding="utf-8"))["suites"][0]["shards"][0]
+        self.assertEqual(shard["stop_cause"], "wall")
+
+    def test_run_deadline_cut_with_never_started_suites_lists_nothing(self):
+        self.write_suite("test_a_hang.py", self.HANG)
+        self.write_suite("test_b_never_started.py", self.PASS)
+        code, summary = self.run_in_process(
+            "--per-script-timeout", "10", "--suite-timeout", "3", "--cleanup-grace", "0.1",
+        )
+        self.assertEqual(code, 76)
+        self.assertEqual(summary["timed_out"], [])
+        shards = [shard for suite in json.loads(self.report.read_text(encoding="utf-8"))["suites"]
+                  for shard in suite["shards"]]
+        self.assertTrue(all(shard.get("stop_cause") is None for shard in shards), shards)
+
+    # Passed and real-failure runs
+
+    def test_passed_run_has_an_empty_list_and_unchanged_other_fields(self):
+        self.write_suite("test_ok.py", self.PASS)
+        code, summary = self.run_in_process(
+            "--per-script-timeout", "10", "--suite-timeout", "30", "--cleanup-grace", "0.1",
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["timed_out"], [])
+        self.assertEqual(set(summary), {"status", "report", "suite_count", "collected", "executed",
+                                        "duration", "timed_out"})
+        self.assertEqual((summary["status"], summary["suite_count"], summary["collected"], summary["executed"]),
+                         ("passed", 1, 1, 1))
+
+    def test_real_failure_plus_own_limit_timeout_keeps_the_field(self):
+        self.write_suite("test_a_bad.py", self.FAIL)
+        self.write_suite("test_b_hang.py", self.HANG)
+        code, summary = self.run_in_process(
+            "--timeout-context", "strict", "--per-script-timeout", "3",
+            "--suite-timeout", "20", "--cleanup-grace", "0.1",
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(summary["timed_out"], ["scripts/test_b_hang.py"])
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ import ast
 import asyncio
 import contextvars
 import copy
+import fcntl
 import hashlib
 import importlib.util
 import inspect
@@ -68,6 +69,19 @@ DEFAULT_SUITE_TIMEOUT = 270.0
 DEFAULT_CLEANUP_GRACE = 2.0
 WORKER_PROCESS_LISTING_FLOOR = 3.0
 MAX_WORKERS = 8
+SLOT_HELD_ENV = "AI_PLAYBOOK_TEST_SLOT_HELD"
+SLOT_DIR_ENV = "AI_PLAYBOOK_TEST_SLOT_DIR"
+SLOT_COUNT_ENV = "AI_PLAYBOOK_TEST_SLOTS"
+SLOT_WAIT_ENV = "AI_PLAYBOOK_TEST_SLOT_WAIT"
+SLOT_POLL_ENV = "AI_PLAYBOOK_TEST_SLOT_POLL"
+SLOT_WAIT_DEFAULT = 1800.0
+SLOT_WAIT_MAX = 1800.0
+SLOT_POLL_DEFAULT = 5.0
+EXIT_GATE_BUSY = 75
+EXIT_LOAD_FLAP = 76
+FIXED_REPORT_PATH = "docs/tmp/test-suite-fast-feedback-runner-report.json"
+REPORT_DIR = "docs/tmp/test-reports"
+REPORT_MAX_AGE_SECONDS = 7 * 24 * 3600
 PYTEST_BATCH_SIZE = 16
 SAFE_METHOD_BATCHES_PER_WORKER = 1
 
@@ -1357,6 +1371,9 @@ class _ProcessResult:
     started_at: float
     ended_at: float
     worker: dict[str, Any] | None
+    # Set only when the runner stopped this process on its own limit:
+    # "silence" (health-silence stop) or "wall" (strict per-script wall).
+    stop_cause: str | None = None
 
 
 class RequiredTestSuiteRunner:
@@ -1434,6 +1451,7 @@ class RequiredTestSuiteRunner:
             if key in ("PATH", "HOME", "TMPDIR") or key.startswith("AI_PLAYBOOK_")
         }
         env["AI_PLAYBOOK_TEST_VENV"] = self.venv_bin
+        env[SLOT_HELD_ENV] = "1"
         env["PATH"] = self.venv_bin + (os.pathsep + env.get("PATH", "") if env.get("PATH") else "")
         env["PYTHONPATH"] = os.pathsep.join((str(self.root / "scripts"), str(self.root)))
         env.pop("PYTHONHOME", None)
@@ -1699,7 +1717,10 @@ class RequiredTestSuiteRunner:
                             )
                             note = f"health-silence stop after {effective_silence:.2f}s without heartbeat"
                             err = f"{err}\n{note}".strip() if err else note
-                            return _ProcessResult("timeout", process.returncode, out, err, started, time.monotonic(), None)
+                            return _ProcessResult(
+                                "timeout", process.returncode, out, err, started, time.monotonic(), None,
+                                stop_cause="silence",
+                            )
                         wait_slice = min(usable, silence_remaining, poll_step)
                     else:
                         wait_slice = usable
@@ -1732,7 +1753,17 @@ class RequiredTestSuiteRunner:
                         out, err = await self._cleanup_process(
                             process, communicate, grace=self.cleanup_grace, capture_descendants=True,
                         )
-                        return _ProcessResult("timeout", process.returncode, out, err, started, time.monotonic(), None)
+                        # The strict per-script wall is an own limit only when it is
+                        # earlier than the run-level deadline minus the report reserve
+                        # (the source deadline is the min of the two, so equality is exact).
+                        own_wall = (
+                            self.timeout_context == "strict"
+                            and deadline < self.global_deadline - self.report_reserve
+                        )
+                        return _ProcessResult(
+                            "timeout", process.returncode, out, err, started, time.monotonic(), None,
+                            stop_cause="wall" if own_wall else None,
+                        )
             except asyncio.CancelledError:
                 await self._cleanup_process(
                     process, communicate, grace=self.cleanup_grace, capture_descendants=True,
@@ -1828,6 +1859,7 @@ class RequiredTestSuiteRunner:
             "errors": int((worker or {}).get("errors", 0)),
             "skipped": int((worker or {}).get("skipped", 0)),
             "outcome": outcome,
+            "stop_cause": getattr(process, "stop_cause", None) if outcome == "timeout" else None,
             "returncode": process.returncode,
             "collection_exact": exact,
             "execution_exact": executed_exact,
@@ -2790,6 +2822,150 @@ def _run_matched_campaign(args: argparse.Namespace, focused_ids: dict[str, list[
     }
 
 
+class SlotConfigError(ValueError):
+    """A malformed slot environment setting."""
+
+
+def _slot_settings() -> dict[str, Any]:
+    def number(name: str, default: float, *, minimum: float, maximum: float | None = None) -> float:
+        raw = os.environ.get(name)
+        if raw is None or raw == "":
+            return default
+        try:
+            value = float(raw)
+        except ValueError:
+            raise SlotConfigError(f"{name} must be a number, got {raw!r}") from None
+        if not (value >= minimum) or (maximum is not None and value > maximum):
+            limit = f" and at most {maximum:g}" if maximum is not None else ""
+            raise SlotConfigError(f"{name} must be at least {minimum:g}{limit}, got {raw!r}")
+        return value
+
+    raw_slots = os.environ.get(SLOT_COUNT_ENV)
+    if raw_slots is None or raw_slots == "":
+        count = max(1, (os.cpu_count() or 1) // 8)
+    else:
+        try:
+            count = int(raw_slots)
+        except ValueError:
+            raise SlotConfigError(f"{SLOT_COUNT_ENV} must be an integer, got {raw_slots!r}") from None
+        if count < 1 or count > 64:
+            raise SlotConfigError(f"{SLOT_COUNT_ENV} must be between 1 and 64, got {raw_slots!r}")
+    poll = number(SLOT_POLL_ENV, SLOT_POLL_DEFAULT, minimum=0.001)
+    wait = number(SLOT_WAIT_ENV, SLOT_WAIT_DEFAULT, minimum=0.0, maximum=SLOT_WAIT_MAX)
+    directory = os.environ.get(SLOT_DIR_ENV) or os.path.join(
+        os.path.expanduser("~"), ".ai-playbook", "runtime", "test-slots")
+    return {"count": count, "poll": poll, "wait": wait, "dir": Path(directory)}
+
+
+class _SlotResult:
+    def __init__(self, fd: int | None, index: int | None, waited: float, busy: bool = False):
+        self.fd = fd
+        self.index = index
+        self.waited = waited
+        self.busy = busy
+
+    def release(self) -> None:
+        if self.fd is not None:
+            try:
+                os.close(self.fd)
+            finally:
+                self.fd = None
+
+
+def _acquire_slot(settings: dict[str, Any]) -> _SlotResult:
+    """Take one machine-wide slot (exclusive flock); the kernel frees it on process death."""
+    started = time.monotonic()
+    announced = False
+    held: dict[int, int] = {}
+    try:
+        settings["dir"].mkdir(parents=True, exist_ok=True)
+        for index in range(settings["count"]):
+            held[index] = os.open(settings["dir"] / f"slot-{index}.lock",
+                                  os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+    except OSError as exc:
+        for fd in held.values():
+            os.close(fd)
+        print(f"slot dir unavailable, running without a slot: {exc}", file=sys.stderr, flush=True)
+        return _SlotResult(None, None, 0.0)
+    try:
+        while True:
+            for index, fd in held.items():
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                except OSError as exc:
+                    print(f"slot dir unavailable, running without a slot: {exc}", file=sys.stderr, flush=True)
+                    return _SlotResult(None, None, time.monotonic() - started)
+                for other, other_fd in held.items():
+                    if other != index:
+                        os.close(other_fd)
+                held.clear()
+                return _SlotResult(fd, index, time.monotonic() - started)
+            waited = time.monotonic() - started
+            if waited >= settings["wait"]:
+                print("gate busy", file=sys.stderr, flush=True)
+                return _SlotResult(None, None, waited, busy=True)
+            if not announced:
+                print("waiting for test slot", file=sys.stderr, flush=True)
+                announced = True
+            time.sleep(min(settings["poll"], max(0.0, settings["wait"] - waited)) or 0.001)
+    finally:
+        for fd in held.values():
+            os.close(fd)
+
+
+def _timed_out_sources(suites: list[dict[str, Any]]) -> list[str]:
+    """Sorted, de-duplicated source paths of suites the runner stopped on its own limit.
+
+    A suite counts when its outcome is ``timeout`` and a shard carries an
+    own-limit stop cause. Timeouts with no cause (never started, run-level
+    deadline, cancellation) are not listed.
+    """
+    return sorted({
+        suite["source_suite"] for suite in suites
+        if suite.get("outcome") == "timeout"
+        and any(
+            shard.get("outcome") == "timeout" and shard.get("stop_cause") in ("silence", "wall")
+            for shard in suite.get("shards", [])
+        )
+    })
+
+
+def _is_load_flap(report: dict[str, Any]) -> bool:
+    if report.get("status") not in ("timeout", "failed"):
+        return False
+    if report.get("failures") or report.get("errors"):
+        return False
+    if "inventory_drift" in report or "inventory_error" in report:
+        return False
+    allowed = {"passed", "timeout", "accounting_error"}
+    if report.get("status") == "timeout" and report.get("cancellation_reason") == "timeout":
+        # The global deadline cancels suites that never started; that is part of the flap.
+        allowed.add("cancelled")
+    return all(suite.get("outcome") in allowed for suite in report.get("suites", []))
+
+
+def _sweep_old_reports(root: Path, now: float | None = None) -> None:
+    directory = root / REPORT_DIR
+    cutoff = (time.time() if now is None else now) - REPORT_MAX_AGE_SECONDS
+    try:
+        entries = list(directory.glob("*.json"))
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                entry.unlink()
+        except OSError:
+            pass
+
+
+def _per_run_report_name() -> str:
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    return f"{REPORT_DIR}/{stamp}-{os.getpid()}.json"
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", default=str(Path(__file__).resolve().parent.parent))
@@ -2804,7 +2980,8 @@ def _parser() -> argparse.ArgumentParser:
                         help="optional pre-rerun pause in seconds before the first flap retry (e.g. 60 for parallel landings)")
     parser.add_argument("--suite-timeout", type=float, default=DEFAULT_SUITE_TIMEOUT)
     parser.add_argument("--cleanup-grace", type=float, default=DEFAULT_CLEANUP_GRACE)
-    parser.add_argument("--json-report", default="docs/tmp/required-test-suite.json")
+    parser.add_argument("--json-report", default=None,
+                        help="report path; omitted or the latest-copy path writes a per-run report and copies it to the latest-copy path")
     parser.add_argument("--matched-workers", action="store_true",
                         help="run the matched 1/4/8-worker qualification campaign")
     parser.add_argument("--campaign-timeout", type=float, default=300.0)
@@ -2827,6 +3004,38 @@ def main(argv: list[str] | None = None) -> int:
     if args.cleanup_grace <= 0 or args.cleanup_grace >= args.per_script_timeout:
         print("cleanup-grace must be positive and less than per-script-timeout", file=sys.stderr)
         return 2
+    try:
+        slot_settings = _slot_settings()
+    except SlotConfigError as exc:
+        print(f"required-suite runner error: {exc}", file=sys.stderr)
+        return 2
+    root = Path(args.repo_root).resolve()
+    per_run_mode = args.json_report is None or str(args.json_report) == FIXED_REPORT_PATH
+    latest_copy: Path | None = None
+    if per_run_mode and not args.matched_workers:
+        latest_copy = root / FIXED_REPORT_PATH
+        args.json_report = _per_run_report_name()
+        try:
+            if os.environ.get(SLOT_HELD_ENV) != "1":  # a nested run never clobbers the parent's paths
+                latest_copy.unlink(missing_ok=True)
+                _sweep_old_reports(root)
+        except OSError as exc:
+            print(f"required-suite runner error: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return 2
+    elif args.json_report is None:
+        args.json_report = "docs/tmp/required-test-suite.json"
+    slot = _SlotResult(None, None, 0.0)
+    if os.environ.get(SLOT_HELD_ENV) != "1":
+        slot = _acquire_slot(slot_settings)
+        if slot.busy:
+            return EXIT_GATE_BUSY
+    try:
+        return _run_gate(args, slot, latest_copy, root)
+    finally:
+        slot.release()
+
+
+def _run_gate(args: argparse.Namespace, slot: _SlotResult, latest_copy: Path | None, root: Path) -> int:
     try:
         focused_ids = _parse_test_id_selectors(args.test_id)
         if args.matched_workers:
@@ -2852,17 +3061,32 @@ def main(argv: list[str] | None = None) -> int:
             json_report=args.json_report,
         )
         report = runner.run()
+        report["slot_wait"] = round(slot.waited, 3)
+        report["slot_index"] = slot.index
         runner.write_report(report)
+        target = _resolve_report_destination(args.json_report, root)
+        if latest_copy is not None and target is not None:
+            try:
+                latest_copy.parent.mkdir(parents=True, exist_ok=True)
+                temporary = latest_copy.with_name(latest_copy.name + f".tmp-{os.getpid()}")
+                shutil.copyfile(target, temporary)
+                os.replace(temporary, latest_copy)
+            except OSError as exc:
+                print(f"latest report copy failed: {exc}", file=sys.stderr)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"required-suite runner error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     if args.json_report != "-":
+        shown = str(_resolve_report_destination(args.json_report, root)) if latest_copy is not None else str(args.json_report)
         print(json.dumps({
-            "status": report["status"], "report": str(args.json_report),
+            "status": report["status"], "report": shown,
             "suite_count": report["suite_count"], "collected": report["collected"],
             "executed": report["executed"], "duration": report["duration"],
+            "timed_out": _timed_out_sources(report.get("suites", [])),
         }, sort_keys=True))
-    return 0 if report["status"] == "passed" else 1
+    if report["status"] == "passed":
+        return 0
+    return EXIT_LOAD_FLAP if _is_load_flap(report) else 1
 
 
 if __name__ == "__main__":

@@ -12,6 +12,28 @@
 # lock, rebase and test again, retry ONCE, then stop. Never forces. A failing
 # test or a primary on the wrong branch stops at once. The branch is always kept.
 #
+# Load flap: the test command's exit code decides retry or stop (on exit 76 the runner's final
+# summary line is also read for the hang stop below). Exit 76 is a
+# load flap (no real failure, the machine was too busy): wait a random
+# 0..min(240, base * 2^n) seconds (n = 1, 2, 3), print `load flap: retry <n>/3 in
+# <s>s`, and run the test command again; after 3 retries, or when a flap ends after the 45 minute
+# landing deadline (no new retry starts then; a run in progress is not cut short), stop with `load flap after <n> retries`. Exit 75 stops with
+# `gate busy` and no retry. Any other non-zero code stops as a test failure. The
+# retry counter and the deadline belong to one call and span both rebase attempts.
+#
+# Hang stop: the test command's output is also copied to a private side file (mktemp, removed
+# by cleanup, truncated at each run; the exit status comes from PIPESTATUS, and the output and
+# its order are unchanged). On exit 76 only, the final non-empty line must be a JSON object with
+# the runner's keys (`status`, `report`, `suite_count`) and a `timed_out` list of strings: the
+# suites the runner stopped on their own time limit. When that list shares a suite with the list
+# of the run just before it, the landing stops at once with `hanging test suspected: <suites>
+# (timed out on 2 runs in a row); ...` (exit 1, branch kept, no further retry or wait), so the
+# calling session can analyze the test. Only one previous list is kept; it is replaced on every
+# exit-76 run and cleared on a pass and at the start of each rebase attempt. Fail open: when
+# the line is missing or unusable, or mktemp failed, the hang check is skipped and today's
+# retries run; with a capture in place the landing then prints `land_squash: note: no usable
+# summary line after exit 76; hang check skipped`.
+#
 # Lean check (the root-cause skill): after the tests and before the lock, every
 # top-level plan the squash adds, changes, deletes or renames is judged by
 # `cause_check.py lean-check` against the real diff. A plan that says
@@ -45,7 +67,9 @@
 # plan gets a warning line instead of a stop.
 #
 # Exit codes (scripts/OUTCOME_CONTRACT.md): 0 landed, 1 stopped (report the branch),
-# 3 usage error. Env: LAND_SQUASH_LOCK_WAIT_SECS (default 300).
+# 3 usage error. Env: LAND_SQUASH_LOCK_WAIT_SECS (default 300);
+# LAND_SQUASH_SLEEP_CMD (default sleep) and LAND_SQUASH_RETRY_BASE (default 30)
+# for the load-flap wait; LAND_SQUASH_DEADLINE_SECS (default 2700).
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -124,6 +148,7 @@ LOCK_ENV=""
 cleanup() {
   [[ -z "$LOCK_ENV" ]] || release_lock
   [[ -z "$TMP_WT" ]] || { git -C "$PRIMARY" worktree remove --force "$WT" 2>/dev/null; rm -rf "$TMP_WT"; }
+  [[ -z "${SIDE:-}" ]] || rm -f "$SIDE"
 }
 trap cleanup EXIT
 
@@ -320,9 +345,87 @@ archive_checks() {
 
 [[ -f "$SCRIPT_DIR/cause_check.py" ]] || usage_error "cause_check.py not found beside land_squash.sh"
 
+for _v in LAND_SQUASH_RETRY_BASE LAND_SQUASH_DEADLINE_SECS; do
+  [[ -z "${!_v:-}" || "${!_v}" =~ ^[0-9]{1,6}$ ]] || usage_error "$_v must be a non-negative integer"
+done
+FLAP_RETRIES=0; TEST_START_TS=""; PREV_HANG=""
+# Side copy of the test command's output (the hang check reads its last line); removed by cleanup.
+# When mktemp fails the landing runs with no capture and no hang check.
+SIDE="$(mktemp "${TMPDIR:-/tmp}/land_squash.XXXXXX" 2>/dev/null)" || SIDE=""
+
+# Prints the suites of the final non-empty line of the side copy, one per line, and exits 0 when that
+# line is a JSON object with the runner's keys and a timed_out list of strings; exits 1 otherwise.
+side_suites() {
+  python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], "rb") as f:
+        f.seek(0, 2)
+        f.seek(max(0, f.tell() - 65536))
+        raw = f.read()
+    lines = [x for x in raw.decode("utf-8", errors="replace").splitlines() if x.strip()]
+    d = json.loads(lines[-1])
+    t = d["timed_out"]
+    ok = (isinstance(d, dict) and all(k in d for k in ("status", "report", "suite_count"))
+          and isinstance(t, list) and all(isinstance(s, str) and s for s in t))
+except Exception:
+    ok = False
+if not ok:
+    sys.exit(1)
+print("\n".join(sorted(set(t))))
+' "$SIDE" 2>/dev/null </dev/null
+}
+
+# Called after each exit-76 run: stops when the suites of this run share one with the previous run.
+hang_check() {
+  local cur shared
+  [[ -n "$SIDE" ]] || return 0
+  if ! cur="$(side_suites)"; then
+    echo "land_squash: note: no usable summary line after exit 76; hang check skipped"
+    PREV_HANG=""
+    return 0
+  fi
+  if [[ -n "$cur" && -n "$PREV_HANG" ]]; then
+    shared="$(comm -12 <(printf '%s\n' "$PREV_HANG" | sort) <(printf '%s\n' "$cur" | sort) | paste -sd',' - | sed 's/,/, /g')"
+    [[ -z "$shared" ]] || stop "hanging test suspected: $shared (timed out on 2 runs in a row); run the suite alone to check, then fix the test or land again"
+  fi
+  PREV_HANG="$cur"
+}
+
+# Runs the test command in the worktree; retries only on exit 76 (load flap).
+run_tests() {
+  local rc delay cap now
+  while true; do
+    [[ -n "$TEST_START_TS" ]] || TEST_START_TS="$(date +%s)"
+    if [[ -n "$SIDE" ]]; then
+      : > "$SIDE"
+      (cd "$WT" && bash -c "$TEST_CMD") | tee "$SIDE"; rc=${PIPESTATUS[0]}
+    else
+      (cd "$WT" && bash -c "$TEST_CMD"); rc=$?
+    fi
+    case "$rc" in
+      0) PREV_HANG=""; return 0 ;;
+      75) stop "gate busy" ;;
+      76) ;;
+      *) stop "tests failed (before the lock)" ;;
+    esac
+    hang_check
+    now="$(date +%s)"
+    if (( FLAP_RETRIES >= 3 || now - TEST_START_TS >= ${LAND_SQUASH_DEADLINE_SECS:-2700} )); then
+      stop "load flap after $FLAP_RETRIES retries"
+    fi
+    FLAP_RETRIES=$((FLAP_RETRIES + 1))
+    cap=$(( ${LAND_SQUASH_RETRY_BASE:-30} * (1 << FLAP_RETRIES) )); (( cap <= 240 )) || cap=240
+    delay=$(( RANDOM % (cap + 1) ))
+    echo "land_squash: load flap: retry $FLAP_RETRIES/3 in ${delay}s"
+    ${LAND_SQUASH_SLEEP_CMD:-sleep} "$delay"
+  done
+}
+
 for attempt in 1 2; do
+  PREV_HANG=""
   if prepare; then
-    (cd "$WT" && bash -c "$TEST_CMD") || stop "tests failed (before the lock)"
+    run_tests
     lean_check
     archive_checks
     if [[ -n "$ARCHIVE_NOTE_MISSING" ]]; then

@@ -673,7 +673,7 @@ Do not include `Side` in staging documents; it is always `RIGHT` for GitHub inli
 - `pending`: not yet triaged or still open after triage
 - `done`: fixed in code; maps to **Triage** `fixed`
 - `drop`: rejected; maps to **Triage** `dropped`
-- `deferred`: valid but intentionally deferred; maps to **Triage** `deferred`
+- `deferred`: valid but intentionally deferred, only for a finding not related to the reviewed change (see `review-staging` Triage values and `receiving-review` Backlog admission); maps to **Triage** `deferred`
 - `post`: approved for PR comment (PR staged mode)
 - `edit`: user modified Comment before post (PR staged mode)
 

@@ -1,4 +1,5 @@
 """Behavior tests for land_squash.sh: squash, rebase, test, ff-only merge under the lock."""
+import json
 import os
 import re
 import shutil
@@ -1086,6 +1087,308 @@ def case_plan_name_with_sed_special_characters_keeps_a_whole_warning_line(repo):
     assert rc == 0, out
     assert WARN + done_rel(slug) + ": archive-check: unchecked boxes: 1" in warnings(out), out
     assert not any(p.name.endswith("archive-check: |p") for p in Path(repo.root).iterdir()), out
+
+def _flap_harness(repo, codes, tag=""):
+    """Counting stub test command plus a recording sleep seam; returns (cmd, runs, sleeps).
+
+    An entry of codes is an exit code, the base-move sentinel "M", or a pair
+    (code, payload): the stub prints the payload text to standard output on
+    that run, then exits with the code. TMPDIR points at a dedicated empty
+    directory, which the stub inherits (see _assert_tmp_empty).
+    """
+    runs, sleeps = repo.wts / f"flap-runs{tag}", repo.wts / f"flap-sleeps{tag}"
+    script = repo.wts / f"flap-stub{tag}.sh"
+    script.write_text(
+        f"echo x >> {runs}\n"
+        f"ls \"$TMPDIR\" | wc -l >> {repo.wts}/flap-tmpseen{tag}\n"
+        f"n=$(wc -l < {runs} | tr -d ' ')\n"
+        f"code=$(sed -n \"${{n}}p\" {repo.wts}/flap-codes{tag})\n"
+        f"if [ -f {repo.wts}/flap-out{tag}-$n ]; then cat {repo.wts}/flap-out{tag}-$n; fi\n"
+        f"if [ \"$code\" = M ]; then git -C {repo.root} commit -q --allow-empty -m moved; code=0; fi\n"
+        f"exit ${{code:-0}}\n")
+    lines = []
+    for n, entry in enumerate(codes, 1):
+        if isinstance(entry, tuple):
+            entry, payload = entry
+            (repo.wts / f"flap-out{tag}-{n}").write_text(payload)
+        lines.append(str(entry))
+    (repo.wts / f"flap-codes{tag}").write_text("\n".join(lines) + "\n")
+    sleeper = repo.wts / f"flap-sleep{tag}.sh"
+    sleeper.write_text(f"echo \"$1\" >> {sleeps}\n")
+    repo.env["LAND_SQUASH_SLEEP_CMD"] = f"bash {sleeper}"
+    repo.env["LAND_SQUASH_RETRY_BASE"] = "30"
+    tmp = repo.wts.parent / "land-tmp"
+    tmp.mkdir(exist_ok=True)
+    repo.env["TMPDIR"] = str(tmp)
+    return f"bash {script}", runs, sleeps
+
+
+def _assert_tmp_empty(repo):
+    left = sorted(p.name for p in (repo.wts.parent / "land-tmp").iterdir())
+    assert left == [], left
+
+
+def _summary(*suites, **fields):
+    """One runner-shaped summary line whose timed_out lists the given suite paths."""
+    line = {"status": "timeout", "report": "r.json", "suite_count": 3, "collected": 0,
+            "executed": 0, "duration": 1.0, "timed_out": list(suites)}
+    line.update(fields)
+    return json.dumps(line, sort_keys=True) + "\n"
+
+
+def _count(path):
+    return len(path.read_text().split()) if path.exists() else 0
+
+
+def _printed_delays(out):
+    return [(int(n), int(d)) for n, d in re.findall(r"load flap: retry (\d)/3 in (\d+)s", out)]
+
+
+def _assert_delays_match(out, sleeps):
+    recorded = [int(x) for x in sleeps.read_text().split()] if sleeps.exists() else []
+    printed = _printed_delays(out)
+    assert [d for _, d in printed] == recorded, (printed, recorded)
+    assert [n for n, _ in printed] == list(range(1, len(printed) + 1)), printed
+    for n, d in printed:
+        assert 0 <= d <= min(240, 30 * 2 ** n), (n, d)
+
+
+def case_flap_then_pass_lands_after_two_runs_and_one_sleep(repo):
+    repo.branch("fl1", {"fl1.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [76, 0])
+    rc, out = repo.land("fl1", test_cmd=cmd)
+    assert rc == 0, out
+    assert _count(runs) == 2 and _count(sleeps) == 1, out
+    _assert_delays_match(out, sleeps)
+    assert "fl1.txt" in repo.main_files()
+
+
+def case_four_flaps_stop_after_four_runs_and_three_sleeps(repo):
+    repo.branch("fl2", {"fl2.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [76, 76, 76, 76])
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("fl2", test_cmd=cmd)
+    assert rc == 1 and "load flap after 3 retries" in out, out
+    assert _count(runs) == 4 and _count(sleeps) == 3, out
+    _assert_delays_match(out, sleeps)
+    assert git(repo.root, "rev-parse", "main") == before
+
+
+def case_gate_busy_exit_stops_without_retry(repo):
+    repo.branch("fl3", {"fl3.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [75, 0])
+    rc, out = repo.land("fl3", test_cmd=cmd)
+    assert rc == 1 and "gate busy" in out and "load flap" not in out, out
+    assert _count(runs) == 1 and _count(sleeps) == 0
+
+
+def case_real_failure_stops_after_one_run_without_sleep(repo):
+    repo.branch("fl4", {"fl4.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [1, 0])
+    rc, out = repo.land("fl4", test_cmd=cmd)
+    assert rc == 1 and "tests failed" in out, out
+    assert _count(runs) == 1 and _count(sleeps) == 0
+
+
+def case_flaps_across_a_base_move_share_one_counter(repo):
+    repo.branch("fl5", {"fl5.txt": "x"})
+    # run 1 flaps; run 2 passes but moves main (second rebase attempt); runs 3-5 flap.
+    cmd, runs, sleeps = _flap_harness(repo, [76, "M", 76, 76, 76])
+    rc, out = repo.land("fl5", test_cmd=cmd)
+    assert rc == 1 and "load flap after 3 retries" in out, out
+    assert "attempt 1:" in out
+    assert _count(runs) == 5 and _count(sleeps) == 3, out
+    _assert_delays_match(out, sleeps)
+
+
+def case_load_flap_deadline_stops_further_retries(repo):
+    repo.branch("fl6", {"fl6.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [76, 76])
+    repo.env["LAND_SQUASH_DEADLINE_SECS"] = "0"
+    rc, out = repo.land("fl6", test_cmd=cmd)
+    assert rc == 1 and "load flap after 0 retries" in out, out
+    assert _count(runs) == 1 and _count(sleeps) == 0
+
+
+def case_real_runner_with_a_failing_test_runs_once(repo):
+    repo.branch("fl7", {"fl7.txt": "x"})
+    fixture = repo.wts / "runner-fixture"
+    (fixture / "scripts").mkdir(parents=True)
+    (fixture / "scripts" / "test_fail_fixture.py").write_text(
+        "import unittest\nclass T(unittest.TestCase):\n    def test_fail(self):\n        self.fail('x')\n")
+    runs = repo.wts / "e2e-runs"
+    repo.env.pop("AI_PLAYBOOK_TEST_SLOT_HELD", None)
+    repo.env.update({
+        "AI_PLAYBOOK_TEST_SLOT_DIR": str(repo.wts / "e2e-slots"), "AI_PLAYBOOK_TEST_SLOTS": "1",
+        "AI_PLAYBOOK_TEST_VENV": str(Path(sys.executable).parent),
+    })
+    for key in ("PYTHONHOME", "PYTHONPATH"):
+        repo.env.pop(key, None)
+    cmd = (f"echo x >> {runs}; {sys.executable} {SCRIPTS / 'run_required_test_suite.py'} "
+           f"--repo-root {fixture} --json-report {repo.wts / 'e2e-report.json'} --workers 1 "
+           f"--suite-timeout 60 --per-script-timeout 30 --cleanup-grace 2")
+    rc, out = repo.land("fl7", test_cmd=cmd)
+    assert rc == 1 and "tests failed" in out and "load flap" not in out, out
+    assert _count(runs) == 1
+
+
+X = "scripts/test_x.py"
+NOTE = "land_squash: note: no usable summary line after exit 76; hang check skipped"
+HANG_TEXT = "hanging test suspected:"
+
+
+def _p(*suites):
+    return (76, _summary(*suites))
+
+
+# Regression pins: they pass against the script before the hang stop and stay green after it.
+def case_pin_exit_codes_with_a_summary_line_present(repo):
+    rows = [
+        ("pa", [(0, _summary())], 0, "landed", 1, 0),
+        ("pb", [(1, _summary(X)), 0], 1, "tests failed (before the lock)", 1, 0),
+        ("pc", [(75, _summary(X)), 0], 1, "gate busy", 1, 0),
+        ("pd", [(76, _summary()), (0, _summary())], 0, "load flap: retry 1/3", 2, 1),
+    ]
+    for i, (name, codes, want_rc, text, want_runs, want_sleeps) in enumerate(rows):
+        repo.branch(name, {f"{name}.txt": "x"})
+        cmd, runs, sleeps = _flap_harness(repo, codes, tag=str(i))
+        rc, out = repo.land(name, test_cmd=cmd)
+        assert rc == want_rc and text in out, (name, out)
+        assert _count(runs) == want_runs and _count(sleeps) == want_sleeps, (name, out)
+        assert HANG_TEXT not in out, (name, out)
+
+
+def case_pin_stub_output_is_kept_byte_for_byte_per_stream(repo):
+    # Each stream keeps its bytes and its own order. The order between the two streams is not pinned:
+    # the capture adds one pipe hop to standard output only, so a tight interleaving can swap.
+    repo.branch("po", {"po.txt": "x"})
+    stub = repo.wts / "order-stub.sh"
+    stub.write_text("echo out1\necho err1 >&2\necho out2\necho err2 >&2\nprintf 'tail-no-newline\\n'\n")
+    cmd = ["bash", str(LAND), "land", "po", "--test-cmd", f"bash {stub}", "--primary", str(repo.root)]
+    done = subprocess.run(cmd, env=repo.env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, (done.stdout, done.stderr)
+    assert "out1\nout2\ntail-no-newline\nland_squash: landed po" in done.stdout, done.stdout
+    assert done.stderr == "err1\nerr2\n", done.stderr
+
+
+def case_pin_no_file_is_left_in_tmpdir_on_every_exit_path(repo):
+    rows = [
+        ("lp", [0]),
+        ("lh", [_p(X), _p(X), 0]),
+        ("lr", [76, 76, 76, 76]),
+        ("lb", [75]),
+        ("lf", [1]),
+    ]
+    for i, (name, codes) in enumerate(rows):
+        repo.branch(name, {f"{name}.txt": "x"})
+        cmd, _, _ = _flap_harness(repo, codes, tag=str(i))
+        repo.land(name, test_cmd=cmd)
+        # positive control: during the run the side file exists in TMPDIR, so the check can fail
+        seen = [int(x) for x in (repo.wts / f"flap-tmpseen{i}").read_text().split()]
+        assert seen and min(seen) >= 1, (name, seen)
+        _assert_tmp_empty(repo)
+
+
+def case_two_runs_naming_the_same_suite_stop_with_the_hang_text(repo):
+    repo.branch("h1", {"h1.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [_p(X), _p(X), 0])
+    before = git(repo.root, "rev-parse", "main")
+    rc, out = repo.land("h1", test_cmd=cmd)
+    assert rc == 1 and f"{HANG_TEXT} {X} (timed out on 2 runs in a row)" in out, out
+    assert "load flap after" not in out and "branch 'h1' is kept" in out, out
+    assert _count(runs) == 2 and _count(sleeps) == 1, out
+    assert git(repo.root, "rev-parse", "main") == before
+
+
+A, B, C = "scripts/test_a.py", "scripts/test_b.py", "scripts/test_c.py"
+# name, run entries, stop expected, names in the stop text, runs, sleeps
+HANG_ROWS = [
+    ("overlap_names_only_the_shared_suite", [_p(A, B), _p(B, C), 0], True, [B], 2, 1),
+    ("shared_suites_are_sorted", [_p(C, B, A), _p(C, A), 0], True, [A, C], 2, 1),
+    ("alternating_sets_do_not_stop", [_p(A), _p(B), _p(A), 0], False, [], 4, 3),
+    ("a_run_with_no_list_between_clears", [_p(A), 76, _p(A), 0], False, [], 4, 3),
+    ("two_empty_lists_do_not_stop", [_p(), _p(), 0], False, [], 3, 2),
+    ("a_pass_and_a_new_attempt_clear_the_set", [_p(A), "M", _p(A), 0], False, [], 4, 2),
+]
+
+
+def case_table_hang_stop_rows(repo):
+    for i, (name, codes, stops, names, want_runs, want_sleeps) in enumerate(HANG_ROWS):
+        branch = f"t{i}"
+        repo.branch(branch, {f"{branch}.txt": "x"})
+        cmd, runs, sleeps = _flap_harness(repo, codes, tag=str(i))
+        rc, out = repo.land(branch, test_cmd=cmd)
+        assert (HANG_TEXT in out) == stops, (name, out)
+        assert _count(runs) == want_runs and _count(sleeps) == want_sleeps, (name, out)
+        if stops:
+            assert rc == 1 and f"{HANG_TEXT} {', '.join(names)} (timed out" in out, (name, out)
+        else:
+            assert rc == 0 and "load flap" in out, (name, out)
+
+
+VALID_X = _summary(X)
+# name, payload that must not stop, payload with the same shape and a valid final line that must stop
+PARSE_ROWS = [
+    ("no_summary_line", "plain output\n", "plain output\n" + VALID_X),
+    ("malformed_last_line", '{"timed_out": ["scripts/test_x.py"\n', '{"timed_out": ["scripts/test_x.py"\n' + VALID_X),
+    ("valid_line_then_other_output", VALID_X + "trailing output\n", "trailing output\n" + VALID_X),
+    ("fake_line_earlier", '{"timed_out": ["scripts/test_x.py"]}\nall done\n',
+     '{"timed_out": ["scripts/test_x.py"]}\n' + VALID_X),
+    ("non_list_field", _summary(X).replace('["scripts/test_x.py"]', '"scripts/test_x.py"'), VALID_X),
+    ("list_of_non_strings", _summary().replace('"timed_out": []', '"timed_out": [1]'), VALID_X),
+    ("no_runner_keys", '{"timed_out": ["scripts/test_x.py"]}\n', VALID_X),
+    ("empty_string_suite", _summary().replace('"timed_out": []', '"timed_out": [""]'), VALID_X),
+    ("missing_suite_count_only", _summary(X).replace('"suite_count": 3, ', ''), VALID_X),
+]
+
+
+def case_table_parse_rows_keep_retries_and_print_the_note(repo):
+    for i, (name, bad, good) in enumerate(PARSE_ROWS):
+        branch = f"n{i}"
+        repo.branch(branch, {f"{branch}.txt": "x"})
+        cmd, runs, sleeps = _flap_harness(repo, [(76, bad)] * 4, tag=f"n{i}")
+        rc, out = repo.land(branch, test_cmd=cmd)
+        assert rc == 1 and "load flap after 3 retries" in out and HANG_TEXT not in out, (name, out)
+        assert _count(runs) == 4 and out.count(NOTE) == 4, (name, out)
+        branch = f"g{i}"
+        repo.branch(branch, {f"{branch}.txt": "x"})
+        cmd, runs, sleeps = _flap_harness(repo, [(76, good)] * 2, tag=f"g{i}")
+        rc, out = repo.land(branch, test_cmd=cmd)
+        assert rc == 1 and HANG_TEXT in out and NOTE not in out, (name, out)
+        assert _count(runs) == 2, (name, out)
+
+
+def case_real_failure_on_run_two_is_not_the_hang_stop(repo):
+    repo.branch("sw", {"sw.txt": "x"})
+    cmd, runs, sleeps = _flap_harness(repo, [_p(X), (1, _summary(X))])
+    rc, out = repo.land("sw", test_cmd=cmd)
+    assert rc == 1 and "tests failed (before the lock)" in out and HANG_TEXT not in out, out
+    assert _count(runs) == 2, out
+
+
+def case_real_runner_summary_line_feeds_the_hang_stop(repo):
+    repo.branch("rr", {"rr.txt": "x"})
+    fixture = repo.wts / "hang-fixture"
+    (fixture / "scripts").mkdir(parents=True)
+    (fixture / "scripts" / "test_hang_fixture.py").write_text(
+        "import time, unittest\nclass T(unittest.TestCase):\n    def test_hang(self):\n        time.sleep(30)\n")
+    env = {**os.environ, "AI_PLAYBOOK_TEST_SLOT_HELD": "1", "AI_PLAYBOOK_TEST_VENV": str(Path(sys.executable).parent)}
+    for key in ("PYTHONHOME", "PYTHONPATH"):
+        env.pop(key, None)
+    done = subprocess.run(
+        [sys.executable, str(SCRIPTS / "run_required_test_suite.py"), "--repo-root", str(fixture),
+         "--json-report", str(repo.wts / "hang-report.json"), "--workers", "1",
+         "--timeout-context", "strict", "--per-script-timeout", "3", "--suite-timeout", "20",
+         "--cleanup-grace", "0.1"],
+        env=env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 76, (done.stdout, done.stderr)
+    line = [ln for ln in done.stdout.splitlines() if ln.strip()][-1]
+    listed = json.loads(line)["timed_out"]
+    assert listed, line
+    cmd, runs, sleeps = _flap_harness(repo, [(76, line + "\n"), (76, line + "\n"), 0])
+    rc, out = repo.land("rr", test_cmd=cmd)
+    assert rc == 1 and f"{HANG_TEXT} {', '.join(listed)} (timed out" in out, out
+    assert _count(runs) == 2, out
 
 
 def _case(fn):

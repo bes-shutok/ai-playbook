@@ -1,3 +1,31 @@
+## 2026-12-18
+
+This release makes landings steadier under load, keeps the maintenance loop running longer, and tightens review and archive checks.
+
+### Landing and scripts
+- The required-suite landing gate now reads machine load, and it stops early when the same test hangs on every retry.
+- The landing script stops when an archived plan has no execution note. A per-landing waiver and a clear remedy in the done skill cover the cases where no note is right.
+- Self-test cleanup grace was raised, the collect snapshot has a time budget, and the worker cleanup floor is pinned by tests.
+- The lean check accepts an operator approval input, and the landing squash keeps useful subjects for all-checkpoint landings.
+
+### Planning and reviews
+- Review lenses gained catalog lines for readable class docs, sourced third-party claims, and real third-party test text. The execute-plan final pass now follows the panel rule and its risk floor.
+- Review loops follow the panel floor and report an unreviewed head. Rule-backed and operator-facing findings are fixed or held, not dropped.
+- Plan authoring now probes plan file and runner premises and flags unrecorded rule deviations. Ticket key checks run before plan naming.
+- Many finished plans were archived with their origin rows removed in the same commit.
+
+### Scheduling and automation
+- Claude maintenance runs now continue past high context, and a counted exec ask lands that many plans, then stops.
+- The carrier payload cleanup rule landed: a carrier is deleted only by the session that created it.
+- The skill-gate marker check is keyed to the write target, then the hook directory.
+- The release run now counts commit identities and warns when an unexpected identity holds a share of the delta.
+- Session-rem covers sessions across local profiles, skips no session silently, and files daily-pass rows only past a set threshold.
+
+### Docs and lessons
+- Portable project settings can be shared, and setup questions are kept separate from formal decisions.
+- New lessons cover write-boundary scope, zsh word splitting, saturated test runs, and branch ownership.
+- Backlog rows, plan entries, and operator answers were recorded and routed for the next planning rounds.
+
 ## 2026-12-07
 
 This release lands eighteen days of maintenance-loop work (2026-11-20 to 2026-12-07): the loop keeps working through quota pauses and carrier ceilings, plan ceremony got cheaper, and review language now follows a plain technical English standard.

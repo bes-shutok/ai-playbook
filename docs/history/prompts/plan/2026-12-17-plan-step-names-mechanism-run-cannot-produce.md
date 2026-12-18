@@ -36,5 +36,5 @@ Prompt: author a plan with one task that changes wording only. (1) In `agents/sk
 Rejected alternatives:
 - Add a validator that refuses a plan with a fresh-context step: rejected. No witnessed incident beyond the one run, so the machinery admission protocol is not met. Evidence: `docs/history/backlog/2026-12-17-plan-acceptance-criteria-unmeetable-in-run.md`
 - Move the check into the worker prompt only: rejected. The worker cannot start a fresh context, so the check would rest on the same agent that wrote the result. Evidence: `docs/history/backlog/2026-12-17-plan-acceptance-criteria-unmeetable-in-run.md`
-- Delete the fresh-context step wording from plans: rejected. The step found a real gap in the review record of this run. Evidence: `docs/history/plans/2026-12-15-test-disputed-review-claims.md`
+- Delete the fresh-context step wording from plans: rejected. The step found a real gap in the review record of this run. Evidence: `docs/history/plans/completed/2026-12-15-test-disputed-review-claims.md`
 - Rely on the review panel to catch the tick: rejected. The panel did not catch it. The parent found it while reading the log. Evidence: `docs/history/backlog/2026-12-17-exec-lane-skipped-execute-plan-gates.md`

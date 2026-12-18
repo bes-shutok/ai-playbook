@@ -3,7 +3,7 @@ worth: yes
 reason: in a sandboxed Claude Code session the skill-gate marker write is refused, and the recipe forbids widening the sandbox, so every plan authoring run stops to ask the operator
 where: agents/hooks/skill-gate/README.md (Marker WRITE RECIPE), agents/skills/maintenance/claude.md (Worktree notes)
 added: 2026-12-13
-seen: 2
+seen: 3
 level: mechanism
 ---
 # Claude sandbox refuses the skill-gate marker write
@@ -53,3 +53,7 @@ On this machine `/tmp` is a symlink to `private/tmp`. The same sandbox list name
 Verified (2026-12-18, fresh session). The operator replaced the entry with `/private/tmp/learn-counter-*`. It is the only counter entry on the list. A sandboxed probe passed with no bypass. The command `T=/tmp/learn-counter-0-probe$$; touch $T && rm $T && echo ok` printed `ok` and exited 0. The passing probe supports the symlink diagnosis. It is one observation, not a separate test of the mechanism. The marker folder entry holds no symlink and was not probed here.
 
 Before the correction, each counter reset needed a sandbox-disabled retry of the exact path. The retry witness above records this. The open plan docs/history/plans/2026-12-14-retire-boundary-learn.md removes the counter duty and would make this half moot.
+
+## Witness 2026-12-18 (plan closeout session, plans marker)
+
+The plan-file Edit hook refused each edit with "invoke the plans skill first". The plans marker write failed with `Operation not permitted` on `~/.ai-playbook/runtime/skill-invoked/plans.<project>.<session>.marker.tmp`. The session's write list already names `~/.ai-playbook/runtime/skill-invoked`, so the listed entry did not cover this write. The cause is not established. The operator answered "Allow once". One sandbox-off marker write then succeeded and the plan edits went through. That approval covered that one write only; the sandbox was not widened.

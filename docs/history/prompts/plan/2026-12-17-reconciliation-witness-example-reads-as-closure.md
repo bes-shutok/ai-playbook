@@ -35,6 +35,6 @@ Prompt: author a plan with one task. Choose one arm and state its byte cost in t
 
 Rejected alternatives:
 - Restore the round-level parenthetical in the same change: rejected. It adds bytes over the budget the origin plan set. Evidence: `agents/skills/review-reconciliation/SKILL.md`
-- Delete the example from the Witness row: rejected. The example records the no-move case that the replay checked, so removing it removes that decision. Evidence: `docs/history/plans/2026-12-15-test-disputed-review-claims.md`
+- Delete the example from the Witness row: rejected. The example records the no-move case that the replay checked, so removing it removes that decision. Evidence: `docs/history/plans/completed/2026-12-15-test-disputed-review-claims.md`
 - Leave the example as it is: rejected. The Phase 3 review of the origin change found the scope gap as a Medium finding. Evidence: `docs/history/backlog/2026-12-17-reconciliation-witness-example-residual.md`
 - Add a validator that checks Witness rows for a scope clause: rejected. No witnessed incident beyond this one row, so the machinery admission protocol is not met. Evidence: `docs/history/backlog/2026-12-17-reconciliation-witness-example-residual.md`

@@ -78,7 +78,7 @@ Rules:
 - The last line of `## Summary` is exactly `Verdict: ready=yes` or `Verdict: ready=no`. `ready=yes` means zero unresolved blocking findings. `scripts/plan_readiness.py` reads the last `ready=` token in the file.
 - Each finding has a Comment and an Analysis. Review text follows `agent_workflow_guidelines.md` §45.10 (PR/review comment row). Keep Comment to code, contract, or behavior only. Keep finding IDs, follow-up tickets, and triage history in Analysis; never post it.
 - Use inline backticks for short snippets. Keep a fenced snippet free of heading-like lines.
-- Triage values: `pending`, `fixed`, `dropped`, `deferred`. Update the Triage line in place. Record a dropped or deferred finding with one line of reason in its Analysis.
+- Triage values: `pending`, `fixed`, `dropped`, `deferred`. Update the Triage line in place. Record a dropped or deferred finding with one line of reason in its Analysis. `deferred` is valid only for a finding that is not related to the reviewed change (see `receiving-review`, Backlog admission); its Analysis line starts with `not related:` and names why. A related valid finding is `fixed`; `dropped` with reason `not important now` when it is not rule-backed and not blocking (a related blocking finding is fixed, re-evaluated for blocking, or sent to the user, per `receiving-review`); `dropped` with reason `operator decision` after the operator declines it; or held `pending` when it is rule-backed and its fix needs a design decision.
 - Add optional lines only when they help the next reader: `Depth`, `Domains`, `Last fix commit`, `Reviewed PR base identity`, `Reviewed PR head identity`, `Source` tag (`[Prose]`, `[Premortem]`, `[Code]`).
 
 ## Inputs from the caller skill

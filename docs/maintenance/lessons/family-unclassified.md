@@ -1177,6 +1177,8 @@ The execute-plan session directory (`{tmp_dir}/execute-plan/<PLAN_SLUG>/`) keys 
 
 **Why:** witnessed 2026-11-08 (playbook repo, an authoring run's r1 fold): rewriting a retention bullet from the prune side to the referenced-set side inverted it (in the consumer, referenced means retained), and a new keep pin collided with two existing post-removal pins over byte-identical manifests. Both were r2 blocking findings that the fold itself introduced; r3 and r4 then converged clean after the section-presence discriminator was recorded.
 
+Second witness 2026-12-18 (playbook repo, an authoring run's r2 fold): a fold placed a delete step "after the slot is held and before an exit 75", but that exit happens only when no slot was ever held. The two anchors belong to different exit paths, so the step had no place to run; r3 found it as the only blocking finding. When a fold anchors an action between two events, check that both events occur on one path.
+
 **See also:** #423 (verify each imported finding premise at fold time; this is the same duty over the fold's own rewrite), #206 (the delta round's blind probe catches fold-introduced coverage claims).
 
 ## 429. Edit a Plan's Bytes Before Its Archive Rename, or the Rename Stages Stale Content
